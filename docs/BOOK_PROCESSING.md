@@ -232,6 +232,34 @@ or mark uncertain cases for human review. A malformed/incomplete response
 aborts that batch without applying its decisions. Raw responses are saved to
 `form_reviews/` for inspection.
 
+### Inspect and recover questionable technical-term exclusions
+
+The form-classification model must not exclude a genuine unfamiliar
+technical term or abbreviation simply because it is absent from pymorphy3's
+dictionary. The correct fallback is **needs_review**. Exclude only clear
+non-words, OCR fragments and nonlexical letter demonstrations.
+
+Check any exclusions after a short trial:
+
+```sh
+./process.sh review-forms technical_book2_import --book technical_book2 --excluded --limit 100
+```
+
+If these include genuine technical terms, restore the excluded forms to the
+candidate's pending queue after reviewing the displayed evidence:
+
+```sh
+./process.sh reopen-excluded technical_book2_import --book technical_book2 --confirm
+./process.sh book-run technical_book2_import --max-batches 1
+```
+
+This does **not** touch the live lexicon, admitted entries or textbook pages.
+Only forms previously classified `excluded` for the selected book are reopened.
+Their earlier AI decisions are retained in the saved `form_reviews/` JSON files;
+a repeat AI response never overwrites the previous JSON file. If a technical
+word has no *correct* analysis among the supplied options, do not fabricate a
+lemma—use the uncertain queue and investigate the morphology separately.
+
 ### Inspect and correct uncertain forms
 
 ```bash

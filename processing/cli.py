@@ -29,7 +29,7 @@ from .form_stress import (
     apply as form_stress_apply, rehearse as form_stress_rehearse,
 )
 from .enrichment_merge import apply_enrichment
-from .forms import resolve, review_batch, apply_decisions
+from .forms import resolve, review_batch, apply_decisions, reopen_excluded
 from .openrussian import connect_reference, lookup, result as reference_result, verify_schema, reference_fingerprint
 from .reference_audit import audit_entries, write_report, suggested_report_path
 from .stress_diagnostics import diagnose as diagnose_stress
@@ -210,8 +210,14 @@ def main(argv=None):
     review_list = commands.add_parser("review-forms", help="List pending or uncertain OCR forms in candidate")
     add_workspace(review_list)
     review_list.add_argument("--book", required=True)
-    review_list.add_argument("--retry", action="store_true", help="Show uncertain rather than pending forms")
+    review_filter = review_list.add_mutually_exclusive_group()
+    review_filter.add_argument("--retry", action="store_true", help="Show uncertain rather than pending forms")
+    review_filter.add_argument("--excluded", action="store_true", help="Show excluded forms, reasons and their allowed analyses")
     review_list.add_argument("--limit", type=int, default=30)
+    reopen = commands.add_parser("reopen-excluded", help="Reset this book's excluded forms to pending in candidate only")
+    add_workspace(reopen)
+    reopen.add_argument("--book", required=True)
+    reopen.add_argument("--confirm", action="store_true", required=True)
 
     manual = commands.add_parser("decide-form", help="Manually accept/exclude a candidate OCR form")
     add_workspace(manual)
@@ -443,7 +449,12 @@ def main(argv=None):
                     if not 1 <= args.limit <= 100:
                         raise ValueError("--limit must be 1-100")
                     with read_database(candidate) as db:
-                        result = {"forms": review_batch(db, args.book, args.limit, retry=args.retry)}
+                        result = {"forms": review_batch(
+                            db, args.book, args.limit,
+                            retry=args.retry, excluded=args.excluded)}
+                elif args.command == "reopen-excluded":
+                    with write_database(candidate) as db:
+                        result = reopen_excluded(db, args.book, confirmed=True)
                 elif args.command == "decide-form":
                     with write_database(candidate) as db:
                         matches = review_batch(db, args.book, 100000, retry=False) + review_batch(

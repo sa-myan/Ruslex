@@ -18,7 +18,16 @@ from .storage import atomic_json
 FORM_PROMPT = """You are a Russian lexicographer reviewing OCR of a textbook.
 For each supplied surface form, choose a genuine Russian word interpretation
 from the exact given morphological analyses, using the supplied contexts.
-Reject OCR artifacts, broken fragments, and letter/phonetic demonstrations.
+This textbook may contain rare nuclear-engineering, radiological-safety,
+and other specialized Russian vocabulary. A rare or unfamiliar token is
+NOT automatically an OCR error. Recognize real technical terminology in
+context even if the supplied morphological analysis says known=false.
+If a real term or abbreviation is present but its CORRECT lemma/POS/type
+is absent from the supplied morphological analyses, choose review; never
+invent an analysis, and never exclude it merely because it is unfamiliar.
+Exclude only clear OCR garbage, broken fragments, or nonlexical
+letter/phonetic demonstrations. If uncertain whether a token is genuine,
+choose review rather than exclude.
 Classify genuine lexical abbreviations as entry_type="abbreviation" rather
 than ordinary words. They can be inflecting (вуз) or initialisms (МГУ);
 part of speech remains independent. All-caps headings alone do NOT prove an
@@ -32,16 +41,19 @@ INPUT:
 """
 
 
-def review_batch(db, book: str, limit: int = 24, retry: bool = False) -> list[dict]:
+def review_batch(db, book: str, limit: int = 24, retry: bool = False,
+                 excluded: bool = False) -> list[dict]:
+    if retry and excluded:
+        raise ValueError("Choose only one of uncertain or excluded")
     editions = db.execute("SELECT COUNT(*) FROM books WHERE title=?", (book,)).fetchone()[0]
     if editions > 1:
         raise ValueError(
             f"Book title {book!r} matches multiple editions. "
             "Use a distinct title per imported edition until edition-scoped review is supported."
         )
-    status = "needs_review" if retry else "pending"
+    status = "excluded" if excluded else "needs_review" if retry else "pending"
     candidates = db.execute("""
-        SELECT r.id,r.surface,r.analyses_json,r.book_id
+        SELECT r.id,r.surface,r.analyses_json,r.book_id,r.reason,r.model
         FROM reviews r JOIN books b ON b.id=r.book_id
         WHERE b.title=? AND r.status=? ORDER BY r.id LIMIT ?
     """, (book, status, limit)).fetchall()
@@ -53,15 +65,40 @@ def review_batch(db, book: str, limit: int = 24, retry: bool = False) -> list[di
             WHERE p.book_id=? AND sp.surface=? ORDER BY p.pdf_page
         """, (row["book_id"], row["surface"])).fetchall()
         indices = {0, len(pages) // 2, len(pages) - 1}
-        results.append({
+        item = {
             "id": row["id"], "surface": row["surface"],
             "analyses": json.loads(row["analyses_json"]),
             "examples": [{"pdf_page": pages[i]["pdf_page"],
                           "printed_page": pages[i]["printed_page"],
                           "context": pages[i]["context"][:190]}
                          for i in sorted(indices) if pages],
-        })
+        }
+        if excluded:
+            item["exclusion_reason"] = row["reason"]
+            item["previous_model"] = row["model"]
+        results.append(item)
     return results
+
+
+def reopen_excluded(db, book: str, *, confirmed: bool) -> dict:
+    """Restore excluded forms to pending in the disposable candidate only.
+
+    Retains the former reason/model until a successful new decision replaces
+    them, and never rewrites admitted forms or the live lexicon.
+    """
+    if not confirmed:
+        raise ValueError("Explicit --confirm required")
+    editions = db.execute("SELECT COUNT(*) FROM books WHERE title=?", (book,)).fetchone()[0]
+    if editions != 1:
+        raise ValueError("Expected exactly one edition for this book")
+    with db:
+        cur = db.execute("""
+            UPDATE reviews SET status='pending', updated_at=CURRENT_TIMESTAMP
+            WHERE book_id=(SELECT id FROM books WHERE title=?)
+              AND status='excluded'
+        """, (book,))
+    return {"reopened": cur.rowcount, "book": book,
+            "new_status": "pending", "live_mutation": "none"}
 
 
 def apply_decisions(db, batch: list[dict], response: dict, model: str) -> dict:
@@ -195,7 +232,15 @@ def resolve(db, *, workspace: Path, book: str, model: str,
             raise
         # Model outputs are retained as evidence; a failure never silently writes.
         start, end = batch[0]["id"], batch[-1]["id"]
+        # Reopened forms may be reconsidered with the same ID range. Preserve
+        # the previous AI response for audit instead of overwriting the file.
         path = workspace / "form_reviews" / f"{start:06d}-{end:06d}.json"
+        revision = 2
+        while path.exists():
+            path = workspace / "form_reviews" / (
+                f"{start:06d}-{end:06d}-retry-{revision}.json"
+            )
+            revision += 1
         atomic_json(path, {"model": model, "input_ids": [b["id"] for b in batch],
                            "response": response})
         try:
