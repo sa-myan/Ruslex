@@ -16,6 +16,7 @@ from processing.forms import apply_decisions, review_batch
 from processing.book_status import status as book_status
 from processing.book_pipeline import start as start_book, advance as advance_book, finalize as finalize_book
 from processing.ocr import import_book, input_pages, inspect, tokenize
+from processing.forms import reopen_excluded, review_batch
 from processing.promotion import create_workspace, plan, promote
 from processing.storage import write_database
 
@@ -209,6 +210,36 @@ class ProcessingTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             advance_book(self.live, fresh, book="Single Pass",
                          model="provider/test", expressions=False)
+
+    def test_excluded_technical_terms_can_be_reopened_without_discarding_evidence(self):
+        self.import_page()
+        with write_database(self.workspace / "candidate.db") as db:
+            forms = review_batch(db, "Book Two", 20)
+            target = forms[0]
+            db.execute(
+                "UPDATE reviews SET status='excluded',reason=?,model=? WHERE id=?",
+                ("uncertain specialized term", "old-model", target["id"]),
+            )
+            db.commit()
+            excluded = review_batch(db, "Book Two", 10, excluded=True)
+            self.assertEqual(len(excluded), 1)
+            self.assertEqual(excluded[0]["id"], target["id"])
+            self.assertEqual(excluded[0]["exclusion_reason"], "uncertain specialized term")
+            self.assertEqual(excluded[0]["previous_model"], "old-model")
+            with self.assertRaisesRegex(ValueError, "confirm"):
+                reopen_excluded(db, "Book Two", confirmed=False)
+            self.assertEqual(reopen_excluded(db, "Book Two", confirmed=True)["reopened"], 1)
+            self.assertEqual(reopen_excluded(db, "Book Two", confirmed=True)["reopened"], 0)
+            self.assertEqual(review_batch(db, "Book Two", 10, excluded=True), [])
+            queued = review_batch(db, "Book Two", 20)
+            self.assertIn(target["id"], [row["id"] for row in queued])
+            reason, model = db.execute(
+                "SELECT reason,model FROM reviews WHERE id=?", (target["id"],)
+            ).fetchone()
+            self.assertEqual((reason, model), ("uncertain specialized term", "old-model"))
+        with sqlite3.connect(self.live) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM books").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT notes FROM lexemes WHERE id=1").fetchone()[0], "manual note")
 
     def test_ocr_and_append_only_promotion_preserve_manual_editing(self):
         result = self.import_page()
