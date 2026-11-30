@@ -128,6 +128,31 @@ class ProcessingTest(unittest.TestCase):
             self.assertEqual(db.execute(
                 "SELECT COUNT(*) FROM lexemes WHERE lemma='отработать'").fetchone()[0], 0)
 
+    def test_pos_audit_is_read_only_and_detects_verb_and_short_adjective(self):
+        from processing.pos_audit import audit as pos_audit
+        with write_database(self.live) as db:
+            db.execute(
+                "INSERT INTO lexemes(lemma,pos,human_status) VALUES('отработать','PRTF','kept')")
+            db.execute(
+                "INSERT INTO lexemes(lemma,pos,human_status) VALUES('рад','ADJF','kept')")
+            db.execute(
+                "INSERT INTO lexemes(lemma,pos,human_status) VALUES('отработать','VERB','kept')")
+            db.execute(
+                "INSERT INTO lexemes(lemma,pos,human_status) VALUES('прочитанный','PRTF','followup')")
+        before = self.live.read_bytes()
+        result = pos_audit(self.live)
+        self.assertTrue(result["no_rows_modified"])
+        self.assertEqual(self.live.read_bytes(), before)
+        kinds = {item["lemma"] + "/" + item["pos"]: item for item in result["issues"]}
+        self.assertEqual(
+            kinds["отработать/PRTF"]["suggested_pos"], "VERB")
+        self.assertIn("target_pos_entry_already_exists",
+                      kinds["отработать/PRTF"]["blockers"])
+        self.assertEqual(kinds["рад/ADJF"]["suggested_pos"], "ADJS")
+        self.assertEqual(
+            kinds["прочитанный/PRTF"]["reason"],
+            "participial_headword_needs_lexical_verification")
+
     def test_book_status_summarizes_pending_forms_without_writing(self):
         self.import_page()
         candidate = self.workspace / "candidate.db"

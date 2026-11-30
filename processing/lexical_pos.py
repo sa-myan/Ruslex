@@ -18,7 +18,7 @@ import re
 SHORT_ONLY_ADJECTIVES = frozenset({"рад", "должен", "горазд"})
 
 VERBAL_FORMS = frozenset({"INFN", "VERB", "PRTF", "PRTS", "GRND"})
-INFINITIVE_SHAPE = re.compile(r"[а-яё-]+(?:ть|ти|чь)(?:ся|сь)?\\Z")
+INFINITIVE_SHAPE = re.compile(r"[а-яё-]+(?:ть|ти|чь)(?:ся|сь)?\Z")
 
 
 def is_infinitive_shape(lemma: str) -> bool:

@@ -39,6 +39,7 @@ from .pronunciation_review import (initialize as review_init, plan as review_pla
                                     candidates_plan as review_candidates_plan,
                                     refresh_candidates as review_candidates_refresh)
 from .ocr import import_book, inspect
+from .pos_audit import audit as pos_audit
 from .promotion import create_workspace, plan, promote, workspace_paths
 from .storage import atomic_json, inventory, prepare, read_database, write_database
 from .workflow import report, run
@@ -65,6 +66,11 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("inventory", help="Read-only statistics on the live dictionary")
+    pos_review = commands.add_parser(
+        "pos-audit", help="Read-only audit of lexical POS versus OCR morphology")
+    pos_review.add_argument("--book", help="Filter entries attested in this book")
+    pos_review.add_argument("--limit", type=int, default=200,
+                            help="Maximum diagnostic items to display, 1-1000")
     constructions = commands.add_parser("constructions", help="Productive constructions: historical audit")
     actions = constructions.add_subparsers(dest="construction_action", required=True)
     actions.add_parser("init", help="Install construction tables with backup").add_argument(
@@ -379,6 +385,10 @@ def main(argv=None):
                     parser.error("Unknown reference subcommand")
         elif args.command == "inventory":
             result = inventory(LIVE_DB)
+        elif args.command == "pos-audit":
+            if not 1 <= args.limit <= 1000:
+                raise ValueError("--limit must be between 1 and 1000")
+            result = pos_audit(LIVE_DB, book=args.book, limit=args.limit)
         elif args.command == "audit":
             if not 0 <= args.sample_size <= 1000:
                 raise ValueError("--sample-size must be between 0 and 1000")
