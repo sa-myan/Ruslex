@@ -114,6 +114,23 @@ def _proposals(db, *, book: str | None = None):
                     (row["id"],),
                 ).fetchone():
                     blockers.append(f"linked:{table}.{column}")
+            if "lexeme_pronunciations" in tables:
+                src_primary = {
+                    r[0] for r in db.execute(
+                        """SELECT stressed FROM lexeme_pronunciations
+                           WHERE lexeme_id=? AND is_primary=1""",
+                        (row["id"],),
+                    )
+                }
+                dst_primary = {
+                    r[0] for r in db.execute(
+                        """SELECT stressed FROM lexeme_pronunciations
+                           WHERE lexeme_id=? AND is_primary=1""",
+                        (target["id"],),
+                    )
+                }
+                if src_primary and dst_primary and src_primary != dst_primary:
+                    blockers.append("conflicting_primary_pronunciations")
             if "expression_components" in tables and db.execute(
                 "SELECT 1 FROM expression_components WHERE word_id=? AND expression_id=?",
                 (row["id"], target["id"]),

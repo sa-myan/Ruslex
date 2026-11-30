@@ -237,6 +237,23 @@ class PosRepairTest(unittest.TestCase):
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_incompatible_primary_readings_block_merge(self):
+        with write_database(self.dbpath) as db:
+            db.execute(
+                """INSERT INTO lexeme_pronunciations(
+                   lexeme_id,stressed,source,is_primary,created_at)
+                   VALUES(11,'отработа́ть','manual',1,datetime('now'))"""
+            )
+        result = plan(self.dbpath)
+        source = next(item for item in result["sample"] if item["id"] == 10)
+        self.assertEqual(source["action"], "blocked")
+        self.assertIn("conflicting_primary_pronunciations", source["blockers"])
+        apply(self.dbpath, self.backups, confirmed=True)
+        with read_database(self.dbpath) as db:
+            self.assertEqual(db.execute(
+                "SELECT human_status FROM lexemes WHERE id=10"
+            ).fetchone()[0], "unreviewed")
+
     def test_explicit_confirm_required(self):
         before = self.dbpath.read_bytes()
         with self.assertRaisesRegex(ValueError, "confirm"):
