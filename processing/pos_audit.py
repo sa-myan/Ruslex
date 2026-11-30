@@ -47,6 +47,13 @@ def audit(live: Path, *, book: str | None = None, limit: int = 200) -> dict:
         has_stress = db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lexeme_pronunciations'"
         ).fetchone() is not None
+        linked_participles = set()
+        if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='participial_links'"
+        ).fetchone():
+            linked_participles = {
+                row[0] for row in db.execute("SELECT participle_id FROM participial_links")
+            }
         counts = Counter()
         issues = []
         for row in rows:
@@ -62,6 +69,11 @@ def audit(live: Path, *, book: str | None = None, limit: int = 200) -> dict:
             elif pos == "ADJF" and lemma in SHORT_ONLY_ADJECTIVES:
                 proposed = "ADJS"
                 reason = "short_only_adjective_mislabeled_full"
+            elif pos in {"PRTF", "PRTS"} and row["id"] in linked_participles:
+                # Separate attested participle entries have a verified parent
+                # verb and source pages. They are no longer POS anomalies.
+                counts["linked_participles"] += 1
+                continue
             elif pos in PARTICIPIAL:
                 reason = "participial_headword_needs_lexical_verification"
             elif pos == "ADJS" and lemma not in SHORT_ONLY_ADJECTIVES:
@@ -101,6 +113,7 @@ def audit(live: Path, *, book: str | None = None, limit: int = 200) -> dict:
             "book": book,
             "scanned_word_entries": sum(counts.values()),
             "pos_counts": dict(sorted(counts.items())),
+            "linked_participle_entries_exempted": counts["linked_participles"],
             "issues_total": len(issues),
             "issues_by_reason": dict(sorted(by_reason.items())),
             "issues": issues[:limit],

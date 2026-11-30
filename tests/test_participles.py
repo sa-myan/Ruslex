@@ -221,6 +221,22 @@ class ParticipleTest(unittest.TestCase):
         self.assertEqual(rerun["added"].get("new_participle_entries", 0), 0)
         self.assertEqual(rerun["added"].get("new_links", 0), 0)
 
+    def test_pos_audit_recognizes_linked_participles_as_valid(self):
+        from processing.pos_audit import audit as pos_audit
+        initialize(self.dbpath, self.root / "backups")
+        backfill(self.dbpath, self.root / "backups",
+                 book="technical_book2", confirmed=True, morph=self.morph)
+        report = pos_audit(self.dbpath, book="technical_book2")
+        self.assertEqual(report["linked_participle_entries_exempted"], 2)
+        self.assertFalse(any(
+            item["reason"] == "participial_headword_needs_lexical_verification"
+            for item in report["issues"]
+        ))
+        self.assertTrue(any(
+            item["lemma"] == "рад" and item["suggested_pos"] == "ADJS"
+            for item in pos_audit(self.dbpath)["issues"]
+        ))
+
     def test_does_not_mutate_without_confirmation(self):
         initialize(self.dbpath, self.root / "backups")
         before = self.dbpath.read_bytes()
