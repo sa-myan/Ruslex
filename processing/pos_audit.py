@@ -61,6 +61,10 @@ def audit(live: Path, *, book: str | None = None, limit: int = 200) -> dict:
                 continue
             pos, lemma = row["pos"], row["lemma"]
             counts[pos] += 1
+            if (row["human_status"] == "hidden"
+                    and "POS duplicate archived; canonical entry #" in row["notes"]):
+                counts["archived_pos_duplicates"] += 1
+                continue
             proposed = None
             reason = None
             if pos in PARTICIPIAL and is_infinitive_shape(lemma):
@@ -114,6 +118,7 @@ def audit(live: Path, *, book: str | None = None, limit: int = 200) -> dict:
             "scanned_word_entries": sum(counts.values()),
             "pos_counts": dict(sorted(counts.items())),
             "linked_participle_entries_exempted": counts["linked_participles"],
+            "archived_pos_duplicates_exempted": counts["archived_pos_duplicates"],
             "issues_total": len(issues),
             "issues_by_reason": dict(sorted(by_reason.items())),
             "issues": issues[:limit],
