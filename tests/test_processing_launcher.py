@@ -98,6 +98,20 @@ class ProcessingLauncherTest(unittest.TestCase):
             self.log_lines()[-1],
         )
 
+    def test_pos_repair_routes_to_offline_plan_and_confirmed_promoter(self):
+        self.assertEqual(self.run_command("pos-repair", "plan", "--limit", "5").returncode, 0)
+        self.assertIn(
+            "rehearsal python -m processing.cli pos-repair plan --limit 5",
+            self.log_lines()[-1],
+        )
+        self.assertEqual(
+            self.run_command("pos-repair", "apply", "--confirm").returncode, 0
+        )
+        self.assertIn(
+            "promoter python -m processing.cli pos-repair apply --confirm",
+            self.log_lines()[-1],
+        )
+
     def test_construction_stage_uses_offline_promoter(self):
         result = self.run_command(
             "constructions", "stage", "oldbook_pages_v3", "--confirm"

@@ -263,6 +263,7 @@ def apply(live: Path, backups: Path, *, book: str | None = None,
     with write_database(live) as db:
         db.execute("BEGIN IMMEDIATE")
         tables = _tables(db)
+        relabelled_ids = set()
         for item in _proposals(db, book=book):
             if item["action"] == "blocked":
                 changes["blocked"] += 1
@@ -276,6 +277,7 @@ def apply(live: Path, backups: Path, *, book: str | None = None,
                     (item["correct_pos"], item["id"]),
                 )
                 changes["relabelled"] += 1
+                relabelled_ids.add(item["id"])
                 continue
             target = db.execute(
                 "SELECT * FROM lexemes WHERE id=?", (item["target_id"],),
@@ -301,6 +303,11 @@ def apply(live: Path, backups: Path, *, book: str | None = None,
                  + archive_note, source["id"]),
             )
             changes["duplicates_archived"] += 1
+        from .paradigms import for_new_lexemes
+        # Newly canonicalized headwords need paradigms tied to the new POS.
+        # Old rows remain historical, but no longer match pos_at_generation.
+        generated_forms = for_new_lexemes(db, relabelled_ids)
         _check(db)
-    return {"changes": dict(changes), "backup": str(backup),
+    return {"changes": dict(changes), "generated_forms": generated_forms,
+            "backup": str(backup),
             "data_mutation": "guarded_pos_repair"}

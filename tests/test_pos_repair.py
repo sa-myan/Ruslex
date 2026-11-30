@@ -142,6 +142,9 @@ class PosRepairTest(unittest.TestCase):
             ).fetchone()[0], 1)
         followup = apply(self.dbpath, self.backups, confirmed=True)
         self.assertEqual(followup["data_mutation"], "none")
+        post_audit = audit(self.dbpath)
+        self.assertEqual(post_audit["archived_pos_duplicates_exempted"], 1)
+        self.assertFalse(any(item["lemma"] == "отработать" for item in post_audit["issues"]))
 
     def test_conflicting_relation_is_deferred_without_any_source_changes(self):
         with write_database(self.dbpath) as db:
