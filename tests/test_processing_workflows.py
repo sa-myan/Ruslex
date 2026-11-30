@@ -15,7 +15,8 @@ from types import SimpleNamespace
 from processing.forms import apply_decisions, review_batch
 from processing.book_status import status as book_status
 from processing.book_pipeline import start as start_book, advance as advance_book, finalize as finalize_book
-from processing.ocr import import_book, input_pages, inspect, tokenize
+from processing.ocr import import_book, input_pages, inspect, tokenize, parse_forms
+from processing.lexical_pos import canonical_pos, suspicious_identity
 from processing.forms import reopen_excluded, review_batch
 from processing.promotion import create_workspace, plan, promote
 from processing.storage import write_database
@@ -51,6 +52,81 @@ class ProcessingTest(unittest.TestCase):
         with write_database(self.workspace / "candidate.db") as db:
             return import_book(db, title="Book Two", edition="2026", source=self.ocr,
                                first=1, last=1, analyzer=FakeMorph())
+
+    def test_lexical_pos_separates_source_form_from_headword(self):
+        from types import SimpleNamespace as NS
+
+        def parse(lemma, pos):
+            return NS(normal_form=lemma, tag=NS(POS=pos), is_known=True)
+
+        class Morph:
+            def parse(self, text):
+                options = {
+                    "отработанный": [parse("отработать", "PRTF")],
+                    "отработано": [parse("отработать", "PRTS")],
+                    "отработав": [parse("отработать", "GRND")],
+                    "отработать": [parse("отработать", "INFN")],
+                    "рад": [parse("рад", "ADJS")],
+                    "рада": [parse("рад", "ADJS")],
+                    "готов": [parse("готовый", "ADJS")],
+                    "готовый": [parse("готовый", "ADJF")],
+                    "неизученное": [parse("неизученный", "PRTF")],
+                    "неизученный": [parse("неизученный", "PRTF")],
+                }
+                return options[text]
+
+        morph = Morph()
+        for surface, observed in (
+            ("отработанный", "PRTF"), ("отработано", "PRTS"),
+            ("отработав", "GRND"),
+        ):
+            with self.subTest(surface=surface):
+                candidates = parse_forms(surface, morph)
+                self.assertIn(
+                    ("отработать", "VERB", observed),
+                    {(c["lemma"], c["pos"], c["form_pos"]) for c in candidates}
+                )
+                self.assertFalse(any(
+                    c["lemma"] == "отработать" and c["pos"] in {"PRTF","PRTS","GRND"}
+                    for c in candidates
+                ))
+        self.assertEqual(
+            [(c["lemma"], c["pos"]) for c in parse_forms("рад", morph)],
+            [("рад", "ADJS")])
+        self.assertEqual(
+            [(c["lemma"], c["pos"]) for c in parse_forms("рада", morph)],
+            [("рад", "ADJS")])
+        self.assertEqual(
+            [(c["lemma"], c["pos"]) for c in parse_forms("готов", morph)],
+            [("готовый", "ADJF")])
+        # Never fabricate an infinitive for an unknown participial word.
+        self.assertEqual(
+            [(c["lemma"], c["pos"]) for c in parse_forms("неизученное", morph)],
+            [("неизученный", "PRTF")])
+        self.assertTrue(suspicious_identity("отработать", "PRTF"))
+        self.assertTrue(suspicious_identity("рад", "ADJF"))
+        self.assertFalse(suspicious_identity("отработать", "VERB"))
+
+    def test_old_form_choices_cannot_admit_participial_pos_for_an_infinitive(self):
+        from processing.forms import apply_decisions
+        with write_database(self.workspace / "candidate.db") as db:
+            db.execute("INSERT INTO books(title,edition) VALUES('Wrong POS','')")
+            book_id = db.execute(
+                "SELECT id FROM books WHERE title='Wrong POS'").fetchone()[0]
+            db.execute(
+                "INSERT INTO reviews(book_id,surface,analyses_json) VALUES(?,?,?)",
+                (book_id, "отработано", "[]"))
+            record_id = db.execute("SELECT id FROM reviews WHERE surface='отработано'").fetchone()[0]
+            candidate = {"id": record_id, "analyses": [
+                {"lemma": "отработать", "pos": "PRTF", "entry_type": "word"}
+            ]}
+            result = apply_decisions(db, [candidate], {"results": [
+                {"id": record_id, "decision": "admit", "confidence": "high",
+                 "entries": [{"lemma": "отработать", "pos": "PRTF"}]}
+            ]}, "fake")
+            self.assertEqual(result, {"needs_review": 1})
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM lexemes WHERE lemma='отработать'").fetchone()[0], 0)
 
     def test_book_status_summarizes_pending_forms_without_writing(self):
         self.import_page()

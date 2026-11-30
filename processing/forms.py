@@ -11,6 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 from .ocr import normalize
+from .lexical_pos import suspicious_identity
 from .provider import opencode
 from .progress import AIProgress
 from .storage import atomic_json
@@ -28,6 +29,15 @@ invent an analysis, and never exclude it merely because it is unfamiliar.
 Exclude only clear OCR garbage, broken fragments, or nonlexical
 letter/phonetic demonstrations. If uncertain whether a token is genuine,
 choose review rather than exclude.
+The listed pos is the POS of the canonical DICTIONARY HEADWORD, not the
+observed grammatical form. The optional form_pos indicates the grammatical
+form in the source. A PRTF, PRTS, or GRND word form normalized to a verb
+infinitive MUST be a VERB headword, not a participle or gerund headword.
+Regular short adjectives (ADJS forms of full adjectives) belong to ADJF
+headwords; genuinely short-only adjectives such as рад, должен, горазд
+belong to ADJS headwords. Never turn participles into independent entries
+unless they are separate lexicalized words. If the options fail to represent
+the genuine lexical identity, use review rather than inventing a lemma.
 Classify genuine lexical abbreviations as entry_type="abbreviation" rather
 than ordinary words. They can be inflecting (вуз) or initialisms (МГУ);
 part of speech remains independent. All-caps headings alone do NOT prove an
@@ -138,7 +148,7 @@ def apply_decisions(db, batch: list[dict], response: dict, model: str) -> dict:
                     pos = str(value.get("pos", "")).upper()
                     entry_type = value.get("entry_type", "word")
                     pair = (lemma, pos, entry_type)
-                    if pair not in allowed or pair in entries:
+                    if pair not in allowed or pair in entries or suspicious_identity(lemma, pos):
                         action = "review"
                         break
                     entries.append(pair)

@@ -20,7 +20,7 @@ WORD = re.compile(r"^[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)*$")
 ALLOWED_POS = {
     "NOUN": {"NOUN"}, "VERB": {"INFN", "VERB"},
     "ADJF": {"ADJF", "ADJS"}, "NPRO": {"NPRO"}, "NUMR": {"NUMR"},
-    "PRTF": {"PRTF", "PRTS"},
+    "PRTF": {"PRTF", "PRTS"}, "ADJS": {"ADJS"},
 }
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS form_schema_versions(

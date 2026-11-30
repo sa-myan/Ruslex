@@ -23,7 +23,8 @@ DOTTED_MATCH = re.compile(
     r"(?<![А-Яа-яЁё])(?:т\.\s*д\.|т\.\s*е\.|т\.\s*к\.|г\.|ул\.|стр\.|рис\.|им\.)(?![А-Яа-яЁё])",
     re.IGNORECASE,
 )
-POS_MAP = {"INFN": "VERB", "GRND": "VERB", "ADJS": "ADJF", "PRTS": "PRTF"}
+# Form POS is recorded separately; only canonical lexical POS is a headword.
+from .lexical_pos import canonical_pos
 
 
 def normalize(text: str) -> str:
@@ -237,12 +238,13 @@ def parse_forms(surface: str, analyzer, *, uppercase_hint: bool = False) -> list
     for analysis in analyses:
         lemma = normalize(analysis.normal_form)
         raw_pos = str(analysis.tag.POS or "UNKNOWN")
-        pos = POS_MAP.get(raw_pos, raw_pos)
+        pos = canonical_pos(raw_pos, lemma, analyzer)
         category = "abbreviation" if lemma in KNOWN_ABBREVIATIONS else "word"
         if (lemma, pos, category) in seen:
             continue
         seen.add((lemma, pos, category))
         result.append({"lemma": lemma, "pos": pos,
+                       "form_pos": raw_pos,
                        "known": bool(getattr(analysis, "is_known", False)),
                        "entry_type": category})
         if len(result) >= 7:
