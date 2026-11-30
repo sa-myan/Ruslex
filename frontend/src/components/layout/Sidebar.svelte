@@ -50,6 +50,7 @@
     {/if}
     {#if $editMode}
       <NavLink href="/pronunciation-review" title="Pronunciation review" symbol="◉" onNavigate={onClose} />
+      <NavLink href="/sense-cleanup" title="Semantic review" symbol="≋" onNavigate={onClose} />
       <NavLink href="/new" title="Add entry" symbol="＋" onNavigate={onClose} />
     {/if}
   </nav>
