@@ -656,6 +656,158 @@ def check_signup(anonymous, User, SiteOptions) -> None:
     )
 
 
+def check_sense_cleanup(anonymous, reviewer, editor, connections) -> None:
+    """Actual API/CSRF/merge/undo test on the disposable DB copy only."""
+    from django.db import transaction
+
+    check(anonymous.get("/api/sense-cleanup/next").status_code == 403,
+          "Anonymous clients cannot view semantic review candidates")
+    check(reviewer.get("/api/sense-cleanup/next").status_code == 403,
+          "Reviewer cannot access editor-only semantic cleanup")
+    with transaction.atomic(using="lexicon"):
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS sense_cleanup_items(
+                    sense_id INTEGER PRIMARY KEY REFERENCES senses(id),
+                    lexeme_id INTEGER NOT NULL REFERENCES lexemes(id),
+                    source_lexeme_id INTEGER REFERENCES lexemes(id),
+                    source_sense_id INTEGER REFERENCES senses(id),
+                    inherited_active INTEGER NOT NULL,
+                    initial_active INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    merge_target_id INTEGER REFERENCES senses(id),
+                    notes TEXT NOT NULL DEFAULT '',
+                    suggested_action TEXT NOT NULL DEFAULT '',
+                    suggested_target_id INTEGER REFERENCES senses(id),
+                    suggested_reason TEXT NOT NULL DEFAULT '',
+                    suggested_model TEXT NOT NULL DEFAULT '',
+                    suggested_fingerprint TEXT NOT NULL DEFAULT '',
+                    reviewed_at TEXT
+                )""")
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS sense_cleanup_transfers(
+                    id INTEGER PRIMARY KEY,sense_id INTEGER NOT NULL,
+                    target_sense_id INTEGER NOT NULL,kind TEXT NOT NULL,
+                    record_id INTEGER NOT NULL,fingerprint TEXT NOT NULL
+                )""")
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS sense_cleanup_history(
+                    id INTEGER PRIMARY KEY,sense_id INTEGER NOT NULL,
+                    action TEXT NOT NULL,merge_target_id INTEGER,
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )""")
+            cur.execute(
+                """INSERT INTO lexemes(lemma,pos,entry_type,human_status)
+                   VALUES('смыслотестировать','VERB','word','kept')"""
+            )
+            word_id = cur.lastrowid
+            cur.execute(
+                "INSERT INTO senses(lexeme_id,meaning,active) VALUES(%s,'to carry out',1)",
+                [word_id],
+            )
+            target_id = cur.lastrowid
+            cur.execute(
+                "INSERT INTO senses(lexeme_id,meaning,active) VALUES(%s,'to perform',0)",
+                [word_id],
+            )
+            candidate_id = cur.lastrowid
+            cur.execute(
+                """INSERT INTO sense_cleanup_items(sense_id,lexeme_id,
+                   inherited_active,initial_active)
+                   VALUES(%s,%s,1,0)""", [candidate_id, word_id],
+            )
+            cur.execute(
+                """INSERT INTO examples(sense_id,russian,english)
+                   VALUES(%s,'Он выполнил задачу.','He completed the task.')""",
+                [candidate_id],
+            )
+            cur.execute(
+                "INSERT INTO patterns(sense_id,pattern) VALUES(%s,'выполнить X')",
+                [candidate_id],
+            )
+            cur.execute("INSERT INTO tags(name,category) VALUES('semantic-test','usage')")
+            tag_id = cur.lastrowid
+            cur.execute(
+                "INSERT INTO sense_tags(sense_id,tag_id) VALUES(%s,%s)",
+                [candidate_id, tag_id],
+            )
+
+    check(editor.get("/api/sense-cleanup/next?queue=pending").status_code == 200,
+          "Editor can access the semantic cleanup queue")
+    response = editor.get("/api/sense-cleanup/next?find=" + str(candidate_id))
+    check(response.status_code == 200
+          and response.json()["item"]["sense_id"] == candidate_id,
+          "Jump finds a semantic candidate by exact sense ID")
+    check(target_id in response.json()["item"]["mergeable_ids"],
+          "Only permitted active senses are merge targets")
+    denied = json_request(
+        anonymous, "patch", f"/api/sense-cleanup/{candidate_id}/decision",
+        {"action": "keep"},
+    )
+    check(denied.status_code == 403, "Anonymous semantic decision rejected")
+    denied = json_request(
+        reviewer, "patch", f"/api/sense-cleanup/{candidate_id}/decision",
+        {"action": "keep"},
+    )
+    check(denied.status_code == 403, "Reviewer cannot modify semantic decisions")
+    denied = json_request(
+        editor, "patch", f"/api/sense-cleanup/{candidate_id}/decision",
+        {"action": "merge", "target_sense_id": candidate_id},
+    )
+    check(denied.status_code == 400, "Cannot merge a sense into itself")
+
+    approved = json_request(
+        editor, "patch", f"/api/sense-cleanup/{candidate_id}/decision",
+        {"action": "merge", "target_sense_id": target_id, "notes": "Synonyms"},
+    )
+    check(approved.status_code == 200
+          and approved.json()["status"] == "merged",
+          "Editor merges a candidate into the selected active meaning")
+    with connections["lexicon"].cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM examples WHERE sense_id=%s", [target_id])
+        check(cur.fetchone()[0] == 1, "Merge preserves candidate examples")
+        cur.execute("SELECT COUNT(*) FROM patterns WHERE sense_id=%s", [target_id])
+        check(cur.fetchone()[0] == 1, "Merge preserves candidate grammatical patterns")
+        cur.execute("SELECT COUNT(*) FROM sense_tags WHERE sense_id=%s", [target_id])
+        check(cur.fetchone()[0] == 1, "Merge preserves candidate tags")
+        cur.execute("SELECT active FROM senses WHERE id=%s", [candidate_id])
+        check(cur.fetchone()[0] == 0, "Merged candidate remains archived")
+
+    undone = json_request(
+        editor, "patch", f"/api/sense-cleanup/{candidate_id}/decision",
+        {"action": "undo"},
+    )
+    check(undone.status_code == 200 and undone.json()["status"] == "pending",
+          "Semantic decision is undoable")
+    with connections["lexicon"].cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM examples WHERE sense_id=%s", [target_id])
+        check(cur.fetchone()[0] == 0, "Undo removes only copied example")
+        cur.execute("SELECT COUNT(*) FROM patterns WHERE sense_id=%s", [target_id])
+        check(cur.fetchone()[0] == 0, "Undo removes only copied pattern")
+        cur.execute("SELECT COUNT(*) FROM sense_tags WHERE sense_id=%s", [target_id])
+        check(cur.fetchone()[0] == 0, "Undo removes only copied tag")
+        cur.execute("SELECT COUNT(*) FROM examples WHERE sense_id=%s", [candidate_id])
+        check(cur.fetchone()[0] == 1, "Undo retains original evidence")
+
+    for action, expected_active in (("keep", 1), ("reject", 0), ("defer", 0)):
+        decided = json_request(
+            editor, "patch", f"/api/sense-cleanup/{candidate_id}/decision",
+            {"action": action},
+        )
+        check(decided.status_code == 200 and decided.json()["status"] ==
+              ("kept" if action == "keep" else "rejected" if action == "reject" else "deferred"),
+              f"Editor can {action} semantic candidate")
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("SELECT active FROM senses WHERE id=%s", [candidate_id])
+            check(cur.fetchone()[0] == expected_active,
+                  f"Semantic {action} maintains correct publication state")
+        check(json_request(
+            editor, "patch", f"/api/sense-cleanup/{candidate_id}/decision",
+            {"action": "undo"},
+        ).status_code == 200, f"Undo {action} restores pending state")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="ruslex-test-") as temporary:
         temp_root = Path(temporary)
@@ -710,6 +862,7 @@ def main() -> None:
         check_pronunciation_review_jump(anonymous, reviewer, editor, connections)
         check_abbreviations(anonymous, editor, connections)
         check_constructions(anonymous, reviewer, editor, connections)
+        check_sense_cleanup(anonymous, reviewer, editor, connections)
         check_signup(anonymous, User, SiteOptions)
         print("ALL DJANGO SMOKE TESTS PASSED; live databases were not touched")
 
