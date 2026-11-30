@@ -40,6 +40,7 @@ from .pronunciation_review import (initialize as review_init, plan as review_pla
                                     refresh_candidates as review_candidates_refresh)
 from .ocr import import_book, inspect
 from .pos_audit import audit as pos_audit
+from .pos_repair import plan as pos_repair_plan, apply as pos_repair_apply
 from .participles import plan as participles_plan, initialize as participles_init, backfill as participles_backfill
 from .promotion import create_workspace, plan, promote, workspace_paths
 from .storage import atomic_json, inventory, prepare, read_database, write_database
@@ -72,6 +73,14 @@ def main(argv=None):
     pos_review.add_argument("--book", help="Filter entries attested in this book")
     pos_review.add_argument("--limit", type=int, default=200,
                             help="Maximum diagnostic items to display, 1-1000")
+    pos_fix = commands.add_parser("pos-repair", help="Guarded legacy POS repair")
+    pos_fix_actions = pos_fix.add_subparsers(dest="pos_fix_action", required=True)
+    fix_plan = pos_fix_actions.add_parser("plan", help="Read-only repair plan")
+    fix_plan.add_argument("--book", help="Filter to one imported book")
+    fix_plan.add_argument("--limit", type=int, default=50)
+    fix_apply = pos_fix_actions.add_parser("apply", help="Backup-protected repair")
+    fix_apply.add_argument("--book", help="Filter to one imported book")
+    fix_apply.add_argument("--confirm", action="store_true", required=True)
     participles = commands.add_parser("participles", help="Attested participle entries linked to source verbs")
     participle_steps = participles.add_subparsers(dest="participle_action", required=True)
     participle_plan = participle_steps.add_parser("plan", help="Read-only OCR participle extraction plan")
@@ -400,6 +409,12 @@ def main(argv=None):
             if not 1 <= args.limit <= 1000:
                 raise ValueError("--limit must be between 1 and 1000")
             result = pos_audit(LIVE_DB, book=args.book, limit=args.limit)
+        elif args.command == "pos-repair":
+            if args.pos_fix_action == "plan":
+                result = pos_repair_plan(LIVE_DB, book=args.book, limit=args.limit)
+            else:
+                result = pos_repair_apply(LIVE_DB, BACKUP_ROOT, book=args.book,
+                                          confirmed=True)
         elif args.command == "participles":
             if args.participle_action == "plan":
                 if not 1 <= args.limit <= 200:

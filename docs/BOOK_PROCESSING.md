@@ -149,6 +149,35 @@ as `followup`. Existing entries, including misclassified infinitives, are
 *not* silently repurposed. They remain available for a separate repair audit.
 `--book` is optional if you want to scan every imported book.
 
+
+## Repairing old headwords with incorrect POS
+
+`pos-audit` exempts verified, verb-linked `PRTF` and `PRTS`
+entries. Legacy infinitives mistakenly stored as `PRTF`, `PRTS`, or
+`GRND` and common short-only adjectives incorrectly marked `ADJF`
+are diagnosed separately.
+
+```sh
+./process.sh pos-repair plan --limit 50
+./process.sh pos-repair plan --book technical_book2 --limit 50
+# Only after inspecting the complete plan:
+./process.sh pos-repair apply --confirm
+```
+
+The repair is intentionally conservative. When the canonical POS has no
+existing lexeme, it relabels the entry. When there is an existing verb,
+it copies the legacy entry's senses, examples, patterns, tags,
+attestations, external links and readings into the correct entry, keeps
+the original as a hidden archival record with an ID pointer, and does
+not destroy references. Existing duplicate meanings are preserved for
+review rather than guessed away. If the source participates in
+relationships, expression composition, review queues or other
+independently linked entities, the action is blocked.
+
+The live apply operation is transactional and starts with an online
+backup. The plan never writes. Review the result, then run the normal
+dictionary and search smoke tests.
+
 ## 0. One-time processing setup
 
 ```bash

@@ -85,6 +85,13 @@ case "$command" in
   pos-audit)
     compose run --rm --no-deps rehearsal python -m processing.cli pos-audit "$@"
     ;;
+  pos-repair)
+    case "${1:-}" in
+      plan) compose run --rm --no-deps rehearsal python -m processing.cli pos-repair "$@" ;;
+      apply) compose run --rm --no-deps promoter python -m processing.cli pos-repair "$@" ;;
+      *) echo "Use ./process.sh pos-repair {plan|apply}" >&2; exit 2 ;;
+    esac
+    ;;
   participles)
     case "${1:-}" in
       plan) compose run --rm --no-deps rehearsal python -m processing.cli participles "$@" ;;
