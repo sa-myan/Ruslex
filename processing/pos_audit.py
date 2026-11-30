@@ -25,7 +25,7 @@ def audit(live: Path, *, book: str | None = None, limit: int = 200) -> dict:
                 raise ValueError(f"Expected exactly one edition for book {book!r}")
             book_id = book_ids[0][0]
             rows = db.execute(
-                """SELECT DISTINCT l.id,l.lemma,l.pos,l.entry_type,l.human_status
+                """SELECT DISTINCT l.id,l.lemma,l.pos,l.entry_type,l.human_status,l.notes
                    FROM lexemes l JOIN lexeme_pages lp ON lp.lexeme_id=l.id
                    JOIN pages p ON p.id=lp.page_id
                    WHERE p.book_id=? ORDER BY l.id""",
@@ -33,7 +33,7 @@ def audit(live: Path, *, book: str | None = None, limit: int = 200) -> dict:
             ).fetchall()
         else:
             rows = db.execute(
-                """SELECT id,lemma,pos,entry_type,human_status
+                """SELECT id,lemma,pos,entry_type,human_status,notes
                    FROM lexemes ORDER BY id"""
             ).fetchall()
         all_lemmas = {}
