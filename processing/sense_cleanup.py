@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS sense_cleanup_items (
     source_lexeme_id INTEGER REFERENCES lexemes(id),
     source_sense_id INTEGER REFERENCES senses(id),
     inherited_active INTEGER NOT NULL CHECK(inherited_active IN (0,1)),
+    initial_active INTEGER NOT NULL CHECK(initial_active IN (0,1)),
     status TEXT NOT NULL DEFAULT 'pending'
         CHECK(status IN ('pending','deferred','kept','merged','rejected')),
     merge_target_id INTEGER REFERENCES senses(id),
@@ -37,6 +38,24 @@ CREATE INDEX IF NOT EXISTS idx_sense_cleanup_status
   ON sense_cleanup_items(status,sense_id);
 CREATE INDEX IF NOT EXISTS idx_sense_cleanup_word
   ON sense_cleanup_items(lexeme_id,status);
+CREATE TABLE IF NOT EXISTS sense_cleanup_transfers (
+    id INTEGER PRIMARY KEY,
+    sense_id INTEGER NOT NULL REFERENCES senses(id),
+    target_sense_id INTEGER NOT NULL REFERENCES senses(id),
+    kind TEXT NOT NULL CHECK(kind IN ('examples','patterns','sense_tags')),
+    record_id INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sense_cleanup_transfers
+  ON sense_cleanup_transfers(sense_id);
+CREATE TABLE IF NOT EXISTS sense_cleanup_history (
+    id INTEGER PRIMARY KEY,
+    sense_id INTEGER NOT NULL REFERENCES senses(id),
+    action TEXT NOT NULL,
+    merge_target_id INTEGER REFERENCES senses(id),
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 def installed(db) -> bool:
@@ -44,15 +63,25 @@ def installed(db) -> bool:
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sense_cleanup_items'"
     ).fetchone() is not None
 
+def install_in_transaction(db) -> None:
+    """Execute schema without sqlite3.executescript() auto-committing a transaction."""
+    for statement in SCHEMA.split(";"):
+        if statement.strip():
+            db.execute(statement)
+
+
 def register(db, *, new_sense_id: int, old_sense_id: int,
              word_id: int, old_word_id: int, inherited_active: int) -> None:
     if not installed(db):
         raise RuntimeError("Semantic review schema is not initialized")
     db.execute(
         """INSERT OR IGNORE INTO sense_cleanup_items(
-           sense_id, lexeme_id, source_lexeme_id, source_sense_id, inherited_active)
-           VALUES(?,?,?,?,?)""",
-        (new_sense_id, word_id, old_word_id, old_sense_id, inherited_active),
+           sense_id, lexeme_id, source_lexeme_id, source_sense_id,
+           inherited_active,initial_active)
+           VALUES(?,?,?,?,?,?)""",
+        (new_sense_id, word_id, old_word_id, old_sense_id, inherited_active,
+         db.execute("SELECT active FROM senses WHERE id=?",
+                    (new_sense_id,)).fetchone()[0]),
     )
 
 def initialize(live: Path, backups: Path) -> dict:
@@ -62,7 +91,8 @@ def initialize(live: Path, backups: Path) -> dict:
             return {"installed": True, "changed": False}
     backup = _backup(live, backups, "sense-cleanup-init")
     with write_database(live) as db:
-        db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+        db.execute("BEGIN IMMEDIATE")
+        install_in_transaction(db)
         _check(db)
     return {"installed": True, "changed": True, "backup": str(backup)}
 
@@ -239,8 +269,9 @@ def suggest(live: Path, workspace: Path, *, model: str, limit: int = 20,
             """SELECT sense_id,lexeme_id FROM sense_cleanup_items
                WHERE status IN ('pending','deferred') ORDER BY lexeme_id,sense_id"""
         ).fetchall()
+        attempts = 0
         for row in candidates:
-            if sum(result_counts.values()) >= limit:
+            if attempts >= limit:
                 break
             data = _input(db, row["lexeme_id"], row["sense_id"])
             fingerprint = _hash_input(data)
@@ -248,6 +279,7 @@ def suggest(live: Path, workspace: Path, *, model: str, limit: int = 20,
             if key in stored and stored[key].get("fingerprint") == fingerprint:
                 result_counts["cached"] += 1
                 continue
+            attempts += 1
             response = provider(PROMPT + json.dumps(data, ensure_ascii=False),
                                 model, executable, timeout)
             if not isinstance(response, dict) or type(response.get("sense_id")) is not int or response["sense_id"] != row["sense_id"]:

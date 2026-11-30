@@ -237,6 +237,7 @@ def plan(live: Path, *, book: str | None = None, limit: int = 30) -> dict:
 
 
 def _copy_children(db, source: int, destination: int, tables: set[str]) -> Counter:
+    from .sense_cleanup import register
     changes = Counter()
     sense_id_map = {}
     # A canonical entry that already has published meanings must not
@@ -269,6 +270,10 @@ def _copy_children(db, source: int, destination: int, tables: set[str]) -> Count
                 (destination, old["meaning"], new_active, old["description"]),
             ).lastrowid
             changes["senses_copied"] += 1
+            register(db, new_sense_id=new_id, old_sense_id=old["id"],
+                     word_id=destination, old_word_id=source,
+                     inherited_active=old["active"])
+            changes["semantic_reviews_created"] += 1
             if old["active"] and not new_active:
                 changes["new_senses_staged_inactive"] += 1
             elif new_active:
@@ -406,6 +411,8 @@ def apply(live: Path, backups: Path, *, book: str | None = None,
         db.execute("BEGIN IMMEDIATE")
         tables = _tables(db)
         relabelled_ids = set()
+        from .sense_cleanup import install_in_transaction
+        install_in_transaction(db)
         for item in _proposals(db, book=book):
             if item["action"] == "blocked":
                 changes["blocked"] += 1
