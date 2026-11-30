@@ -262,18 +262,32 @@ def capture(db, *, book: str | None = None, morph=None) -> dict:
     valid, statuses = _classify(db, items)
     added = Counter()
     ids_for_forms = set()
+    # _classify() runs before any inserts, so several eligible participles
+    # can all see the same parent verb as missing. Resolve parent IDs against
+    # the *current transaction*, not their stale pre-insert classification.
+    parent_ids: dict[str, int] = {}
     for item in valid:
-        if item["status"] == "already_linked":
-            # Still append newly attested pages in a later book.
-            pass
-        parent_id = item["verb_id"]
+        parent_id = parent_ids.get(item["verb"])
         if parent_id is None:
-            parent_id = db.execute(
-                """INSERT INTO lexemes(lemma,pos,entry_type,human_status)
-                   VALUES(?,'VERB','word','followup')""",
+            existing_parent = db.execute(
+                "SELECT id,entry_type,human_status FROM lexemes WHERE lemma=? AND pos='VERB'",
                 (item["verb"],),
-            ).lastrowid
-            added["new_parent_verbs_for_review"] += 1
+            ).fetchone()
+            if existing_parent:
+                if (existing_parent["entry_type"] != "word"
+                        or existing_parent["human_status"] == "hidden"):
+                    raise RuntimeError(
+                        f"Parent verb became unsuitable during backfill: {item['verb']}"
+                    )
+                parent_id = existing_parent["id"]
+            else:
+                parent_id = db.execute(
+                    """INSERT INTO lexemes(lemma,pos,entry_type,human_status)
+                       VALUES(?,'VERB','word','followup')""",
+                    (item["verb"],),
+                ).lastrowid
+                added["new_parent_verbs_for_review"] += 1
+            parent_ids[item["verb"]] = parent_id
         entry_id = item["existing_id"]
         if entry_id is None:
             entry_id = db.execute(

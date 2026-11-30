@@ -188,6 +188,39 @@ class ParticipleTest(unittest.TestCase):
         self.assertEqual(repeat["added"].get("new_links", 0), 0)
         self.assertEqual(repeat["added"].get("new_attestations", 0), 0)
 
+    def test_missing_parent_is_inserted_once_for_multiple_participles(self):
+        """Two participles sharing an absent infinitive must reuse its new ID."""
+        initialize(self.dbpath, self.root / "backups")
+        with write_database(self.dbpath) as db:
+            db.execute("DELETE FROM lexemes WHERE lemma='прочитать' AND pos='VERB'")
+        before = plan(self.dbpath, book="technical_book2", morph=self.morph)
+        self.assertEqual(before["eligible"]["safe"], 2)
+
+        result = backfill(self.dbpath, self.root / "backups",
+                          book="technical_book2", confirmed=True, morph=self.morph)
+        self.assertEqual(result["added"]["new_parent_verbs_for_review"], 1)
+        self.assertEqual(result["added"]["new_participle_entries"], 2)
+        self.assertEqual(result["added"]["new_links"], 2)
+        with read_database(self.dbpath) as db:
+            parents = db.execute(
+                "SELECT id,human_status FROM lexemes WHERE lemma='прочитать' AND pos='VERB'"
+            ).fetchall()
+            self.assertEqual(len(parents), 1)
+            self.assertEqual(parents[0]["human_status"], "followup")
+            links = db.execute(
+                "SELECT DISTINCT verb_id FROM participial_links"
+            ).fetchall()
+            self.assertEqual(len(links), 1)
+            self.assertEqual(links[0]["verb_id"], parents[0]["id"])
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+        rerun = backfill(self.dbpath, self.root / "backups",
+                         book="technical_book2", confirmed=True, morph=self.morph)
+        self.assertEqual(rerun["added"].get("new_parent_verbs_for_review", 0), 0)
+        self.assertEqual(rerun["added"].get("new_participle_entries", 0), 0)
+        self.assertEqual(rerun["added"].get("new_links", 0), 0)
+
     def test_does_not_mutate_without_confirmation(self):
         initialize(self.dbpath, self.root / "backups")
         before = self.dbpath.read_bytes()
