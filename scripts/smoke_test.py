@@ -530,60 +530,95 @@ def check_abbreviations(anonymous, editor, connections) -> None:
 
 
 def check_constructions(anonymous, reviewer, editor, connections) -> None:
-    """Construction review remains isolated from existing lexical expression data."""
+    """Test construction review against populated as well as empty dictionaries.
+
+    All writes below are to the disposable SQLite backup created by main().
+    Existing constructions must never be repurposed as test fixtures.
+    """
     with connections["lexicon"].cursor() as cursor:
         cursor.execute("SELECT 1 FROM sqlite_master WHERE name='constructions'")
         if cursor.fetchone() is None:
             print("SKIP construction API: optional schema not initialized")
             return
+        cursor.execute("SELECT COALESCE(MAX(id), 0) FROM constructions")
+        original_max_id = cursor.fetchone()[0]
+
+        # Always seed one existing, published record in the disposable DB.
+        # This exercises the bug that was previously hidden on empty databases:
+        # the smoke test wrongly assumed ID 1 did not exist.
+        seed_token = f"smoke_existing_{original_max_id + 1}"
+        cursor.execute(
+            """INSERT INTO constructions(
+                   pattern,pattern_key,meaning,grammar,human_status,created_at)
+               VALUES(%s,%s,%s,%s,'kept',datetime('now'))""",
+            [f"если X, то Y ({seed_token})", seed_token,
+             "pre-existing smoke fixture", "smoke test only"])
+        existing_id = cursor.lastrowid
+        cursor.execute("SELECT COALESCE(MAX(id), 0) FROM constructions")
+        previous_max_id = cursor.fetchone()[0]
+
     listing = anonymous.get("/api/constructions")
     check(listing.status_code == 200 and listing.json()["installed"],
           "Public constructions endpoint responds")
-    denied = json_request(anonymous, "patch", "/api/constructions/1/status",
-                          {"human_status": "kept"})
+
+    # Choose a non-existent ID above all stored IDs, including the seed.
+    missing_id = previous_max_id + 1000
+    denied = json_request(anonymous, "patch", f"/api/constructions/{existing_id}/status",
+                          {"human_status": "hidden"})
     check(denied.status_code == 403, "Anonymous users cannot classify constructions")
-    denied = json_request(editor, "patch", "/api/constructions/1/status",
+    denied = json_request(editor, "patch", f"/api/constructions/{missing_id}/status",
                           {"human_status": "kept"})
-    check(denied.status_code == 404, "Editor has reviewer rights; missing construction returns 404")
-    invalid = json_request(reviewer, "patch", "/api/constructions/1/status",
+    check(denied.status_code == 404,
+          "Editor has reviewer rights; genuinely missing construction returns 404")
+    invalid = json_request(reviewer, "patch", f"/api/constructions/{existing_id}/status",
                            {"human_status": "not-real"})
     check(invalid.status_code == 400, "Invalid construction status rejected")
+
+    # Isolate the new fixture by a unique searchable token rather than
+    # hard-coding a real canonical construction that may already exist.
+    token = f"smoke_pending_{missing_id}"
+    pattern = f"чем X, тем Y ({token})"
     with connections["lexicon"].cursor() as cursor:
         cursor.execute(
             """INSERT INTO constructions(pattern,pattern_key,meaning,grammar,created_at)
                VALUES(%s,%s,%s,%s,datetime('now'))""",
-            ["чем X, тем Y", "чем x, тем y", "the more, the more", "comparatives"])
+            [pattern, pattern.casefold(), "the more, the more", "comparatives"])
         construction_id = cursor.lastrowid
         cursor.execute(
             "INSERT INTO construction_examples(construction_id,russian,english) VALUES(%s,%s,%s)",
             [construction_id, "Чем больше читаешь, тем больше узнаёшь.",
              "The more you read, the more you learn."])
-    public = anonymous.get("/api/constructions").json()
-    check(not any(item["id"] == construction_id for item in public["items"]),
-          "Pending constructions are PRIVATE even before review")
+
+    scoped_url = f"/api/constructions?q={token}"
+    public = anonymous.get(scoped_url).json()
+    check(public["total"] == 0,
+          "Pending constructions are PRIVATE even in explicitly filtered public search")
     check(anonymous.get("/api/construction-review/next").status_code == 403,
           "Public clients cannot enumerate construction proposals")
-    queue = reviewer.get("/api/construction-review/next?queue=deferred")
+    queue = reviewer.get(
+        f"/api/construction-review/next?queue=deferred&after={previous_max_id}")
     check(queue.status_code == 200 and queue.json()["item"]["id"] == construction_id,
-          "Reviewer can inspect deferred construction with source-backed card")
+          "Reviewer can inspect newly deferred construction even with existing queue items")
     check(reviewer.get("/api/construction-review/next?queue=wrong").status_code == 400,
           "Review queue validates filters")
     note_response = json_request(
         reviewer, "patch", f"/api/constructions/{construction_id}/status",
         {"human_status": "unreviewed", "notes": "Inspect surrounding context"})
     check(note_response.status_code == 200, "Reviewer can reopen with private note")
-    queue = reviewer.get("/api/construction-review/next?queue=pending")
-    check(queue.json()["item"]["notes"] == "Inspect surrounding context",
-          "Review queue preserves notes")
+    queue = reviewer.get(
+        f"/api/construction-review/next?queue=pending&after={previous_max_id}")
+    check(queue.status_code == 200 and
+          queue.json()["item"]["id"] == construction_id and
+          queue.json()["item"]["notes"] == "Inspect surrounding context",
+          "Review queue preserves notes and selects the correct pending item")
     response = json_request(
         reviewer, "patch", f"/api/constructions/{construction_id}/status",
         {"human_status": "hidden"})
     check(response.status_code == 200, "Reviewer can hide a construction")
-    check(not any(item["id"] == construction_id for item in
-                  anonymous.get("/api/constructions").json()["items"]),
+    check(anonymous.get(scoped_url).json()["total"] == 0,
           "Hidden construction inaccessible to public list")
     check(any(item["id"] == construction_id for item in
-              reviewer.get("/api/constructions?status=all").json()["items"]),
+              reviewer.get(f"/api/constructions?status=all&q={token}").json()["items"]),
           "Reviewer can inspect hidden constructions")
     response = json_request(
         reviewer, "patch", f"/api/constructions/{construction_id}/status",
@@ -592,10 +627,17 @@ def check_constructions(anonymous, reviewer, editor, connections) -> None:
     check(anonymous.get("/api/constructions?status=hidden").json()["total"] ==
           anonymous.get("/api/constructions").json()["total"],
           "Anonymous clients cannot force hidden status listing")
-    check(any(item["id"] == construction_id for item in
-              anonymous.get("/api/constructions").json()["items"]),
+    public = anonymous.get(scoped_url).json()
+    check(public["total"] == 1 and public["items"][0]["id"] == construction_id,
           "Kept construction becomes public only after reviewer acceptance")
 
+    # The pre-existing fixture, and by extension real pre-existing rows, must
+    # not be overwritten by any of the review tests.
+    with connections["lexicon"].cursor() as cursor:
+        cursor.execute(
+            "SELECT human_status FROM constructions WHERE id=%s", [existing_id])
+        check(cursor.fetchone()[0] == "kept",
+              "Pre-existing construction keeps its review status")
 
 def check_signup(anonymous, User, SiteOptions) -> None:
     SiteOptions.objects.filter(pk=1).update(registration_open=True)
