@@ -125,6 +125,30 @@ no records are automatically relabeled. Resolve collisions and form-generation
 implications before introducing a guarded backup-based correction command.
 Do not rebuild or reimport the whole book to correct an already-promoted entry.
 
+## Attested participles and linking to verbs
+
+Participles found in admitted OCR surface forms can be extracted into
+separate searchable `PRTF` and `PRTS` entries. They have their OWN
+textbook references, a link to the verified infinitive, and, for short
+participles, a link to an attested full participle when one is present.
+No unattested participles are automatically added, and ambiguous
+adjective/participle analyses are withheld. The workflow never invents
+dictionary senses or alters existing entries.
+
+```sh
+./process.sh participles plan --book technical_book2 --limit 20
+./process.sh participles init --confirm
+./process.sh participles backfill --book technical_book2 --confirm
+./process.sh participles plan --book technical_book2 --limit 20
+```
+
+`plan` is read-only. `init` and `backfill` take backups and run inside the
+network-disabled promoter. Each backfill is idempotent. Generated participles
+are initially `unreviewed`; parent verbs that had no prior entry are added
+as `followup`. Existing entries, including misclassified infinitives, are
+*not* silently repurposed. They remain available for a separate repair audit.
+`--book` is optional if you want to scan every imported book.
+
 ## 0. One-time processing setup
 
 ```bash

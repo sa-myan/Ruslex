@@ -155,7 +155,30 @@ export interface WordForm {
   stressed?: string | null;
 }
 
+export interface ParticipleLink {
+  verb_id: number;
+  verb_lemma: string;
+  full_participle_id: number | null;
+  full_participle_lemma: string | null;
+  tense: string;
+  voice: string;
+}
+
+export interface ParticipleChild {
+  id: number;
+  lemma: string;
+  pos: string;
+  tense: string;
+  voice: string;
+}
+
+export interface ParticipleData {
+  parent: ParticipleLink | null;
+  derived: ParticipleChild[];
+}
+
 export interface Entry extends Summary {
+  participial?: ParticipleData | null;
   pronunciations: Pronunciation[];
   word_forms: WordForm[];
   notes: string;

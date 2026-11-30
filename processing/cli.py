@@ -40,6 +40,7 @@ from .pronunciation_review import (initialize as review_init, plan as review_pla
                                     refresh_candidates as review_candidates_refresh)
 from .ocr import import_book, inspect
 from .pos_audit import audit as pos_audit
+from .participles import plan as participles_plan, initialize as participles_init, backfill as participles_backfill
 from .promotion import create_workspace, plan, promote, workspace_paths
 from .storage import atomic_json, inventory, prepare, read_database, write_database
 from .workflow import report, run
@@ -71,6 +72,16 @@ def main(argv=None):
     pos_review.add_argument("--book", help="Filter entries attested in this book")
     pos_review.add_argument("--limit", type=int, default=200,
                             help="Maximum diagnostic items to display, 1-1000")
+    participles = commands.add_parser("participles", help="Attested participle entries linked to source verbs")
+    participle_steps = participles.add_subparsers(dest="participle_action", required=True)
+    participle_plan = participle_steps.add_parser("plan", help="Read-only OCR participle extraction plan")
+    participle_plan.add_argument("--book", help="Only forms attested in the given book")
+    participle_plan.add_argument("--limit", type=int, default=20)
+    for name in ("init", "backfill"):
+        command = participle_steps.add_parser(name)
+        command.add_argument("--confirm", action="store_true", required=True)
+        if name == "backfill":
+            command.add_argument("--book", help="Only forms attested in the given book")
     constructions = commands.add_parser("constructions", help="Productive constructions: historical audit")
     actions = constructions.add_subparsers(dest="construction_action", required=True)
     actions.add_parser("init", help="Install construction tables with backup").add_argument(
@@ -389,6 +400,16 @@ def main(argv=None):
             if not 1 <= args.limit <= 1000:
                 raise ValueError("--limit must be between 1 and 1000")
             result = pos_audit(LIVE_DB, book=args.book, limit=args.limit)
+        elif args.command == "participles":
+            if args.participle_action == "plan":
+                if not 1 <= args.limit <= 200:
+                    raise ValueError("--limit must be between 1 and 200")
+                result = participles_plan(LIVE_DB, book=args.book, limit=args.limit)
+            elif args.participle_action == "init":
+                result = participles_init(LIVE_DB, BACKUP_ROOT)
+            else:
+                result = participles_backfill(
+                    LIVE_DB, BACKUP_ROOT, book=args.book, confirmed=True)
         elif args.command == "audit":
             if not 0 <= args.sample_size <= 1000:
                 raise ValueError("--sample-size must be between 0 and 1000")

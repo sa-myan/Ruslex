@@ -191,6 +191,37 @@ def _entry_source_sample(word_id: int) -> tuple[list[dict], dict]:
     return sample, totals
 
 
+def _participial_rows(word_id: int) -> dict | None:
+    """Optional metadata from the separately installed participial links table."""
+    from django.db import connections
+
+    with connections[LEXICON].cursor() as cursor:
+        cursor.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='participial_links'"
+        )
+        if cursor.fetchone() is None:
+            return None
+    own = legacy_rows(
+        """SELECT pl.verb_id,v.lemma AS verb_lemma,pl.full_participle_id,
+                  f.lemma AS full_participle_lemma,pl.tense,pl.voice
+           FROM participial_links pl JOIN lexemes v ON v.id=pl.verb_id
+           LEFT JOIN lexemes f ON f.id=pl.full_participle_id
+           WHERE pl.participle_id=%s""",
+        [word_id],
+    )
+    derived = legacy_rows(
+        """SELECT l.id,l.lemma,l.pos,pl.tense,pl.voice
+           FROM participial_links pl JOIN lexemes l ON l.id=pl.participle_id
+           WHERE pl.verb_id=%s
+           ORDER BY l.lemma,l.pos,l.id""",
+        [word_id],
+    )
+    return {
+        "parent": own[0] if own else None,
+        "derived": derived,
+    }
+
+
 def detail(word_id: int, *, private_notes: bool = False) -> dict:
     entry = Lexeme.objects.using(LEXICON).filter(pk=word_id).first()
     if entry is None:
@@ -215,6 +246,7 @@ def detail(word_id: int, *, private_notes: bool = False) -> dict:
                                                   display_lemma(entry.lemma, readings)),
         "pronunciations": readings,
         "word_forms": inflected_forms(word_id) if entry.entry_type in ("word", "abbreviation") else [],
+        "participial": _participial_rows(word_id),
         "pos": entry.pos,
         "entry_type": entry.entry_type,
         "aspect": entry.aspect,
