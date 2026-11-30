@@ -37,7 +37,14 @@ class FakeMorph:
                       ("past", "pssv", "sing", "masc"))
         plural = Parse("прочитанные", "PRTF", "прочитать",
                        ("past", "pssv", "plur", "nomn"))
-        full.lexeme = short.lexeme = plural.lexeme = [full, short, plural]
+        feminine = Parse("прочитана", "PRTS", "прочитать",
+                         ("past", "pssv", "sing", "femn"))
+        neuter = Parse("прочитано", "PRTS", "прочитать",
+                       ("past", "pssv", "sing", "neut"))
+        short_plural = Parse("прочитаны", "PRTS", "прочитать",
+                             ("past", "pssv", "plur"))
+        full.lexeme = short.lexeme = plural.lexeme = [
+            full, short, plural, feminine, neuter, short_plural]
         verb = Parse("прочитать", "INFN", "прочитать")
         ambiguous = Parse("учёный", "PRTF", "учить",
                            ("past", "pssv", "sing", "masc", "nomn"))
