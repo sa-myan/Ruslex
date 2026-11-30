@@ -167,6 +167,76 @@ class PosRepairTest(unittest.TestCase):
                 "SELECT pos FROM lexemes WHERE id=12"
             ).fetchone()[0], "ADJS")
 
+    def test_exact_duplicate_sense_reused_without_losing_children(self):
+        with write_database(self.dbpath) as db:
+            db.execute(
+                """INSERT INTO senses(id,lexeme_id,meaning,description,active)
+                   VALUES(33,11,'to complete a shift','legacy meaning',1)"""
+            )
+            db.execute(
+                """INSERT INTO examples(sense_id,russian,english)
+                   VALUES(33,'Он отработал.','He worked.')"""
+            )
+        preview = plan(self.dbpath)
+        source = next(item for item in preview["sample"] if item["id"] == 10)
+        self.assertEqual(source["exact_senses_already_at_target"], 1)
+        self.assertEqual(source["distinct_senses_to_copy"], 0)
+        result = apply(self.dbpath, self.backups, confirmed=True)
+        self.assertEqual(result["changes"]["identical_senses_reused"], 1)
+        self.assertEqual(result["changes"].get("senses_copied", 0), 0)
+        with read_database(self.dbpath) as db:
+            self.assertEqual(db.execute(
+                """SELECT COUNT(*) FROM senses
+                   WHERE lexeme_id=11 AND meaning='to complete a shift'"""
+            ).fetchone()[0], 1)
+            self.assertEqual(db.execute(
+                """SELECT COUNT(*) FROM examples
+                   WHERE sense_id=33 AND russian='Он отработал.'"""
+            ).fetchone()[0], 1)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM patterns WHERE sense_id=33"
+            ).fetchone()[0], 1)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM sense_pronunciations WHERE sense_id=33"
+            ).fetchone()[0], 1)
+
+    def test_expression_links_and_pronunciation_candidates_survive_merge(self):
+        from processing.pronunciation_review import SCHEMA as REVIEW_SCHEMA
+        with write_database(self.dbpath) as db:
+            db.executescript(REVIEW_SCHEMA)
+            db.execute(
+                """INSERT INTO lexemes(
+                   id,lemma,pos,entry_type,human_status)
+                   VALUES(44,'отработать смену','OTHER','expression','kept')"""
+            )
+            db.execute(
+                """INSERT INTO expression_components(
+                   expression_id,word_id,position,surface)
+                   VALUES(44,10,1,'отработать')"""
+            )
+            db.execute(
+                """INSERT INTO pronunciation_review_candidates(
+                   lexeme_id,reading,reference_ids,reference_types,reference_glosses,
+                   source_warnings,fingerprint)
+                   VALUES(10,'отрабо́тать','[]','[]','[]','[]','fake')"""
+            )
+        before = plan(self.dbpath)
+        source = next(item for item in before["sample"] if item["id"] == 10)
+        self.assertEqual(source["action"], "copy_and_archive")
+        result = apply(self.dbpath, self.backups, confirmed=True)
+        self.assertEqual(result["changes"]["expression_component_links_retargeted"], 1)
+        self.assertEqual(result["changes"]["pronunciation_candidates_copied"], 1)
+        with read_database(self.dbpath) as db:
+            self.assertEqual(db.execute(
+                "SELECT word_id FROM expression_components WHERE expression_id=44"
+            ).fetchone()[0], 11)
+            self.assertEqual(db.execute(
+                """SELECT COUNT(*) FROM pronunciation_review_candidates
+                   WHERE lexeme_id=11 AND reading='отрабо́тать'"""
+            ).fetchone()[0], 1)
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_explicit_confirm_required(self):
         before = self.dbpath.read_bytes()
         with self.assertRaisesRegex(ValueError, "confirm"):
