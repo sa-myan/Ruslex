@@ -20,7 +20,8 @@ BAD_VERB_POS = {"PRTF", "PRTS", "GRND"}
 # Optional tables in older Ruslex snapshots are deliberately supported.
 ALLOWED_REFERENCES = {
     "senses", "lexeme_pages", "lexeme_pronunciations", "lexeme_forms",
-    "external_links",
+    "external_links", "pronunciation_review_candidates",
+    "expression_components",
 }
 # The source must not be referenced by a relation, expression component,
 # pronunciation queue, construction link or other independent entity.
@@ -29,13 +30,11 @@ _BLOCK_ASSOCIATIONS = (
     ("lexeme_relations", "source_lexeme_id"),
     ("lexeme_relations", "target_lexeme_id"),
     ("expression_components", "expression_id"),
-    ("expression_components", "word_id"),
     ("participial_links", "participle_id"),
     ("participial_links", "verb_id"),
     ("participial_links", "full_participle_id"),
     ("construction_expression_links", "expression_id"),
     ("pronunciation_review_queue", "lexeme_id"),
-    ("pronunciation_review_candidates", "lexeme_id"),
 )
 
 
@@ -115,6 +114,11 @@ def _proposals(db, *, book: str | None = None):
                     (row["id"],),
                 ).fetchone():
                     blockers.append(f"linked:{table}.{column}")
+            if "expression_components" in tables and db.execute(
+                "SELECT 1 FROM expression_components WHERE word_id=? AND expression_id=?",
+                (row["id"], target["id"]),
+            ).fetchone():
+                blockers.append("expression_self_reference")
             blockers.extend(_unexpected_references(db, tables, row["id"]))
         senses = db.execute(
             "SELECT COUNT(*) FROM senses WHERE lexeme_id=?", (row["id"],),
@@ -123,6 +127,19 @@ def _proposals(db, *, book: str | None = None):
             "SELECT COUNT(*) FROM lexeme_pronunciations WHERE lexeme_id=?",
             (row["id"],),
         ).fetchone()[0] if "lexeme_pronunciations" in tables else 0
+        existing_senses = 0
+        if target:
+            existing_senses = db.execute(
+                """SELECT COUNT(*) FROM senses s
+                   WHERE s.lexeme_id=? AND EXISTS(
+                       SELECT 1 FROM senses other
+                       WHERE other.lexeme_id=?
+                         AND other.meaning=s.meaning
+                         AND other.description=s.description
+                         AND other.active=s.active
+                   )""",
+                (row["id"], target["id"]),
+            ).fetchone()[0]
         result.append({
             "id": row["id"], "lemma": row["lemma"],
             "old_pos": row["pos"], "correct_pos": pos,
@@ -130,7 +147,9 @@ def _proposals(db, *, book: str | None = None):
             "action": ("blocked" if blockers else "copy_and_archive" if target
                        else "relabel"),
             "blockers": blockers,
-            "senses": senses, "pronunciations": pronunciations,
+            "senses": senses, "exact_senses_already_at_target": existing_senses,
+            "distinct_senses_to_copy": senses - existing_senses if target else 0,
+            "pronunciations": pronunciations,
         })
     return result
 
@@ -144,6 +163,14 @@ def plan(live: Path, *, book: str | None = None, limit: int = 30) -> dict:
     return {
         "book": book, "candidates": len(proposals),
         "actions": dict(Counter(p["action"] for p in proposals)),
+        "exact_senses_already_at_targets": sum(
+            p["exact_senses_already_at_target"] for p in proposals
+            if p["action"] == "copy_and_archive"
+        ),
+        "distinct_senses_to_copy": sum(
+            p["distinct_senses_to_copy"] for p in proposals
+            if p["action"] == "copy_and_archive"
+        ),
         "sample": proposals[:limit],
         "truncated": max(len(proposals) - limit, 0),
         "data_mutation": "none",
@@ -157,31 +184,52 @@ def _copy_children(db, source: int, destination: int, tables: set[str]) -> Count
     for old in db.execute(
         "SELECT * FROM senses WHERE lexeme_id=? ORDER BY id", (source,),
     ).fetchall():
-        new_id = db.execute(
-            """INSERT INTO senses(lexeme_id,meaning,active,description)
-               VALUES(?,?,?,?)""",
-            (destination, old["meaning"], old["active"], old["description"]),
-        ).lastrowid
+        # Only collapse EXACT duplicate senses. Similar translations with
+        # different descriptions/statuses are intentionally left distinct.
+        match = db.execute(
+            """SELECT id FROM senses WHERE lexeme_id=?
+                 AND meaning=? AND description=? AND active=?
+               ORDER BY id LIMIT 1""",
+            (destination, old["meaning"], old["description"], old["active"]),
+        ).fetchone()
+        if match:
+            new_id = match["id"]
+            changes["identical_senses_reused"] += 1
+        else:
+            new_id = db.execute(
+                """INSERT INTO senses(lexeme_id,meaning,active,description)
+                   VALUES(?,?,?,?)""",
+                (destination, old["meaning"], old["active"], old["description"]),
+            ).lastrowid
+            changes["senses_copied"] += 1
         sense_id_map[old["id"]] = new_id
-        changes["senses_copied"] += 1
         for ex in db.execute(
             "SELECT russian,english,active FROM examples WHERE sense_id=?",
             (old["id"],),
         ).fetchall():
-            db.execute(
-                "INSERT INTO examples(sense_id,russian,english,active) VALUES(?,?,?,?)",
+            if not db.execute(
+                """SELECT 1 FROM examples WHERE sense_id=? AND russian=?
+                      AND english=? AND active=? LIMIT 1""",
                 (new_id, ex["russian"], ex["english"], ex["active"]),
-            )
-            changes["examples_copied"] += 1
+            ).fetchone():
+                db.execute(
+                    "INSERT INTO examples(sense_id,russian,english,active) VALUES(?,?,?,?)",
+                    (new_id, ex["russian"], ex["english"], ex["active"]),
+                )
+                changes["examples_copied"] += 1
         for pat in db.execute(
             "SELECT pattern,active FROM patterns WHERE sense_id=?",
             (old["id"],),
         ).fetchall():
-            db.execute(
-                "INSERT INTO patterns(sense_id,pattern,active) VALUES(?,?,?)",
+            if not db.execute(
+                "SELECT 1 FROM patterns WHERE sense_id=? AND pattern=? AND active=? LIMIT 1",
                 (new_id, pat["pattern"], pat["active"]),
-            )
-            changes["patterns_copied"] += 1
+            ).fetchone():
+                db.execute(
+                    "INSERT INTO patterns(sense_id,pattern,active) VALUES(?,?,?)",
+                    (new_id, pat["pattern"], pat["active"]),
+                )
+                changes["patterns_copied"] += 1
         for tag in db.execute(
             "SELECT tag_id FROM sense_tags WHERE sense_id=?", (old["id"],),
         ).fetchall():
@@ -211,6 +259,29 @@ def _copy_children(db, source: int, destination: int, tables: set[str]) -> Count
                 (destination, ref["label"], ref["url"]),
             )
             changes["external_links_copied"] += cur.rowcount
+
+    if "pronunciation_review_candidates" in tables:
+        for option in db.execute(
+            """SELECT reading,reference_ids,reference_types,reference_glosses,
+                      source_warnings,fingerprint
+               FROM pronunciation_review_candidates WHERE lexeme_id=?""",
+            (source,),
+        ).fetchall():
+            cur = db.execute(
+                """INSERT OR IGNORE INTO pronunciation_review_candidates(
+                       lexeme_id,reading,reference_ids,reference_types,reference_glosses,
+                       source_warnings,fingerprint)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (destination, *tuple(option)),
+            )
+            changes["pronunciation_candidates_copied"] += cur.rowcount
+
+    if "expression_components" in tables:
+        moved = db.execute(
+            "UPDATE expression_components SET word_id=? WHERE word_id=?",
+            (destination, source),
+        )
+        changes["expression_component_links_retargeted"] += moved.rowcount
 
     # Preserve source pronunciation records (and all original associations);
     # attach equivalent destination readings to the new destination senses.
