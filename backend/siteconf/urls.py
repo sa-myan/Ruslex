@@ -49,6 +49,8 @@ urlpatterns = [
     path("api/constructions", dictionary.construction_list),
     path("api/construction-review/next", dictionary.construction_review_next),
     path("api/constructions/<int:construction_id>/status", dictionary.construction_status),
+    path("api/sense-cleanup/next", dictionary.sense_cleanup_next),
+    path("api/sense-cleanup/<int:sense_id>/decision", dictionary.sense_cleanup_decision),
     path("api/tags", dictionary.tags),
     path("api/meta", dictionary.meta),
     re_path(r"^(?!api(?:/|$)|admin(?:/|$)|static(?:/|$)).*$", spa),

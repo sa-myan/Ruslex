@@ -16,7 +16,7 @@ from django.views.decorators.http import require_http_methods
 
 from accounts.api import has_edit, has_review
 
-from . import queries, services, pronunciation, pronunciation_review, constructions
+from . import queries, services, pronunciation, pronunciation_review, constructions, sense_cleanup
 from .catalog import ANIMACIES, ASPECTS, PARTS_OF_SPEECH, RELATIONS
 
 
@@ -399,3 +399,35 @@ def construction_status(request, construction_id: int):
         raise services.BadRequest("Expected human_status and optional notes only")
     return respond(constructions.update_status(
         construction_id, payload["human_status"], payload.get("notes")))
+
+
+@api_errors
+@require_http_methods(["GET"])
+def sense_cleanup_next(request):
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    try:
+        after = int(request.GET.get("after", "0"))
+    except (ValueError, TypeError) as exc:
+        raise services.BadRequest("Invalid semantic review cursor") from exc
+    return respond(sense_cleanup.next_review(
+        request.GET.get("queue", "pending"), after,
+        request.GET.get("find", "")
+    ))
+
+
+@api_errors
+@require_http_methods(["PATCH"])
+def sense_cleanup_decision(request, sense_id: int):
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    payload = data(request)
+    services.fields(payload, {"action", "target_sense_id", "notes"})
+    if "action" not in payload:
+        raise services.BadRequest("Action required")
+    return respond(sense_cleanup.decide(
+        sense_id, payload["action"],
+        payload.get("target_sense_id"), payload.get("notes", "")
+    ))
