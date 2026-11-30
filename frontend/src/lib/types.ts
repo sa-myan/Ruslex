@@ -250,7 +250,7 @@ export interface SenseCleanupItem {
   notes: string; merge_target_id: number | null;
   suggested_action: string; suggested_target_id: number | null;
   suggested_reason: string; suggested_model: string;
-  candidate: Sense; existing_senses: Sense[]; sources: Source[];
+  candidate: Sense; existing_senses: Sense[]; mergeable_ids: number[]; sources: Source[];
 }
 export interface SenseCleanupResponse {
   installed: boolean; item: SenseCleanupItem | null; total: number;

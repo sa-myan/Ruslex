@@ -59,6 +59,17 @@ def _detail(item_id: int) -> dict:
     # Include inactive senses as context, but allow merge only into active
     # ones; the UI marks them clearly and only active senses have a button.
     other_senses = [s for s in senses if s["id"] != item_id]
+    unfinished = {
+        row["sense_id"] for row in legacy_rows(
+            """SELECT sense_id FROM sense_cleanup_items
+               WHERE lexeme_id=%s AND status IN ('pending','deferred')""",
+            [item["lexeme_id"]],
+        )
+    }
+    item["mergeable_ids"] = [
+        sense["id"] for sense in other_senses
+        if sense["active"] and sense["id"] not in unfinished
+    ]
     source_id = item["source_lexeme_id"] or item["lexeme_id"]
     evidence = legacy_rows(
         """SELECT b.title,p.pdf_page,p.printed_page,lp.surface,lp.context
@@ -69,7 +80,7 @@ def _detail(item_id: int) -> dict:
     )
     # Do not display a recommendation targeting a deleted, foreign, or
     # inactive sense as though it were still actionable.
-    valid_ids = {s["id"] for s in other_senses if s["active"]}
+    valid_ids = set(item["mergeable_ids"])
     if item["suggested_action"] == "merge" and item["suggested_target_id"] not in valid_ids:
         item["suggested_action"] = ""
         item["suggested_target_id"] = None
@@ -273,6 +284,13 @@ def decide(item_id: int, action: str, target_id: int | None = None,
             )
             if not cur.fetchone():
                 raise ValueError("The merge target must be an active sense of the same word")
+            cur.execute(
+                """SELECT 1 FROM sense_cleanup_items
+                   WHERE sense_id=%s AND status IN ('pending','deferred')""",
+                [target_id],
+            )
+            if cur.fetchone():
+                raise ValueError("Review the target sense before merging into it")
             transferred = _transfer(cur, item_id, target_id)
             cur.execute("UPDATE senses SET active=0 WHERE id=%s", [item_id])
             new_status = "merged"

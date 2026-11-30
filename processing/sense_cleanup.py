@@ -191,8 +191,13 @@ def _input(db, word_id: int, item_id: int) -> dict:
     active = [
         _sense_payload(db, row["id"])
         for row in db.execute(
-            """SELECT id FROM senses WHERE lexeme_id=? AND active=1
-               AND id!=? ORDER BY id""",
+            """SELECT s.id FROM senses s
+               WHERE s.lexeme_id=? AND s.active=1 AND s.id!=?
+               AND NOT EXISTS(
+                   SELECT 1 FROM sense_cleanup_items c WHERE c.sense_id=s.id
+                     AND c.status IN ('pending','deferred')
+               )
+               ORDER BY s.id""",
             (word_id, item_id),
         )
     ]

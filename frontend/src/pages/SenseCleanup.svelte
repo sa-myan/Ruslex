@@ -19,7 +19,8 @@
   let lastDecisionId = $state<number | null>(null);
   let sequence = 0;
   let item = $derived(result?.item ?? null);
-  let activeSenses = $derived(item?.existing_senses.filter((sense) => sense.active) ?? []);
+  let activeSenses = $derived(item?.existing_senses.filter(
+    (sense) => item?.mergeable_ids.includes(sense.id)) ?? []);
   let unresolved = $derived((result?.counts.pending ?? 0) + (result?.counts.deferred ?? 0));
   let finished = $derived((result?.counts.kept ?? 0)
     + (result?.counts.merged ?? 0) + (result?.counts.rejected ?? 0));
@@ -39,7 +40,7 @@
       note = incoming.item?.notes ?? '';
       const proposed = incoming.item?.suggested_target_id;
       selectedTarget = typeof proposed === 'number'
-        && incoming.item?.existing_senses.some((sense) => sense.id === proposed && sense.active)
+        && incoming.item?.mergeable_ids.includes(proposed)
         ? proposed : null;
     } catch (err) {
       if (current === sequence) error = errorMessage(err);
@@ -294,12 +295,14 @@
             <div class="flex gap-2 items-start">
               <input type="radio" name="merge_target"
                 checked={selectedTarget === sense.id}
-                disabled={busy || !sense.active || item.status === 'merged'}
+                disabled={busy || !item.mergeable_ids.includes(sense.id) || item.status === 'merged'}
                 onchange={() => selectedTarget = sense.id}
                 class="radio radio-sm radio-primary mt-1 shrink-0" />
               <div>
                 <p class="font-semibold">{sense.meaning} <span class="text-xs opacity-60">#{sense.id}</span></p>
-                {#if !sense.active}<p class="text-xs opacity-60">Inactive</p>{/if}
+                {#if !item.mergeable_ids.includes(sense.id)}
+                  <p class="text-xs opacity-60">Inactive or awaiting its own review</p>
+                {/if}
                 {@render evidence(sense)}
               </div>
             </div>
