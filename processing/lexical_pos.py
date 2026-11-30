@@ -55,6 +55,11 @@ def canonical_pos(raw_pos: str, lemma: str, morph) -> str:
     return raw_pos
 
 
+def unverified_form_headword(pos: str) -> bool:
+    """A bare participle/gerund is normally a VERB form, not an independent lexeme."""
+    return pos in {"PRTF", "PRTS", "GRND"}
+
+
 def suspicious_identity(lemma: str, pos: str) -> bool:
     """Reject provably wrong lexeme POS even in legacy candidate workspaces."""
     return (pos in {"PRTF", "PRTS", "GRND"} and is_infinitive_shape(lemma)

@@ -11,7 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 from .ocr import normalize
-from .lexical_pos import suspicious_identity
+from .lexical_pos import suspicious_identity, unverified_form_headword
 from .provider import opencode
 from .progress import AIProgress
 from .storage import atomic_json
@@ -38,6 +38,10 @@ headwords; genuinely short-only adjectives such as рад, должен, гор�
 belong to ADJS headwords. Never turn participles into independent entries
 unless they are separate lexicalized words. If the options fail to represent
 the genuine lexical identity, use review rather than inventing a lemma.
+Do NOT admit PRTF, PRTS, or GRND as independent dictionary headwords in
+automatic OCR processing. They normally belong to the verb paradigm; even
+lexicalized participles require a separately verified word/adjective identity.
+A proposal still tagged PRTF/PRTS/GRND will be held for manual review.
 Classify genuine lexical abbreviations as entry_type="abbreviation" rather
 than ordinary words. They can be inflecting (вуз) or initialisms (МГУ);
 part of speech remains independent. All-caps headings alone do NOT prove an
@@ -148,7 +152,9 @@ def apply_decisions(db, batch: list[dict], response: dict, model: str) -> dict:
                     pos = str(value.get("pos", "")).upper()
                     entry_type = value.get("entry_type", "word")
                     pair = (lemma, pos, entry_type)
-                    if pair not in allowed or pair in entries or suspicious_identity(lemma, pos):
+                    if (pair not in allowed or pair in entries
+                            or suspicious_identity(lemma, pos)
+                            or unverified_form_headword(pos)):
                         action = "review"
                         break
                     entries.append(pair)

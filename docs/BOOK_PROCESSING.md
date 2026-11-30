@@ -98,6 +98,33 @@ permission to edit the live database.
 
 ---
 
+## Lexical identity and morphological-form POS (import integrity)
+
+The importer now records original `form_pos` separately from canonical
+dictionary `pos`. In particular, participles and gerunds normalized by
+pymorphy3 to a known verb infinitive become `VERB` headwords, whereas regular
+short adjectives are linked to their full adjective lemmas. Lexical short-only
+adjectives such as `рад` stay `ADJS` rather than being silently mapped to
+`ADJF`. Unverified participles/gerunds without a defensible canonical
+headword remain human-review items; the model cannot insert them as independent
+`PRTF`, `PRTS`, or `GRND` dictionary words.
+
+**This affects future imports, not the historical rows already promoted.**
+To inspect the existing dictionary without writes:
+
+```sh
+./process.sh pos-audit --limit 200
+./process.sh pos-audit --book technical_book2 --limit 200
+```
+
+The audit lists entries with infinitive-shaped lemmas but participial/gerund
+POS, known short-only adjective errors, and potentially independent
+participial or short adjective headwords requiring manual judgment. It
+reports target-identity collisions, linked senses and stored word-form counts;
+no records are automatically relabeled. Resolve collisions and form-generation
+implications before introducing a guarded backup-based correction command.
+Do not rebuild or reimport the whole book to correct an already-promoted entry.
+
 ## 0. One-time processing setup
 
 ```bash

@@ -106,6 +106,10 @@ class ProcessingTest(unittest.TestCase):
         self.assertTrue(suspicious_identity("отработать", "PRTF"))
         self.assertTrue(suspicious_identity("рад", "ADJF"))
         self.assertFalse(suspicious_identity("отработать", "VERB"))
+        from processing.lexical_pos import unverified_form_headword
+        self.assertTrue(unverified_form_headword("PRTF"))
+        self.assertTrue(unverified_form_headword("PRTS"))
+        self.assertFalse(unverified_form_headword("VERB"))
 
     def test_old_form_choices_cannot_admit_participial_pos_for_an_infinitive(self):
         from processing.forms import apply_decisions
