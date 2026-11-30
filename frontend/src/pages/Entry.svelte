@@ -22,6 +22,11 @@
 
   const reviewStatuses: Status[] = ['unreviewed', 'kept', 'followup', 'hidden'];
 
+  function openParticiple(event: MouseEvent, id: number | null | undefined): void {
+    event.preventDefault();
+    if (typeof id === 'number') navigate(`/word/${id}`);
+  }
+
   function partLabel(pos: string): string {
     return metadata?.parts_of_speech.find((part) => part.code === pos)?.label ?? pos;
   }
@@ -241,6 +246,49 @@
 
   {#if entry.entry_type === 'word' || entry.entry_type === 'abbreviation'}
     <WordForms forms={entry.word_forms ?? []} pos={entry.pos} />
+  {/if}
+
+  {#if entry.participial?.parent || (entry.participial?.derived?.length ?? 0) > 0}
+    <section class="surface p-4 sm:p-5 mt-5">
+      <h3 class="text-xl font-semibold mb-3">Participial family</h3>
+      {#if entry.participial?.parent}
+        <p class="text-sm mb-2">
+          {entry.participial.parent.tense ? entry.participial.parent.tense + ' ' : ''}
+          {entry.participial.parent.voice ? entry.participial.parent.voice + ' ' : ''}
+          participle of
+          <a
+            class="link link-primary russian"
+            href={`/word/${entry.participial.parent.verb_id}`}
+            onclick={(event) => openParticiple(event, entry?.participial?.parent?.verb_id)}
+          >{entry.participial.parent.verb_lemma}</a>
+        </p>
+        {#if entry.participial.parent.full_participle_id}
+          <p class="text-sm">
+            Corresponding full participle:
+            <a
+              class="link link-primary russian"
+              href={`/word/${entry.participial.parent.full_participle_id}`}
+              onclick={(event) => openParticiple(event, entry?.participial?.parent?.full_participle_id)}
+            >{entry.participial.parent.full_participle_lemma}</a>
+          </p>
+        {/if}
+      {/if}
+      {#if entry.participial?.derived?.length}
+        <p class="text-sm opacity-75 mt-3">Attested participles</p>
+        <div class="flex flex-wrap gap-3 mt-2">
+          {#each entry.participial.derived as part (part.id)}
+            <a
+              class="link link-primary russian"
+              href={`/word/${part.id}`}
+              onclick={(event) => {
+                event.preventDefault();
+                navigate(`/word/${part.id}`);
+              }}
+            >{part.lemma} <span class="text-xs opacity-65">({part.pos})</span></a>
+          {/each}
+        </div>
+      {/if}
+    </section>
   {/if}
 
   <RelationList

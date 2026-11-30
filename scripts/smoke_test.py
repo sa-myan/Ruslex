@@ -529,6 +529,116 @@ def check_abbreviations(anonymous, editor, connections) -> None:
           "Expression with abbreviation renders normally")
 
 
+def check_constructions(anonymous, reviewer, editor, connections) -> None:
+    """Test construction review against populated as well as empty dictionaries.
+
+    All writes below are to the disposable SQLite backup created by main().
+    Existing constructions must never be repurposed as test fixtures.
+    """
+    with connections["lexicon"].cursor() as cursor:
+        cursor.execute("SELECT 1 FROM sqlite_master WHERE name='constructions'")
+        if cursor.fetchone() is None:
+            print("SKIP construction API: optional schema not initialized")
+            return
+        cursor.execute("SELECT COALESCE(MAX(id), 0) FROM constructions")
+        original_max_id = cursor.fetchone()[0]
+
+        # Always seed one existing, published record in the disposable DB.
+        # This exercises the bug that was previously hidden on empty databases:
+        # the smoke test wrongly assumed ID 1 did not exist.
+        seed_token = f"smoke_existing_{original_max_id + 1}"
+        cursor.execute(
+            """INSERT INTO constructions(
+                   pattern,pattern_key,meaning,grammar,human_status,created_at)
+               VALUES(%s,%s,%s,%s,'kept',datetime('now'))""",
+            [f"если X, то Y ({seed_token})", seed_token,
+             "pre-existing smoke fixture", "smoke test only"])
+        existing_id = cursor.lastrowid
+        cursor.execute("SELECT COALESCE(MAX(id), 0) FROM constructions")
+        previous_max_id = cursor.fetchone()[0]
+
+    listing = anonymous.get("/api/constructions")
+    check(listing.status_code == 200 and listing.json()["installed"],
+          "Public constructions endpoint responds")
+
+    # Choose a non-existent ID above all stored IDs, including the seed.
+    missing_id = previous_max_id + 1000
+    denied = json_request(anonymous, "patch", f"/api/constructions/{existing_id}/status",
+                          {"human_status": "hidden"})
+    check(denied.status_code == 403, "Anonymous users cannot classify constructions")
+    denied = json_request(editor, "patch", f"/api/constructions/{missing_id}/status",
+                          {"human_status": "kept"})
+    check(denied.status_code == 404,
+          "Editor has reviewer rights; genuinely missing construction returns 404")
+    invalid = json_request(reviewer, "patch", f"/api/constructions/{existing_id}/status",
+                           {"human_status": "not-real"})
+    check(invalid.status_code == 400, "Invalid construction status rejected")
+
+    # Isolate the new fixture by a unique searchable token rather than
+    # hard-coding a real canonical construction that may already exist.
+    token = f"smoke_pending_{missing_id}"
+    pattern = f"чем X, тем Y ({token})"
+    with connections["lexicon"].cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO constructions(pattern,pattern_key,meaning,grammar,created_at)
+               VALUES(%s,%s,%s,%s,datetime('now'))""",
+            [pattern, pattern.casefold(), "the more, the more", "comparatives"])
+        construction_id = cursor.lastrowid
+        cursor.execute(
+            "INSERT INTO construction_examples(construction_id,russian,english) VALUES(%s,%s,%s)",
+            [construction_id, "Чем больше читаешь, тем больше узнаёшь.",
+             "The more you read, the more you learn."])
+
+    scoped_url = f"/api/constructions?q={token}"
+    public = anonymous.get(scoped_url).json()
+    check(public["total"] == 0,
+          "Pending constructions are PRIVATE even in explicitly filtered public search")
+    check(anonymous.get("/api/construction-review/next").status_code == 403,
+          "Public clients cannot enumerate construction proposals")
+    queue = reviewer.get(
+        f"/api/construction-review/next?queue=deferred&after={previous_max_id}")
+    check(queue.status_code == 200 and queue.json()["item"]["id"] == construction_id,
+          "Reviewer can inspect newly deferred construction even with existing queue items")
+    check(reviewer.get("/api/construction-review/next?queue=wrong").status_code == 400,
+          "Review queue validates filters")
+    note_response = json_request(
+        reviewer, "patch", f"/api/constructions/{construction_id}/status",
+        {"human_status": "unreviewed", "notes": "Inspect surrounding context"})
+    check(note_response.status_code == 200, "Reviewer can reopen with private note")
+    queue = reviewer.get(
+        f"/api/construction-review/next?queue=pending&after={previous_max_id}")
+    check(queue.status_code == 200 and
+          queue.json()["item"]["id"] == construction_id and
+          queue.json()["item"]["notes"] == "Inspect surrounding context",
+          "Review queue preserves notes and selects the correct pending item")
+    response = json_request(
+        reviewer, "patch", f"/api/constructions/{construction_id}/status",
+        {"human_status": "hidden"})
+    check(response.status_code == 200, "Reviewer can hide a construction")
+    check(anonymous.get(scoped_url).json()["total"] == 0,
+          "Hidden construction inaccessible to public list")
+    check(any(item["id"] == construction_id for item in
+              reviewer.get(f"/api/constructions?status=all&q={token}").json()["items"]),
+          "Reviewer can inspect hidden constructions")
+    response = json_request(
+        reviewer, "patch", f"/api/constructions/{construction_id}/status",
+        {"human_status": "kept"})
+    check(response.status_code == 200, "Reviewer can keep a construction")
+    check(anonymous.get("/api/constructions?status=hidden").json()["total"] ==
+          anonymous.get("/api/constructions").json()["total"],
+          "Anonymous clients cannot force hidden status listing")
+    public = anonymous.get(scoped_url).json()
+    check(public["total"] == 1 and public["items"][0]["id"] == construction_id,
+          "Kept construction becomes public only after reviewer acceptance")
+
+    # The pre-existing fixture, and by extension real pre-existing rows, must
+    # not be overwritten by any of the review tests.
+    with connections["lexicon"].cursor() as cursor:
+        cursor.execute(
+            "SELECT human_status FROM constructions WHERE id=%s", [existing_id])
+        check(cursor.fetchone()[0] == "kept",
+              "Pre-existing construction keeps its review status")
+
 def check_signup(anonymous, User, SiteOptions) -> None:
     SiteOptions.objects.filter(pk=1).update(registration_open=True)
     signup = json_request(
@@ -544,6 +654,158 @@ def check_signup(anonymous, User, SiteOptions) -> None:
         not User.objects.get(username="guest1").groups.exists(),
         "Signup receives no editing roles",
     )
+
+
+def check_sense_cleanup(anonymous, reviewer, editor, connections) -> None:
+    """Actual API/CSRF/merge/undo test on the disposable DB copy only."""
+    from django.db import transaction
+
+    check(anonymous.get("/api/sense-cleanup/next").status_code == 403,
+          "Anonymous clients cannot view semantic review candidates")
+    check(reviewer.get("/api/sense-cleanup/next").status_code == 403,
+          "Reviewer cannot access editor-only semantic cleanup")
+    with transaction.atomic(using="lexicon"):
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS sense_cleanup_items(
+                    sense_id INTEGER PRIMARY KEY REFERENCES senses(id),
+                    lexeme_id INTEGER NOT NULL REFERENCES lexemes(id),
+                    source_lexeme_id INTEGER REFERENCES lexemes(id),
+                    source_sense_id INTEGER REFERENCES senses(id),
+                    inherited_active INTEGER NOT NULL,
+                    initial_active INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    merge_target_id INTEGER REFERENCES senses(id),
+                    notes TEXT NOT NULL DEFAULT '',
+                    suggested_action TEXT NOT NULL DEFAULT '',
+                    suggested_target_id INTEGER REFERENCES senses(id),
+                    suggested_reason TEXT NOT NULL DEFAULT '',
+                    suggested_model TEXT NOT NULL DEFAULT '',
+                    suggested_fingerprint TEXT NOT NULL DEFAULT '',
+                    reviewed_at TEXT
+                )""")
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS sense_cleanup_transfers(
+                    id INTEGER PRIMARY KEY,sense_id INTEGER NOT NULL,
+                    target_sense_id INTEGER NOT NULL,kind TEXT NOT NULL,
+                    record_id INTEGER NOT NULL,fingerprint TEXT NOT NULL
+                )""")
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS sense_cleanup_history(
+                    id INTEGER PRIMARY KEY,sense_id INTEGER NOT NULL,
+                    action TEXT NOT NULL,merge_target_id INTEGER,
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )""")
+            cur.execute(
+                """INSERT INTO lexemes(lemma,pos,entry_type,human_status)
+                   VALUES('смыслотестировать','VERB','word','kept')"""
+            )
+            word_id = cur.lastrowid
+            cur.execute(
+                "INSERT INTO senses(lexeme_id,meaning,active) VALUES(%s,'to carry out',1)",
+                [word_id],
+            )
+            target_id = cur.lastrowid
+            cur.execute(
+                "INSERT INTO senses(lexeme_id,meaning,active) VALUES(%s,'to perform',0)",
+                [word_id],
+            )
+            candidate_id = cur.lastrowid
+            cur.execute(
+                """INSERT INTO sense_cleanup_items(sense_id,lexeme_id,
+                   inherited_active,initial_active)
+                   VALUES(%s,%s,1,0)""", [candidate_id, word_id],
+            )
+            cur.execute(
+                """INSERT INTO examples(sense_id,russian,english)
+                   VALUES(%s,'Он выполнил задачу.','He completed the task.')""",
+                [candidate_id],
+            )
+            cur.execute(
+                "INSERT INTO patterns(sense_id,pattern) VALUES(%s,'выполнить X')",
+                [candidate_id],
+            )
+            cur.execute("INSERT INTO tags(name,category) VALUES('semantic-test','usage')")
+            tag_id = cur.lastrowid
+            cur.execute(
+                "INSERT INTO sense_tags(sense_id,tag_id) VALUES(%s,%s)",
+                [candidate_id, tag_id],
+            )
+
+    check(editor.get("/api/sense-cleanup/next?queue=pending").status_code == 200,
+          "Editor can access the semantic cleanup queue")
+    response = editor.get("/api/sense-cleanup/next?find=" + str(candidate_id))
+    check(response.status_code == 200
+          and response.json()["item"]["sense_id"] == candidate_id,
+          "Jump finds a semantic candidate by exact sense ID")
+    check(target_id in response.json()["item"]["mergeable_ids"],
+          "Only permitted active senses are merge targets")
+    denied = json_request(
+        anonymous, "patch", f"/api/sense-cleanup/{candidate_id}/decision",
+        {"action": "keep"},
+    )
+    check(denied.status_code == 403, "Anonymous semantic decision rejected")
+    denied = json_request(
+        reviewer, "patch", f"/api/sense-cleanup/{candidate_id}/decision",
+        {"action": "keep"},
+    )
+    check(denied.status_code == 403, "Reviewer cannot modify semantic decisions")
+    denied = json_request(
+        editor, "patch", f"/api/sense-cleanup/{candidate_id}/decision",
+        {"action": "merge", "target_sense_id": candidate_id},
+    )
+    check(denied.status_code == 400, "Cannot merge a sense into itself")
+
+    approved = json_request(
+        editor, "patch", f"/api/sense-cleanup/{candidate_id}/decision",
+        {"action": "merge", "target_sense_id": target_id, "notes": "Synonyms"},
+    )
+    check(approved.status_code == 200
+          and approved.json()["status"] == "merged",
+          "Editor merges a candidate into the selected active meaning")
+    with connections["lexicon"].cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM examples WHERE sense_id=%s", [target_id])
+        check(cur.fetchone()[0] == 1, "Merge preserves candidate examples")
+        cur.execute("SELECT COUNT(*) FROM patterns WHERE sense_id=%s", [target_id])
+        check(cur.fetchone()[0] == 1, "Merge preserves candidate grammatical patterns")
+        cur.execute("SELECT COUNT(*) FROM sense_tags WHERE sense_id=%s", [target_id])
+        check(cur.fetchone()[0] == 1, "Merge preserves candidate tags")
+        cur.execute("SELECT active FROM senses WHERE id=%s", [candidate_id])
+        check(cur.fetchone()[0] == 0, "Merged candidate remains archived")
+
+    undone = json_request(
+        editor, "patch", f"/api/sense-cleanup/{candidate_id}/decision",
+        {"action": "undo"},
+    )
+    check(undone.status_code == 200 and undone.json()["status"] == "pending",
+          "Semantic decision is undoable")
+    with connections["lexicon"].cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM examples WHERE sense_id=%s", [target_id])
+        check(cur.fetchone()[0] == 0, "Undo removes only copied example")
+        cur.execute("SELECT COUNT(*) FROM patterns WHERE sense_id=%s", [target_id])
+        check(cur.fetchone()[0] == 0, "Undo removes only copied pattern")
+        cur.execute("SELECT COUNT(*) FROM sense_tags WHERE sense_id=%s", [target_id])
+        check(cur.fetchone()[0] == 0, "Undo removes only copied tag")
+        cur.execute("SELECT COUNT(*) FROM examples WHERE sense_id=%s", [candidate_id])
+        check(cur.fetchone()[0] == 1, "Undo retains original evidence")
+
+    for action, expected_active in (("keep", 1), ("reject", 0), ("defer", 0)):
+        decided = json_request(
+            editor, "patch", f"/api/sense-cleanup/{candidate_id}/decision",
+            {"action": action},
+        )
+        check(decided.status_code == 200 and decided.json()["status"] ==
+              ("kept" if action == "keep" else "rejected" if action == "reject" else "deferred"),
+              f"Editor can {action} semantic candidate")
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("SELECT active FROM senses WHERE id=%s", [candidate_id])
+            check(cur.fetchone()[0] == expected_active,
+                  f"Semantic {action} maintains correct publication state")
+        check(json_request(
+            editor, "patch", f"/api/sense-cleanup/{candidate_id}/decision",
+            {"action": "undo"},
+        ).status_code == 200, f"Undo {action} restores pending state")
 
 
 def main() -> None:
@@ -599,6 +861,8 @@ def main() -> None:
         check_pronunciation(anonymous, reviewer, editor, connections)
         check_pronunciation_review_jump(anonymous, reviewer, editor, connections)
         check_abbreviations(anonymous, editor, connections)
+        check_constructions(anonymous, reviewer, editor, connections)
+        check_sense_cleanup(anonymous, reviewer, editor, connections)
         check_signup(anonymous, User, SiteOptions)
         print("ALL DJANGO SMOKE TESTS PASSED; live databases were not touched")
 

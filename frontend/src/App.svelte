@@ -14,6 +14,9 @@
   import Review from './pages/Review.svelte';
   import PronunciationReview from './pages/PronunciationReview.svelte';
   import NewEntry from './pages/NewEntry.svelte';
+  import Constructions from './pages/Constructions.svelte';
+  import ConstructionReview from './pages/ConstructionReview.svelte';
+  import SenseCleanup from './pages/SenseCleanup.svelte';
   import Login from './pages/Login.svelte';
 
   let ready = $state(false);
@@ -176,8 +179,14 @@
         {#key wordMatch[1]}<Entry wordId={Number(wordMatch[1])} />{/key}
       {:else if path === '/stats'}
         <Stats />
+      {:else if path === '/constructions'}
+        <Constructions />
+      {:else if path === '/construction-review' && $reviewMode}
+        <ConstructionReview />
       {:else if path === '/review' && $reviewMode}
         <Review />
+      {:else if path === '/sense-cleanup' && $editMode}
+        <SenseCleanup />
       {:else if path === '/pronunciation-review' && $editMode}
         <PronunciationReview />
       {:else if path === '/new' && $editMode}

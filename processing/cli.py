@@ -13,6 +13,10 @@ from contextlib import closing
 from pathlib import Path
 
 from .audit import connect_read_only, make_audit
+from .constructions import (initialize as constructions_init, scan as constructions_scan,
+                            proposals as constructions_plan, apply as constructions_apply,
+                            stage as constructions_stage,
+                            pages_preview as constructions_pages)
 from .book_status import status as book_status
 from .abbreviations import (
     plan as abbreviation_plan, rehearse as abbreviation_rehearse,
@@ -25,7 +29,7 @@ from .form_stress import (
     apply as form_stress_apply, rehearse as form_stress_rehearse,
 )
 from .enrichment_merge import apply_enrichment
-from .forms import resolve, review_batch, apply_decisions
+from .forms import resolve, review_batch, apply_decisions, reopen_excluded
 from .openrussian import connect_reference, lookup, result as reference_result, verify_schema, reference_fingerprint
 from .reference_audit import audit_entries, write_report, suggested_report_path
 from .stress_diagnostics import diagnose as diagnose_stress
@@ -35,6 +39,14 @@ from .pronunciation_review import (initialize as review_init, plan as review_pla
                                     candidates_plan as review_candidates_plan,
                                     refresh_candidates as review_candidates_refresh)
 from .ocr import import_book, inspect
+from .pos_audit import audit as pos_audit
+from .pos_repair import plan as pos_repair_plan, apply as pos_repair_apply
+from .sense_cleanup import (
+    plan as sense_cleanup_plan, initialize as sense_cleanup_init,
+    recover as sense_cleanup_recover, suggest as sense_cleanup_suggest,
+    stage as sense_cleanup_stage,
+)
+from .participles import plan as participles_plan, initialize as participles_init, backfill as participles_backfill
 from .promotion import create_workspace, plan, promote, workspace_paths
 from .storage import atomic_json, inventory, prepare, read_database, write_database
 from .workflow import report, run
@@ -61,6 +73,75 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("inventory", help="Read-only statistics on the live dictionary")
+    pos_review = commands.add_parser(
+        "pos-audit", help="Read-only audit of lexical POS versus OCR morphology")
+    pos_review.add_argument("--book", help="Filter entries attested in this book")
+    pos_review.add_argument("--limit", type=int, default=200,
+                            help="Maximum diagnostic items to display, 1-1000")
+    pos_fix = commands.add_parser("pos-repair", help="Guarded legacy POS repair")
+    pos_fix_actions = pos_fix.add_subparsers(dest="pos_fix_action", required=True)
+    fix_plan = pos_fix_actions.add_parser("plan", help="Read-only repair plan")
+    fix_plan.add_argument("--book", help="Filter to one imported book")
+    fix_plan.add_argument("--limit", type=int, default=50)
+    fix_apply = pos_fix_actions.add_parser("apply", help="Backup-protected repair")
+    fix_apply.add_argument("--book", help="Filter to one imported book")
+    fix_apply.add_argument("--confirm", action="store_true", required=True)
+    cleanup = commands.add_parser(
+        "sense-cleanup", help="Semantic review candidates and optional AI suggestions")
+    cleanup_actions = cleanup.add_subparsers(dest="sense_cleanup_action", required=True)
+    cleanup_actions.add_parser("plan", help="Read-only review counts")
+    for name in ("init", "recover"):
+        subcommand = cleanup_actions.add_parser(name)
+        subcommand.add_argument("--confirm", action="store_true", required=True)
+    suggest_action = cleanup_actions.add_parser(
+        "suggest", help="One optional AI comparison per verb, staging only")
+    suggest_action.add_argument("name", help="Workspace name under /work")
+    suggest_action.add_argument("--model", required=True)
+    suggest_action.add_argument("--limit", type=int, default=12,
+                                help="Maximum number of verbs to process")
+    suggest_action.add_argument("--timeout", type=int, default=240)
+    stage_action = cleanup_actions.add_parser(
+        "stage", help="Stage AI proposals into reviewer queue, without approving")
+    stage_action.add_argument("name")
+    stage_action.add_argument("--confirm", action="store_true", required=True)
+    participles = commands.add_parser("participles", help="Attested participle entries linked to source verbs")
+    participle_steps = participles.add_subparsers(dest="participle_action", required=True)
+    participle_plan = participle_steps.add_parser("plan", help="Read-only OCR participle extraction plan")
+    participle_plan.add_argument("--book", help="Only forms attested in the given book")
+    participle_plan.add_argument("--limit", type=int, default=20)
+    for name in ("init", "backfill"):
+        command = participle_steps.add_parser(name)
+        command.add_argument("--confirm", action="store_true", required=True)
+        if name == "backfill":
+            command.add_argument("--book", help="Only forms attested in the given book")
+    constructions = commands.add_parser("constructions", help="Productive constructions: historical audit")
+    actions = constructions.add_subparsers(dest="construction_action", required=True)
+    actions.add_parser("init", help="Install construction tables with backup").add_argument(
+        "--confirm", action="store_true", required=True)
+    scan_action = actions.add_parser("scan", help="Resume grounded AI scan of pages and expressions")
+    scan_action.add_argument("name")
+    scan_action.add_argument("--book", help="Exact book title, or omit for all books")
+    scan_action.add_argument("--model", required=True)
+    scan_action.add_argument("--kind", choices=("all", "pages", "expressions"),
+                             default="all", help="Target textbook pages or stored expressions")
+    scan_action.add_argument("--first-page", type=int, help="Inclusive physical PDF page (with --last-page)")
+    scan_action.add_argument("--last-page", type=int, help="Inclusive physical PDF page (with --first-page)")
+    scan_action.add_argument("--max-batches", type=int)
+    scan_action.add_argument("--timeout", type=int, default=300)
+    scan_action.add_argument("--dry-run", action="store_true")
+    view_pages = actions.add_parser("pages", help="Read-only saved textbook page previews, no AI")
+    view_pages.add_argument("--book", required=True, help="Exact imported book title")
+    view_pages.add_argument("--start-page", type=int, default=1, help="First physical PDF page to list")
+    view_pages.add_argument("--limit", type=int, default=20, help="Number of page previews, 1-100")
+    view_pages.add_argument("--contains", default="", help="Optional literal substring in page OCR")
+    actions.add_parser("plan", help="Inspect saved proposals").add_argument("name")
+    stage_action = actions.add_parser("stage", help="Stage ALL proposals for in-app review, not approval")
+    stage_action.add_argument("name")
+    stage_action.add_argument("--confirm", action="store_true", required=True)
+    approve_action = actions.add_parser("apply", help="Explicitly approve proposed constructions")
+    approve_action.add_argument("name")
+    approve_action.add_argument("--approve", required=True, help="Comma-separated proposal IDs")
+    approve_action.add_argument("--confirm", action="store_true", required=True)
     reference = commands.add_parser("reference", help="Explore the read-only OpenRussian database")
     reference_commands = reference.add_subparsers(dest="reference_command", required=True)
     reference_commands.add_parser("info", help="Inspect source schema and record counts")
@@ -178,8 +259,14 @@ def main(argv=None):
     review_list = commands.add_parser("review-forms", help="List pending or uncertain OCR forms in candidate")
     add_workspace(review_list)
     review_list.add_argument("--book", required=True)
-    review_list.add_argument("--retry", action="store_true", help="Show uncertain rather than pending forms")
+    review_filter = review_list.add_mutually_exclusive_group()
+    review_filter.add_argument("--retry", action="store_true", help="Show uncertain rather than pending forms")
+    review_filter.add_argument("--excluded", action="store_true", help="Show excluded forms, reasons and their allowed analyses")
     review_list.add_argument("--limit", type=int, default=30)
+    reopen = commands.add_parser("reopen-excluded", help="Reset this book's excluded forms to pending in candidate only")
+    add_workspace(reopen)
+    reopen.add_argument("--book", required=True)
+    reopen.add_argument("--confirm", action="store_true", required=True)
 
     manual = commands.add_parser("decide-form", help="Manually accept/exclude a candidate OCR form")
     add_workspace(manual)
@@ -214,7 +301,34 @@ def main(argv=None):
 
     args = parser.parse_args(argv)
     try:
-        if args.command == "pronunciation-review":
+        if args.command == "constructions":
+            if args.construction_action == "init":
+                result = constructions_init(LIVE_DB, BACKUP_ROOT)
+            elif args.construction_action == "pages":
+                result = constructions_pages(
+                    LIVE_DB, book=args.book, start_page=args.start_page,
+                    limit=args.limit, contains=args.contains)
+            elif args.construction_action == "scan":
+                result = constructions_scan(
+                    LIVE_DB, workspace_dir(args.name), book=args.book, model=args.model,
+                    max_batches=args.max_batches, dry_run=args.dry_run,
+                    timeout=args.timeout, kind=args.kind,
+                    first_page=args.first_page, last_page=args.last_page)
+            elif args.construction_action == "plan":
+                result = constructions_plan(workspace_dir(args.name))
+            elif args.construction_action == "stage":
+                result = constructions_stage(
+                    LIVE_DB, workspace_dir(args.name), BACKUP_ROOT, confirmed=True)
+            elif args.construction_action == "apply":
+                parts = args.approve.split(",")
+                if not parts or any(not x.strip().isascii() or not x.strip().isdecimal() for x in parts):
+                    raise ValueError("Approve comma-separated integer IDs from constructions plan")
+                result = constructions_apply(
+                    LIVE_DB, workspace_dir(args.name), BACKUP_ROOT,
+                    approved=[int(x.strip()) for x in parts], confirmed=True)
+            else:
+                parser.error("Unknown constructions operation")
+        elif args.command == "pronunciation-review":
             if args.review_action == "plan":
                 result = review_plan(LIVE_DB)
             elif args.review_action == "init":
@@ -314,6 +428,41 @@ def main(argv=None):
                     parser.error("Unknown reference subcommand")
         elif args.command == "inventory":
             result = inventory(LIVE_DB)
+        elif args.command == "pos-audit":
+            if not 1 <= args.limit <= 1000:
+                raise ValueError("--limit must be between 1 and 1000")
+            result = pos_audit(LIVE_DB, book=args.book, limit=args.limit)
+        elif args.command == "pos-repair":
+            if args.pos_fix_action == "plan":
+                result = pos_repair_plan(LIVE_DB, book=args.book, limit=args.limit)
+            else:
+                result = pos_repair_apply(LIVE_DB, BACKUP_ROOT, book=args.book,
+                                          confirmed=True)
+        elif args.command == "sense-cleanup":
+            action = args.sense_cleanup_action
+            if action == "plan":
+                result = sense_cleanup_plan(LIVE_DB)
+            elif action == "init":
+                result = sense_cleanup_init(LIVE_DB, BACKUP_ROOT)
+            elif action == "recover":
+                result = sense_cleanup_recover(LIVE_DB, BACKUP_ROOT, confirmed=True)
+            elif action == "suggest":
+                result = sense_cleanup_suggest(
+                    LIVE_DB, workspace_dir(args.name), model=args.model,
+                    limit=args.limit, timeout=args.timeout)
+            elif action == "stage":
+                result = sense_cleanup_stage(
+                    LIVE_DB, BACKUP_ROOT, workspace_dir(args.name), confirmed=True)
+        elif args.command == "participles":
+            if args.participle_action == "plan":
+                if not 1 <= args.limit <= 200:
+                    raise ValueError("--limit must be between 1 and 200")
+                result = participles_plan(LIVE_DB, book=args.book, limit=args.limit)
+            elif args.participle_action == "init":
+                result = participles_init(LIVE_DB, BACKUP_ROOT)
+            else:
+                result = participles_backfill(
+                    LIVE_DB, BACKUP_ROOT, book=args.book, confirmed=True)
         elif args.command == "audit":
             if not 0 <= args.sample_size <= 1000:
                 raise ValueError("--sample-size must be between 0 and 1000")
@@ -384,7 +533,12 @@ def main(argv=None):
                     if not 1 <= args.limit <= 100:
                         raise ValueError("--limit must be 1-100")
                     with read_database(candidate) as db:
-                        result = {"forms": review_batch(db, args.book, args.limit, retry=args.retry)}
+                        result = {"forms": review_batch(
+                            db, args.book, args.limit,
+                            retry=args.retry, excluded=args.excluded)}
+                elif args.command == "reopen-excluded":
+                    with write_database(candidate) as db:
+                        result = reopen_excluded(db, args.book, confirmed=True)
                 elif args.command == "decide-form":
                     with write_database(candidate) as db:
                         matches = review_batch(db, args.book, 100000, retry=False) + review_batch(

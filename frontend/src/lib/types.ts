@@ -155,7 +155,30 @@ export interface WordForm {
   stressed?: string | null;
 }
 
+export interface ParticipleLink {
+  verb_id: number;
+  verb_lemma: string;
+  full_participle_id: number | null;
+  full_participle_lemma: string | null;
+  tense: string;
+  voice: string;
+}
+
+export interface ParticipleChild {
+  id: number;
+  lemma: string;
+  pos: string;
+  tense: string;
+  voice: string;
+}
+
+export interface ParticipleData {
+  parent: ParticipleLink | null;
+  derived: ParticipleChild[];
+}
+
 export interface Entry extends Summary {
+  participial?: ParticipleData | null;
   pronunciations: Pronunciation[];
   word_forms: WordForm[];
   notes: string;
@@ -197,4 +220,39 @@ export interface Stats {
   entry_types: Record<string, number>;
   word_status: Record<string, number>;
   review_status: Record<string, number>;
+}
+
+export interface Construction {
+  id: number;
+  pattern: string;
+  meaning: string;
+  grammar: string;
+  human_status: Status;
+  notes: string;
+  examples: { russian: string; english: string }[];
+  sources: { page_id: number; title: string; edition: string; pdf_page: number; printed_page: number; surface: string }[];
+  expressions: { id: number; lemma: string; evidence: string }[];
+}
+export interface ConstructionReviewNext {
+  installed: boolean;
+  item: Construction | null;
+  total: number;
+}
+export interface ConstructionPage extends Page<Construction> {
+  installed: boolean;
+}
+
+export interface SenseCleanupItem {
+  sense_id: number; lexeme_id: number;
+  source_lexeme_id: number | null; source_sense_id: number | null;
+  lemma: string; pos: string;
+  status: 'pending' | 'deferred' | 'kept' | 'merged' | 'rejected';
+  notes: string; merge_target_id: number | null;
+  suggested_action: string; suggested_target_id: number | null;
+  suggested_reason: string; suggested_model: string;
+  candidate: Sense; existing_senses: Sense[]; mergeable_ids: number[]; sources: Source[];
+}
+export interface SenseCleanupResponse {
+  installed: boolean; item: SenseCleanupItem | null; total: number;
+  counts: Partial<Record<SenseCleanupItem['status'], number>>;
 }

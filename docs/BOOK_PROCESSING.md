@@ -51,6 +51,12 @@ or existing workspaces.
    Optional: use `--verify-model 'provider/second-id'` for independent
    checks, and `--expressions` to analyze textbook pages for idioms.
    Expression scanning can be expensive, so it is opt-in.
+Productive, reusable grammar/discourse patterns are extracted **separately**
+rather than inserted as lexical expressions; use
+[Constructions](CONSTRUCTIONS.md) to audit stored textbook pages and existing
+expressions after processing. The construction scan is independent, can run
+without changing the dictionary, and requires explicit approval before saving
+any new construction.
 
 4. Check the single final change plan and promote once:
 
@@ -91,6 +97,136 @@ deploying. Neither a regular web request nor the AI worker ever receives
 permission to edit the live database.
 
 ---
+
+## Lexical identity and morphological-form POS (import integrity)
+
+The importer now records original `form_pos` separately from canonical
+dictionary `pos`. In particular, participles and gerunds normalized by
+pymorphy3 to a known verb infinitive become `VERB` headwords, whereas regular
+short adjectives are linked to their full adjective lemmas. Lexical short-only
+adjectives such as `рад` stay `ADJS` rather than being silently mapped to
+`ADJF`. Unverified participles/gerunds without a defensible canonical
+headword remain human-review items; the model cannot insert them as independent
+`PRTF`, `PRTS`, or `GRND` dictionary words.
+
+**This affects future imports, not the historical rows already promoted.**
+To inspect the existing dictionary without writes:
+
+```sh
+./process.sh pos-audit --limit 200
+./process.sh pos-audit --book technical_book2 --limit 200
+```
+
+The audit lists entries with infinitive-shaped lemmas but participial/gerund
+POS, known short-only adjective errors, and potentially independent
+participial or short adjective headwords requiring manual judgment. It
+reports target-identity collisions, linked senses and stored word-form counts;
+no records are automatically relabeled. Resolve collisions and form-generation
+implications before introducing a guarded backup-based correction command.
+Do not rebuild or reimport the whole book to correct an already-promoted entry.
+
+## Attested participles and linking to verbs
+
+Participles found in admitted OCR surface forms can be extracted into
+separate searchable `PRTF` and `PRTS` entries. They have their OWN
+textbook references, a link to the verified infinitive, and, for short
+participles, a link to an attested full participle when one is present.
+No unattested participles are automatically added, and ambiguous
+adjective/participle analyses are withheld. The workflow never invents
+dictionary senses or alters existing entries.
+
+```sh
+./process.sh participles plan --book technical_book2 --limit 20
+./process.sh participles init --confirm
+./process.sh participles backfill --book technical_book2 --confirm
+./process.sh participles plan --book technical_book2 --limit 20
+```
+
+`plan` is read-only. `init` and `backfill` take backups and run inside the
+network-disabled promoter. Each backfill is idempotent. Generated participles
+are initially `unreviewed`; parent verbs that had no prior entry are added
+as `followup`. Existing entries, including misclassified infinitives, are
+*not* silently repurposed. They remain available for a separate repair audit.
+`--book` is optional if you want to scan every imported book.
+
+
+## Repairing old headwords with incorrect POS
+
+`pos-audit` exempts verified, verb-linked `PRTF` and `PRTS`
+entries. Legacy infinitives mistakenly stored as `PRTF`, `PRTS`, or
+`GRND` and common short-only adjectives incorrectly marked `ADJF`
+are diagnosed separately.
+
+```sh
+./process.sh pos-repair plan --limit 50
+./process.sh pos-repair plan --book technical_book2 --limit 50
+# Only after inspecting the complete plan:
+./process.sh pos-repair apply --confirm
+```
+
+The repair is intentionally conservative. When the canonical POS has no
+existing lexeme, it relabels the entry. When there is an existing verb,
+it copies the legacy entry's senses, examples, patterns, tags,
+attestations, external links and readings into the correct entry, keeps
+the original as a hidden archival record with an ID pointer, and does
+not destroy references. Existing duplicate meanings are preserved for
+review rather than guessed away. If the source participates in
+relationships, expression composition, review queues or other
+independently linked entities, the action is blocked.
+
+Where the canonical verb **already has active meanings**, copied non-exact
+legacy senses are staged as **inactive** for editorial review, not published
+as new active meanings. Original archived senses retain their active flags.
+Where the canonical verb has no active meanings, inherited active senses
+remain active, so newly created verbs are not left definitionless.
+The read-only plan reports both `new_senses_staged_inactive` and
+`new_senses_kept_active`.
+
+The live apply operation is transactional and starts with an online
+backup. The plan never writes. Review the result, then run the normal
+dictionary and search smoke tests.
+
+## Semantic review of imported dictionary meanings
+
+The POS repair automatically installs and populates the small, provenance-backed
+semantic review queue for every newly copied sense. It does not publish dubious
+translations. If an older POS repair already ran before this feature was
+installed, use `init` and then `recover` to link uniquely matching archived
+senses without changing their contents. Recovery cannot identify all active
+legacy senses with certainty and intentionally skips ambiguous matches.
+
+```sh
+./process.sh pos-repair apply --confirm
+./process.sh sense-cleanup plan
+./manage.sh build
+./manage.sh test
+./manage.sh deploy
+```
+
+Open **Semantic review** from the editor sidebar (`/sense-cleanup`). This
+displays the candidate, current meanings, Russian examples/patterns, source
+page excerpts and optional AI recommendation. One-click Keep, Merge, Reject,
+Defer, Skip and Undo are available, with keyboard shortcuts K/M/X/D/N/U when
+not typing. Merge requires an explicit target; transfers missing examples,
+patterns and tags but retains the old candidate and the archived original.
+Undo verifies added records still match before reverting them. Review
+decisions do not require the LLM and never overwrite live translations.
+
+Optional cost-conscious **one model request per verb** suggestions:
+
+```sh
+./process.sh sense-cleanup suggest cleanup_v1 --model YOUR_OPENCODE_MODEL --limit 12
+./process.sh sense-cleanup stage cleanup_v1 --confirm
+./process.sh sense-cleanup plan
+```
+
+Suggestions remain proposals until a human approves them on the site.
+`suggest` runs in the read-only processing worker and resumes from /work.
+`stage` uses the network-disabled promoter, checks each proposal against
+the original live input fingerprint, and makes a backup before updating
+recommendation metadata only. No model output can directly merge or delete
+sense records. Review all active inherited meanings as well as inactive
+ones; substantive translation quality is not guaranteed by the pipeline.
 
 ## 0. One-time processing setup
 
@@ -149,8 +285,25 @@ cross-edition processing.
 
 - `first/last`: the physical 1-based PDF pages to import.
 - `page-shift`: added to the OCR-export page numbers when extraction started
-  in the middle of a textbook.
+  in the middle of a textbook. **Use only if the inspected ZIP's first page
+  starts at 1 despite corresponding to a later physical PDF page.** For
+  example, OCR pages 1–119 extracted from physical PDF pages 3–121 require
+  `--page-shift 2`. When the ZIP already reports pages 3–121, omit this flag.
+  Automatic first/last bounds are calculated *after* the shift to avoid
+  dropping the final pages.
 - `offset`: physical page number minus printed textbook page number.
+  When PDF and printed numbers match, leave this at 0.
+
+For the technical textbook imported under title `technical_book2` with no
+edition, after verifying its ZIP's actual numbering:
+
+```sh
+./process.sh inspect-ocr /ocr/technical_book2.zip
+# ONLY if the inspection starts at page 1 and the content is PDF page 3:
+./process.sh book-start technical_book2_import --input /ocr/technical_book2.zip \
+  --book technical_book2 --page-shift 2
+# If inspection already begins at page 3, omit --page-shift 2 instead.
+```
 
 ## 2. Make a fresh, isolated workspace
 
@@ -208,6 +361,34 @@ pymorphy3 options. It must select an allowed lemma/POS, exclude OCR debris,
 or mark uncertain cases for human review. A malformed/incomplete response
 aborts that batch without applying its decisions. Raw responses are saved to
 `form_reviews/` for inspection.
+
+### Inspect and recover questionable technical-term exclusions
+
+The form-classification model must not exclude a genuine unfamiliar
+technical term or abbreviation simply because it is absent from pymorphy3's
+dictionary. The correct fallback is **needs_review**. Exclude only clear
+non-words, OCR fragments and nonlexical letter demonstrations.
+
+Check any exclusions after a short trial:
+
+```sh
+./process.sh review-forms technical_book2_import --book technical_book2 --excluded --limit 100
+```
+
+If these include genuine technical terms, restore the excluded forms to the
+candidate's pending queue after reviewing the displayed evidence:
+
+```sh
+./process.sh reopen-excluded technical_book2_import --book technical_book2 --confirm
+./process.sh book-run technical_book2_import --max-batches 1
+```
+
+This does **not** touch the live lexicon, admitted entries or textbook pages.
+Only forms previously classified `excluded` for the selected book are reopened.
+Their earlier AI decisions are retained in the saved `form_reviews/` JSON files;
+a repeat AI response never overwrites the previous JSON file. If a technical
+word has no *correct* analysis among the supplied options, do not fabricate a
+lemma—use the uncertain queue and investigate the morphology separately.
 
 ### Inspect and correct uncertain forms
 

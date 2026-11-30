@@ -82,12 +82,45 @@ case "$command" in
     ensure_state
     compose run --rm --no-deps --entrypoint opencode worker models "$@"
     ;;
+  pos-audit)
+    compose run --rm --no-deps rehearsal python -m processing.cli pos-audit "$@"
+    ;;
+  pos-repair)
+    case "${1:-}" in
+      plan) compose run --rm --no-deps rehearsal python -m processing.cli pos-repair "$@" ;;
+      apply) compose run --rm --no-deps promoter python -m processing.cli pos-repair "$@" ;;
+      *) echo "Use ./process.sh pos-repair {plan|apply}" >&2; exit 2 ;;
+    esac
+    ;;
+  sense-cleanup)
+    case "${1:-}" in
+      plan) compose run --rm --no-deps rehearsal python -m processing.cli sense-cleanup "$@" ;;
+      init|recover|stage) compose run --rm --no-deps promoter python -m processing.cli sense-cleanup "$@" ;;
+      suggest) ensure_state; compose run --rm --no-deps worker python -m processing.cli sense-cleanup "$@" ;;
+      *) echo "Use ./process.sh sense-cleanup {plan|init|recover|suggest|stage}" >&2; exit 2 ;;
+    esac
+    ;;
+  participles)
+    case "${1:-}" in
+      plan) compose run --rm --no-deps rehearsal python -m processing.cli participles "$@" ;;
+      init|backfill) compose run --rm --no-deps promoter python -m processing.cli participles "$@" ;;
+      *) echo "Use ./process.sh participles {plan|init|backfill}" >&2; exit 2 ;;
+    esac
+    ;;
   stress)
     case "${1:-}" in
       init|backfill|ai-apply) compose run --rm --no-deps promoter python -m processing.cli stress "$@" ;;
       plan|diagnose|rehearse|ai-plan|ai-approval-plan) compose run --rm --no-deps rehearsal python -m processing.cli stress "$@" ;;
       ai-run) ensure_state; compose run --rm --no-deps worker python -m processing.cli stress "$@" ;;
       *) echo "Use ./process.sh stress {plan|diagnose|rehearse|init|backfill|ai-run|ai-plan|ai-apply}" >&2; exit 2 ;;
+    esac
+    ;;
+  constructions)
+    case "${1:-}" in
+      init|apply|stage) compose run --rm --no-deps promoter python -m processing.cli constructions "$@" ;;
+      scan) ensure_state; compose run --rm --no-deps worker python -m processing.cli constructions "$@" ;;
+      plan|pages) compose run --rm --no-deps rehearsal python -m processing.cli constructions "$@" ;;
+      *) echo "Use ./process.sh constructions {init|pages|scan|plan|stage|apply}" >&2; exit 2 ;;
     esac
     ;;
   pronunciation-review)
