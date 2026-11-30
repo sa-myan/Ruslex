@@ -261,6 +261,7 @@ def capture(db, *, book: str | None = None, morph=None) -> dict:
     items, reasons, examples = _scan(db, morph, book)
     valid, statuses = _classify(db, items)
     added = Counter()
+    ids_for_forms = set()
     for item in valid:
         if item["status"] == "already_linked":
             # Still append newly attested pages in a later book.
@@ -281,6 +282,7 @@ def capture(db, *, book: str | None = None, morph=None) -> dict:
                 (item["lemma"], item["pos"]),
             ).lastrowid
             added["new_participle_entries"] += 1
+        ids_for_forms.add(entry_id)
         link = db.execute(
             """INSERT OR IGNORE INTO participial_links(
                    participle_id,verb_id,tense,voice)
@@ -319,8 +321,11 @@ def capture(db, *, book: str | None = None, morph=None) -> dict:
                 (full["id"], short["id"]),
             )
             added["short_to_full_links"] += cursor.rowcount
+    from .paradigms import for_new_lexemes
+    generated_forms = for_new_lexemes(db, ids_for_forms, morph)
     return {
-        "added": dict(added), "eligible": dict(statuses),
+        "added": dict(added), "generated_forms": generated_forms,
+        "eligible": dict(statuses),
         "ambiguous": dict(reasons), "ambiguous_sample": examples[:10],
     }
 

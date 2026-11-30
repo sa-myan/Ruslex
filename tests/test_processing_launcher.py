@@ -86,6 +86,18 @@ class ProcessingLauncherTest(unittest.TestCase):
             "stress43_trial2 --approve 21,93"
         ])
 
+    def test_participle_plan_is_offline_and_backfill_requires_promoter(self):
+        self.assertEqual(self.run_command("participles", "plan", "--book", "technical_book2").returncode, 0)
+        self.assertIn(
+            "rehearsal python -m processing.cli participles plan --book technical_book2",
+            self.log_lines()[-1],
+        )
+        self.assertEqual(self.run_command("participles", "backfill", "--confirm").returncode, 0)
+        self.assertIn(
+            "promoter python -m processing.cli participles backfill --confirm",
+            self.log_lines()[-1],
+        )
+
     def test_construction_stage_uses_offline_promoter(self):
         result = self.run_command(
             "constructions", "stage", "oldbook_pages_v3", "--confirm"

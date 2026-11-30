@@ -22,6 +22,11 @@
 
   const reviewStatuses: Status[] = ['unreviewed', 'kept', 'followup', 'hidden'];
 
+  function openParticiple(event: MouseEvent, id: number | null | undefined): void {
+    event.preventDefault();
+    if (typeof id === 'number') navigate(`/word/${id}`);
+  }
+
   function partLabel(pos: string): string {
     return metadata?.parts_of_speech.find((part) => part.code === pos)?.label ?? pos;
   }
@@ -254,10 +259,7 @@
           <a
             class="link link-primary russian"
             href={`/word/${entry.participial.parent.verb_id}`}
-            onclick={(event) => {
-              event.preventDefault();
-              navigate(`/word/${entry.participial?.parent?.verb_id}`);
-            }}
+            onclick={(event) => openParticiple(event, entry?.participial?.parent?.verb_id)}
           >{entry.participial.parent.verb_lemma}</a>
         </p>
         {#if entry.participial.parent.full_participle_id}
@@ -266,10 +268,7 @@
             <a
               class="link link-primary russian"
               href={`/word/${entry.participial.parent.full_participle_id}`}
-              onclick={(event) => {
-                event.preventDefault();
-                navigate(`/word/${entry.participial?.parent?.full_participle_id}`);
-              }}
+              onclick={(event) => openParticiple(event, entry?.participial?.parent?.full_participle_id)}
             >{entry.participial.parent.full_participle_lemma}</a>
           </p>
         {/if}

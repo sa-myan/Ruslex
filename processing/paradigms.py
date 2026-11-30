@@ -63,6 +63,40 @@ def analyzer():
     return pymorphy3.MorphAnalyzer(lang="ru")
 
 
+def _participle_forms(lemma: str, pos: str, morph) -> tuple[list[tuple[str, str]], str]:
+    """Restrict to one matching participial subparadigm, never the whole verb."""
+    from .participles import _choose_form, grammemes, TENSES, VOICES
+
+    options = []
+    for parse in morph.parse(lemma):
+        if str(parse.tag.POS or "") != pos:
+            continue
+        tags = grammemes(parse)
+        features = {tag for tag in tags if tag in TENSES + VOICES}
+        if _choose_form(parse, pos, features) != lemma:
+            continue
+        forms = set()
+        for item in parse.lexeme:
+            raw_pos = str(item.tag.POS or "")
+            if raw_pos not in ({"PRTF", "PRTS"} if pos == "PRTF" else {"PRTS"}):
+                continue
+            if not features <= grammemes(item):
+                continue
+            form = unicodedata.normalize("NFC", str(item.word))
+            if WORD.fullmatch(form):
+                forms.add((form, ",".join(sorted(str(tag) for tag in item.tag.grammemes))))
+        if forms:
+            options.append(frozenset(forms))
+    if not options:
+        return [], "no_matching_analysis"
+    if len(set(options)) != 1:
+        return [], "multiple_paradigms"
+    forms = sorted(next(iter(options)), key=lambda row: (fold(row[0]), row[0], row[1]))
+    if len({form for form, _ in forms}) < 2:
+        return [], "invariable"
+    return forms, ""
+
+
 def generate(lemma: str, pos: str, morph) -> tuple[list[tuple[str, str]], str]:
     """Return forms, or an explicit reason for abstaining.
 
@@ -73,6 +107,8 @@ def generate(lemma: str, pos: str, morph) -> tuple[list[tuple[str, str]], str]:
         return [], "unsupported_pos"
     if not WORD.fullmatch(lemma):
         return [], "invalid_headword"
+    if pos in {"PRTF", "PRTS"}:
+        return _participle_forms(lemma, pos, morph)
     options = []
     for parse in morph.parse(lemma):
         if parse.tag.POS not in ALLOWED_POS[pos]:
