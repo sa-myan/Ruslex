@@ -186,6 +186,48 @@ The live apply operation is transactional and starts with an online
 backup. The plan never writes. Review the result, then run the normal
 dictionary and search smoke tests.
 
+## Semantic review of imported dictionary meanings
+
+The POS repair automatically installs and populates the small, provenance-backed
+semantic review queue for every newly copied sense. It does not publish dubious
+translations. If an older POS repair already ran before this feature was
+installed, use `init` and then `recover` to link uniquely matching archived
+senses without changing their contents. Recovery cannot identify all active
+legacy senses with certainty and intentionally skips ambiguous matches.
+
+```sh
+./process.sh pos-repair apply --confirm
+./process.sh sense-cleanup plan
+./manage.sh build
+./manage.sh test
+./manage.sh deploy
+```
+
+Open **Semantic review** from the editor sidebar (`/sense-cleanup`). This
+displays the candidate, current meanings, Russian examples/patterns, source
+page excerpts and optional AI recommendation. One-click Keep, Merge, Reject,
+Defer, Skip and Undo are available, with keyboard shortcuts K/M/X/D/N/U when
+not typing. Merge requires an explicit target; transfers missing examples,
+patterns and tags but retains the old candidate and the archived original.
+Undo verifies added records still match before reverting them. Review
+decisions do not require the LLM and never overwrite live translations.
+
+Optional cost-conscious **one model request per verb** suggestions:
+
+```sh
+./process.sh sense-cleanup suggest cleanup_v1 --model YOUR_OPENCODE_MODEL --limit 12
+./process.sh sense-cleanup stage cleanup_v1 --confirm
+./process.sh sense-cleanup plan
+```
+
+Suggestions remain proposals until a human approves them on the site.
+`suggest` runs in the read-only processing worker and resumes from /work.
+`stage` uses the network-disabled promoter, checks each proposal against
+the original live input fingerprint, and makes a backup before updating
+recommendation metadata only. No model output can directly merge or delete
+sense records. Review all active inherited meanings as well as inactive
+ones; substantive translation quality is not guaranteed by the pipeline.
+
 ## 0. One-time processing setup
 
 ```bash

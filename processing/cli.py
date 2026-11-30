@@ -41,6 +41,11 @@ from .pronunciation_review import (initialize as review_init, plan as review_pla
 from .ocr import import_book, inspect
 from .pos_audit import audit as pos_audit
 from .pos_repair import plan as pos_repair_plan, apply as pos_repair_apply
+from .sense_cleanup import (
+    plan as sense_cleanup_plan, initialize as sense_cleanup_init,
+    recover as sense_cleanup_recover, suggest as sense_cleanup_suggest,
+    stage as sense_cleanup_stage,
+)
 from .participles import plan as participles_plan, initialize as participles_init, backfill as participles_backfill
 from .promotion import create_workspace, plan, promote, workspace_paths
 from .storage import atomic_json, inventory, prepare, read_database, write_database
@@ -81,6 +86,24 @@ def main(argv=None):
     fix_apply = pos_fix_actions.add_parser("apply", help="Backup-protected repair")
     fix_apply.add_argument("--book", help="Filter to one imported book")
     fix_apply.add_argument("--confirm", action="store_true", required=True)
+    cleanup = commands.add_parser(
+        "sense-cleanup", help="Semantic review candidates and optional AI suggestions")
+    cleanup_actions = cleanup.add_subparsers(dest="sense_cleanup_action", required=True)
+    cleanup_actions.add_parser("plan", help="Read-only review counts")
+    for name in ("init", "recover"):
+        subcommand = cleanup_actions.add_parser(name)
+        subcommand.add_argument("--confirm", action="store_true", required=True)
+    suggest_action = cleanup_actions.add_parser(
+        "suggest", help="One optional AI comparison per verb, staging only")
+    suggest_action.add_argument("name", help="Workspace name under /work")
+    suggest_action.add_argument("--model", required=True)
+    suggest_action.add_argument("--limit", type=int, default=12,
+                                help="Maximum number of verbs to process")
+    suggest_action.add_argument("--timeout", type=int, default=240)
+    stage_action = cleanup_actions.add_parser(
+        "stage", help="Stage AI proposals into reviewer queue, without approving")
+    stage_action.add_argument("name")
+    stage_action.add_argument("--confirm", action="store_true", required=True)
     participles = commands.add_parser("participles", help="Attested participle entries linked to source verbs")
     participle_steps = participles.add_subparsers(dest="participle_action", required=True)
     participle_plan = participle_steps.add_parser("plan", help="Read-only OCR participle extraction plan")
@@ -415,6 +438,21 @@ def main(argv=None):
             else:
                 result = pos_repair_apply(LIVE_DB, BACKUP_ROOT, book=args.book,
                                           confirmed=True)
+        elif args.command == "sense-cleanup":
+            action = args.sense_cleanup_action
+            if action == "plan":
+                result = sense_cleanup_plan(LIVE_DB)
+            elif action == "init":
+                result = sense_cleanup_init(LIVE_DB, BACKUP_ROOT)
+            elif action == "recover":
+                result = sense_cleanup_recover(LIVE_DB, BACKUP_ROOT, confirmed=True)
+            elif action == "suggest":
+                result = sense_cleanup_suggest(
+                    LIVE_DB, workspace_dir(args.name), model=args.model,
+                    limit=args.limit, timeout=args.timeout)
+            elif action == "stage":
+                result = sense_cleanup_stage(
+                    LIVE_DB, BACKUP_ROOT, workspace_dir(args.name), confirmed=True)
         elif args.command == "participles":
             if args.participle_action == "plan":
                 if not 1 <= args.limit <= 200:

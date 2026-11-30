@@ -92,6 +92,14 @@ case "$command" in
       *) echo "Use ./process.sh pos-repair {plan|apply}" >&2; exit 2 ;;
     esac
     ;;
+  sense-cleanup)
+    case "${1:-}" in
+      plan) compose run --rm --no-deps rehearsal python -m processing.cli sense-cleanup "$@" ;;
+      init|recover|stage) compose run --rm --no-deps promoter python -m processing.cli sense-cleanup "$@" ;;
+      suggest) ensure_state; compose run --rm --no-deps worker python -m processing.cli sense-cleanup "$@" ;;
+      *) echo "Use ./process.sh sense-cleanup {plan|init|recover|suggest|stage}" >&2; exit 2 ;;
+    esac
+    ;;
   participles)
     case "${1:-}" in
       plan) compose run --rm --no-deps rehearsal python -m processing.cli participles "$@" ;;
