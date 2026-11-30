@@ -107,6 +107,28 @@ class ParticipleTest(unittest.TestCase):
         self.assertEqual(ambiguous, [])
         self.assertEqual(issue, "ambiguous_with_other_reading")
 
+    def test_participle_inflections_do_not_include_verb_finite_forms(self):
+        from processing.paradigms import generate, SCHEMA as FORM_SCHEMA
+        full_forms, issue = generate("прочитанный", "PRTF", self.morph)
+        self.assertFalse(issue)
+        by_form = {form: tags for form, tags in full_forms}
+        self.assertIn("прочитанные", by_form)
+        self.assertIn("прочитан", by_form)
+        self.assertNotIn("прочитать", by_form)
+
+        short_forms, issue = generate("прочитан", "PRTS", self.morph)
+        self.assertFalse(issue)
+        self.assertTrue(all("PRTS" in tags for _, tags in short_forms))
+        self.assertNotIn("прочитать", {form for form, _ in short_forms})
+        self.assertNotIn("прочитанный", {form for form, _ in short_forms})
+
+        with write_database(self.dbpath) as db:
+            db.executescript(FORM_SCHEMA)
+        initialize(self.dbpath, self.root / "backups")
+        result = backfill(self.dbpath, self.root / "backups",
+                          confirmed=True, morph=self.morph)
+        self.assertGreater(result["generated_forms"]["forms_added"], 0)
+
     def test_plan_then_backfill_is_idempotent_without_touching_existing_entries(self):
         before = plan(self.dbpath, book="technical_book2", morph=self.morph)
         self.assertFalse(before["schema_installed"])
