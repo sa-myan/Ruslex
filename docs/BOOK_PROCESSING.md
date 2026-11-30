@@ -174,6 +174,14 @@ review rather than guessed away. If the source participates in
 relationships, expression composition, review queues or other
 independently linked entities, the action is blocked.
 
+Where the canonical verb **already has active meanings**, copied non-exact
+legacy senses are staged as **inactive** for editorial review, not published
+as new active meanings. Original archived senses retain their active flags.
+Where the canonical verb has no active meanings, inherited active senses
+remain active, so newly created verbs are not left definitionless.
+The read-only plan reports both `new_senses_staged_inactive` and
+`new_senses_kept_active`.
+
 The live apply operation is transactional and starts with an online
 backup. The plan never writes. Review the result, then run the normal
 dictionary and search smoke tests.

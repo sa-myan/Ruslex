@@ -81,9 +81,12 @@ class PosRepairTest(unittest.TestCase):
         before = self.dbpath.read_bytes()
         preview = plan(self.dbpath)
         self.assertEqual(preview["actions"], {"copy_and_archive": 1, "relabel": 1})
+        self.assertEqual(preview["new_senses_staged_inactive"], 1)
+        self.assertEqual(preview["new_senses_kept_active"], 0)
         self.assertEqual(self.dbpath.read_bytes(), before)
         result = apply(self.dbpath, self.backups, confirmed=True)
         self.assertEqual(result["changes"]["duplicates_archived"], 1)
+        self.assertEqual(result["changes"]["new_senses_staged_inactive"], 1)
         self.assertEqual(result["changes"]["relabelled"], 1)
         self.assertTrue(Path(result["backup"]).is_file())
         with read_database(self.dbpath) as db:
@@ -113,6 +116,12 @@ class PosRepairTest(unittest.TestCase):
             ).fetchone()
             self.assertIsNotNone(copied)
             sense_id = copied["id"]
+            self.assertEqual(db.execute(
+                "SELECT active FROM senses WHERE id=?", (sense_id,),
+            ).fetchone()[0], 0)
+            self.assertEqual(db.execute(
+                "SELECT active FROM senses WHERE id=22"
+            ).fetchone()[0], 1)
             self.assertEqual(db.execute(
                 "SELECT COUNT(*) FROM examples WHERE sense_id=?",
                 (sense_id,),
@@ -166,6 +175,20 @@ class PosRepairTest(unittest.TestCase):
             self.assertEqual(db.execute(
                 "SELECT pos FROM lexemes WHERE id=12"
             ).fetchone()[0], "ADJS")
+
+    def test_new_parent_without_active_senses_receives_visible_meaning(self):
+        with write_database(self.dbpath) as db:
+            db.execute("UPDATE senses SET active=0 WHERE lexeme_id=11")
+        preview = plan(self.dbpath)
+        self.assertEqual(preview["new_senses_staged_inactive"], 0)
+        self.assertEqual(preview["new_senses_kept_active"], 1)
+        result = apply(self.dbpath, self.backups, confirmed=True)
+        self.assertEqual(result["changes"]["new_senses_kept_active"], 1)
+        with read_database(self.dbpath) as db:
+            self.assertEqual(db.execute(
+                """SELECT active FROM senses WHERE lexeme_id=11
+                   AND meaning='to complete a shift'""",
+            ).fetchone()[0], 1)
 
     def test_exact_duplicate_sense_reused_without_losing_children(self):
         with write_database(self.dbpath) as db:

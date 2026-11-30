@@ -145,7 +145,13 @@ def _proposals(db, *, book: str | None = None):
             (row["id"],),
         ).fetchone()[0] if "lexeme_pronunciations" in tables else 0
         existing_senses = 0
+        target_has_active_senses = False
+        new_active_senses = 0
         if target:
+            target_has_active_senses = bool(db.execute(
+                "SELECT 1 FROM senses WHERE lexeme_id=? AND active=1 LIMIT 1",
+                (target["id"],),
+            ).fetchone())
             existing_senses = db.execute(
                 """SELECT COUNT(*) FROM senses s
                    WHERE s.lexeme_id=? AND EXISTS(
@@ -157,6 +163,18 @@ def _proposals(db, *, book: str | None = None):
                    )""",
                 (row["id"], target["id"]),
             ).fetchone()[0]
+            if not target_has_active_senses:
+                new_active_senses = db.execute(
+                    """SELECT COUNT(*) FROM senses s
+                       WHERE s.lexeme_id=? AND s.active=1
+                         AND NOT EXISTS(
+                             SELECT 1 FROM senses other
+                             WHERE other.lexeme_id=? AND other.meaning=s.meaning
+                               AND other.description=s.description
+                               AND other.active=s.active
+                         )""",
+                    (row["id"], target["id"]),
+                ).fetchone()[0]
         result.append({
             "id": row["id"], "lemma": row["lemma"],
             "old_pos": row["pos"], "correct_pos": pos,
@@ -166,6 +184,21 @@ def _proposals(db, *, book: str | None = None):
             "blockers": blockers,
             "senses": senses, "exact_senses_already_at_target": existing_senses,
             "distinct_senses_to_copy": senses - existing_senses if target else 0,
+            "new_senses_kept_active": new_active_senses,
+            "new_senses_staged_inactive": (
+                db.execute(
+                    """SELECT COUNT(*) FROM senses s
+                       WHERE s.lexeme_id=? AND s.active=1
+                         AND NOT EXISTS(
+                             SELECT 1 FROM senses other
+                             WHERE other.lexeme_id=? AND other.meaning=s.meaning
+                               AND other.description=s.description
+                               AND other.active=s.active
+                         )""",
+                    (row["id"], target["id"]),
+                ).fetchone()[0] - new_active_senses
+                if target else 0
+            ),
             "pronunciations": pronunciations,
         })
     return result
@@ -188,6 +221,14 @@ def plan(live: Path, *, book: str | None = None, limit: int = 30) -> dict:
             p["distinct_senses_to_copy"] for p in proposals
             if p["action"] == "copy_and_archive"
         ),
+        "new_senses_kept_active": sum(
+            p["new_senses_kept_active"] for p in proposals
+            if p["action"] == "copy_and_archive"
+        ),
+        "new_senses_staged_inactive": sum(
+            p["new_senses_staged_inactive"] for p in proposals
+            if p["action"] == "copy_and_archive"
+        ),
         "sample": proposals[:limit],
         "truncated": max(len(proposals) - limit, 0),
         "data_mutation": "none",
@@ -198,6 +239,14 @@ def plan(live: Path, *, book: str | None = None, limit: int = 30) -> dict:
 def _copy_children(db, source: int, destination: int, tables: set[str]) -> Counter:
     changes = Counter()
     sense_id_map = {}
+    # A canonical entry that already has published meanings must not
+    # suddenly acquire dozens of near-duplicate public senses. Keep the
+    # original meanings intact in the archived source, and copy new meanings
+    # to the canonical entry as inactive proposals for editor review.
+    destination_has_active_sense = bool(db.execute(
+        "SELECT 1 FROM senses WHERE lexeme_id=? AND active=1 LIMIT 1",
+        (destination,),
+    ).fetchone())
     for old in db.execute(
         "SELECT * FROM senses WHERE lexeme_id=? ORDER BY id", (source,),
     ).fetchall():
@@ -213,12 +262,17 @@ def _copy_children(db, source: int, destination: int, tables: set[str]) -> Count
             new_id = match["id"]
             changes["identical_senses_reused"] += 1
         else:
+            new_active = 0 if destination_has_active_sense else old["active"]
             new_id = db.execute(
                 """INSERT INTO senses(lexeme_id,meaning,active,description)
                    VALUES(?,?,?,?)""",
-                (destination, old["meaning"], old["active"], old["description"]),
+                (destination, old["meaning"], new_active, old["description"]),
             ).lastrowid
             changes["senses_copied"] += 1
+            if old["active"] and not new_active:
+                changes["new_senses_staged_inactive"] += 1
+            elif new_active:
+                changes["new_senses_kept_active"] += 1
         sense_id_map[old["id"]] = new_id
         for ex in db.execute(
             "SELECT russian,english,active FROM examples WHERE sense_id=?",
