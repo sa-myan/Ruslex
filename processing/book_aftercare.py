@@ -6,6 +6,9 @@ its own verified backup. Existing human choices are never overwritten.
 from __future__ import annotations
 
 from pathlib import Path
+import json
+
+from .storage import atomic_json
 
 from .storage import read_database
 from .pronunciations import initialize as stress_init, apply_backfill as stress_fill
@@ -21,7 +24,6 @@ def run(live: Path, work: Path, backups: Path, reference: Path, *,
     if not confirmed:
         raise ValueError("Explicit --confirm is required")
     completion = work / "book_completion.json"
-    import json
     if not completion.is_file() or not (work / "promotion.json").is_file():
         raise RuntimeError("Finish full book-run and book-promote first")
     recorded = json.loads(completion.read_text(encoding="utf-8"))
@@ -55,6 +57,13 @@ def run(live: Path, work: Path, backups: Path, reference: Path, *,
         raise RuntimeError("Relationship review report missing")
     results["relationship_review"] = relation_stage(
         live, report, backups, confirmed=True)
-    return {"book": book, "stages": results,
-            "manual_review": "Open the review inbox for remaining exceptions",
-            "live_mutation": "backup_guarded_additive"}
+    outcome = {"book": book, "stages": results,
+               "manual_review": "Open the review inbox for remaining exceptions",
+               "live_mutation": "backup_guarded_additive"}
+    # This records that EVERY aftercare stage returned successfully. A
+    # partially completed run has no done marker and is safe to resume.
+    atomic_json(work / "book_aftercare_completion.json", {
+        "book": book, "completed_stages": list(results),
+        "all_stages_completed": True,
+    })
+    return outcome
