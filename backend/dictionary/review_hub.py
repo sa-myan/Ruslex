@@ -19,6 +19,14 @@ def _has(name: str) -> bool:
 def summary(*, can_review: bool, can_edit: bool) -> dict:
     categories = []
     if can_review:
+        forms = {row["status"]: row["n"] for row in legacy_rows(
+            "SELECT status, COUNT(*) AS n FROM reviews GROUP BY status"
+        )}
+        categories.append({
+            "id": "ocr", "label": "OCR form exceptions",
+            "pending": forms.get("needs_review", 0),
+            "deferred": 0, "available": True,
+        })
         rows = legacy_rows(
             """SELECT human_status,COUNT(*) n FROM lexemes
                WHERE entry_type IN ('word','abbreviation','expression')
