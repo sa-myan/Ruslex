@@ -813,12 +813,12 @@ def check_ocr_review(anonymous, reviewer, editor, connections) -> None:
     """OCR exceptions are source-linked, permission-gated and idempotent."""
     with connections["lexicon"].cursor() as cur:
         cur.execute("INSERT INTO books(title,edition) VALUES('OCR Test Book','test')")
+        book_id = cur.lastrowid
         cur.execute(
             "INSERT INTO lexemes(lemma,pos,entry_type,human_status) "
             "VALUES('пробалексема','NOUN','word','kept')"
         )
         existing_word_id = cur.lastrowid
-        book_id = cur.lastrowid
         cur.execute(
             """INSERT INTO pages(book_id,pdf_page,printed_page,markdown,source)
                VALUES(%s,17,15,'Вот пробалексему.','test')""", [book_id]
