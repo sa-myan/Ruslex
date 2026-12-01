@@ -1,62 +1,91 @@
-# Low-friction complete book workflow (experimental branch)
+# Ruslex textbook workflow (draft PR #13)
 
-This feature builds on **PR #11** and is not part of the existing production release. Do not merge or deploy until the user has finished the current manual review and approved the changes. The existing database is never replaced by the AI.
+This document is the canonical workflow for the new book automation. PR #13 is stacked on PR #11. **Do not merge or deploy either until synthetic and VPS tests pass and the user approves the release.** No existing curated database rows are replaced by AI.
 
-## New book
+## First: test the branch without changing the running website
+
+On your VPS:
 
 ```sh
-./process.sh book-start book3 --input /ocr/book3.zip --book 'Book Three' --offset 0
-./process.sh book-run book3 --model 'provider/model' --verify-model 'provider/independent-model' --max-batches 1
+cd /srv/apps/ruslex
+git status --short
+git fetch origin
+git switch --detach origin/feat/book-end-to-end-auto-triage
+./manage.sh doctor
+./manage.sh build
+./manage.sh test
+./process.sh build
+./process.sh doctor
+```
+
+This intentionally does **not** run `./manage.sh deploy`. `./manage.sh test` operates on isolated database copies. `./process.sh build` builds the separate on-demand processor. The live app and original database remain on their previous release.
+
+If you have uncommitted local changes, preserve them first; do not run `git switch` until `git status --short` is clean.
+
+## Processing a NEW book
+
+Supply a Mistral OCR ZIP, JSON, per-page directory, or page-marked Markdown under `/srv/data/ruslex/ocr/`. Use an identifier unique to this import and a distinct book title for each edition.
+
+```sh
+./process.sh book-start book3 --input /ocr/book3.zip --book 'Book Three'
+./process.sh book-run book3 --model 'provider/primary-model' --verify-model 'provider/independent-model' --max-batches 1
 ./process.sh book-run book3
 ./process.sh book-status book3 --book 'Book Three'
 ./process.sh plan book3
-./process.sh book-promote book3 --confirm
 ```
 
-- `book-run` always includes source-form classification, missing word meanings, expressions, whole-book relationship proposals, productive construction mining, and conservative automatic fast-review triage. `--expressions` is now a compatibility flag; the actual scan is required.
-- A second verifier is encouraged, especially for relationships. A model claiming high confidence cannot create a relationship without external corroboration.
-- Automatic relationship insertion is limited to validated, reciprocal OpenRussian aspect-partner pairs with compatible verb aspects and independent model agreement. Other suggestions are recorded in `book_relationships_review.json` and *not* inserted.
-- New simple entries may be marked kept **in the candidate only** if they are present on a book page, have an English meaning and translated example, and there is a unique clean matching OpenRussian headword pronunciation of compatible POS. Other entries remain unreviewed.
-- Construction proposals are staged privately after the book itself is promoted (a separate backup-protected stage) and are not automatically published. Their existing human decisions are preserved.
-- Stress/ё safe readings and inflection tables are populated by the existing promoter when available. Other pronunciation exceptions still follow the existing stress AI and human review paths. The queue no longer demands a second human approval for an already source-backed OpenRussian reading.
-- The **book-status** stages identify whether all core extraction scans completed and expose outstanding exceptions. Pronunciation, inflected form stress and participle backfills are still separately reported as post-promotion processes; they must not be misrepresented as completed.
+`book-run` resumes all unfinished OCR classification, word/sense enrichment, page expression extraction, book-wide relationship analysis, construction extraction, and conservative vocabulary auto-review. A first small batch is optional but recommended to validate model access. Completed batches are reused; do not change model or verifier for an existing active workspace.
 
-## Existing book — no OCR reimport
+**Before changing live data**, examine the `plan` output and backup requirements. Once accepted:
+
+```sh
+./process.sh book-finish book3 --confirm
+./process.sh book-status book3 --book 'Book Three'
+```
+
+`book-finish` wraps three explicit phases: network-disabled guarded book promotion and aftercare; networked AI analysis of unresolved book-attested stress/ё; and network-disabled application of independently agreed, source-backed readings plus safe inflected-form stress. The work is restartable. If interrupted, rerun exactly the same `book-finish` command after investigating the error. Do not delete its checkpoint files.
+
+The AI cannot publish unreferenced guesses, unsupported POS conversions, or meaning-distinct stress variants without reviewer intervention. A verifier must be a **different model ID**. If no verifier was configured, supported stress AI proposals still require manual decisions.
+
+## Completing an ALREADY IMPORTED book without OCR duplication
+
+For the prior technical textbook:
 
 ```sh
 ./process.sh book-retro book2_completion --book technical_book2
-./process.sh book-run book2_completion --model 'provider/model' --verify-model 'provider/independent-model' --max-batches 1
+./process.sh book-run book2_completion --model 'provider/primary-model' --verify-model 'provider/independent-model' --max-batches 1
 ./process.sh book-run book2_completion
 ./process.sh book-status book2_completion --book technical_book2
 ./process.sh plan book2_completion
-./process.sh book-promote book2_completion --confirm
+# ONLY when promotion and live changes are approved:
+./process.sh book-finish book2_completion --confirm
+./process.sh book-status book2_completion --book technical_book2
 ```
 
-Retrospective workspaces copy the current live lexicon through the supported SQLite backup API. They reuse the previously imported book pages and do not rerun OCR, change existing notes, or overwrite established entries. If live content changes after workspace creation, the guarded promotion refuses; create a fresh workspace instead of bypassing the baseline check.
+This reuses saved pages and existing entries. If the original live dictionary changes during staging, promotion intentionally refuses; do not bypass baseline validation.
 
-## Known remaining work before full no-friction production release
+## The review inbox
 
-The end-to-end orchestration above is a **first implementation**, not a claim that all review types are unified. The following are not yet integrated into one review inbox and must be completed before this feature is called fully implemented:
+After the UI release is deployed, sign in with **Editor** permission and enable `Edit & review mode`. Use **Review inbox** for pending vocabulary, OCR forms, pronunciation, meanings, relationships, and constructions. Editors can select a supplied OCR morphological reading or explicitly correct an absent canonical headword, with original textbook evidence visible. Any newly admitted lexeme remains unreviewed rather than being auto-published as fully vetted.
 
-- Meaning-specific relationship proposal review/approval within the website; currently exported as a JSON report.
-- Automatic independent AI triage for unsupported stress/ё readings; the existing `stress ai-run` remains separate.
-- Complete automatic participle, form-stress, and historical POS repair passes with conservative abstention rules.
-- Unified exceptions UI for fast review, OCR forms, relationship review, construction review, and stress/ё review; including provenance and reversible decisions.
-- A complete stage ledger that gates **all** optional schema features, not only the extraction stages.
+The review-only role can review vocabulary and constructions; only editors can modify pronunciation, OCR identities, relationship edges, and meanings. Uncertain cases can remain pending: this does not block import of otherwise verified data. The review inbox is not an assertion that every unresolved word is an error.
 
-Keep the original `docs/BOOK_PROCESSING.md` for the existing commands and safety requirements. These experimental commands must be tested with synthetic fixtures and disposable VPS copies before any merge or deployment.
+## What a complete run means
 
-## Post-promotion pronunciation automation
+A book is automatically processed only when `book-status` shows:
 
-Post-promotion processing is deliberately split by security boundary. The networked worker only writes AI results to the private workspace; the offline promoter performs validated, backup-protected live writes. After `book-promote` finishes the normal source-backed aftercare, run:
+- `all_extraction_scans_complete: true`
+- `aftercare_complete: true`
+- `headword_ai_complete: true`
+- `all_automatic_stages_complete: true`
 
-```sh
-./process.sh book-stress-run book3 --max-batches 1    # optional small first batch
-./process.sh book-stress-run book3                   # resume, no repeated finished batches
-./process.sh book-stress-plan book3                  # read-only preview
-./process.sh book-stress-apply book3 --confirm       # source-backed unanimous results only
-```
+These flags refer to processing stages, **not to zero human exceptions**. Residual OCR ambiguity, unsourced pronunciations, meaning conflicts, relationships and construction judgments still require reviewer decisions. The system abstains instead of guessing. `book-status` does not promise that every possible linguistic relationship has been discovered.
 
-The models and book title are loaded from the original workspace settings. Use `--verify-model` in the initial `book-run` to enable consensus-based automatic stress selection. Without an independent verifier, all AI-selected ambiguous readings remain human exceptions. Suggestions without matching OpenRussian references are never automatically published. The final apply step also reruns safe inflected-form stress enrichment, since newly verified headword identities can unlock reference forms. The completion record makes this step safely resumable.
+## Operations and safety
 
-The public pronunciation review queue intentionally retains unresolved words until they have a verified or source-backed reading. The OCR review inbox now handles any imported `needs_review` records without requiring terminal approval IDs, but forms whose correct canonical lemma is missing from all proposed morphological options still need the existing manual repair workflow.
+- Never run both AI workers and the deployment build concurrently on the 2 GB VPS.
+- Always run `./manage.sh backup` and `./manage.sh test` before a production web release.
+- Rebuilding/testing the branch does not apply the database schema. The web UI may show an uninitialized review category until the matching backup-protected aftercare step finishes.
+- GitHub CI tests and synthetic database tests do not replace a real OCR/AI test on the VPS.
+- Do not merge PR #13 directly into `main` while its base is PR #11. Merge PR #11 first, then rebase/retarget #13 and verify its checks again.
+- The older `docs/BOOK_PROCESSING.md` documents manual and diagnostic commands; for this draft automated workflow use **this file**.
