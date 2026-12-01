@@ -76,12 +76,24 @@ def status(workspace: Path, book: str) -> dict:
             "inflected_form_stress": "complete" if stress_ai_done else "awaiting_post_promotion",
             "relationship_review_staging": "complete" if aftercare_done else "awaiting_post_promotion",
         }
+        if stress_ai_done:
+            next_step = "Automatic stages finished; check Review inbox for human exceptions"
+        elif aftercare_done:
+            next_step = "book-stress-run, then book-stress-apply --confirm (or book-finish --confirm)"
+        elif (workspace / "promotion.json").is_file():
+            next_step = "book-promote --confirm to resume aftercare"
+        elif completed and all(completed.get(x) for x in (
+                "expressions_scanned", "relationships_completed", "constructions_completed")):
+            next_step = "Review plan, then book-finish --confirm"
         return {
             "stages": stages,
-            "all_extraction_scans_complete": bool(completed and completed.get("constructions_completed")),
+            "all_extraction_scans_complete": bool(completed and all(completed.get(x) for x in (
+                "expressions_scanned", "relationships_completed", "constructions_completed"))),
             "aftercare_complete": aftercare_done,
             "headword_ai_complete": stress_ai_done,
-            "all_automatic_stages_complete": bool(completed and completed.get("constructions_completed") and aftercare_done and stress_ai_done),
+            "all_automatic_stages_complete": bool(completed and all(completed.get(x) for x in (
+                "expressions_scanned", "relationships_completed", "constructions_completed"))
+                and aftercare_done and stress_ai_done),
             "manual_exceptions": uncertain + (completed.get("relationship_review", 0) if completed else 0),
             "workspace": workspace.name, "book": book, "edition": books[0]["edition"],
             "pages_imported": pages, "review_decisions": statuses,
