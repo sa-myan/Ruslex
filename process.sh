@@ -144,6 +144,16 @@ case "$command" in
       *) echo "Use ./process.sh forms {plan|rehearse|init|backfill|stress-plan|stress-rehearse|stress-init|stress-apply}" >&2; exit 2 ;;
     esac
     ;;
+  book-stress-run)
+    ensure_state
+    compose run --rm --no-deps worker python -m processing.cli "$command" "$@"
+    ;;
+  book-stress-plan)
+    compose run --rm --no-deps rehearsal python -m processing.cli "$command" "$@"
+    ;;
+  book-stress-apply)
+    compose run --rm --no-deps promoter python -m processing.cli "$command" "$@"
+    ;;
   book-promote|book-aftercare)
     compose run --rm --no-deps promoter python -m processing.cli "$command" "$@"
     ;;
