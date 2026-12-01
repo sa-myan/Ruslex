@@ -53,19 +53,35 @@ def status(workspace: Path, book: str) -> dict:
         completion_file = workspace / "book_completion.json"
         completed = (json.loads(completion_file.read_text(encoding="utf-8"))
                      if completion_file.is_file() else None)
+        aftercare_file = workspace / "book_aftercare_completion.json"
+        aftercare = (json.loads(aftercare_file.read_text(encoding="utf-8"))
+                     if aftercare_file.is_file() else None)
+        aftercare_done = bool(aftercare and aftercare.get("book") == book
+                              and aftercare.get("all_stages_completed"))
+        stress_ai_file = workspace / "headword_ai_completion.json"
+        stress_ai_done = (stress_ai_file.is_file()
+                          and json.loads(stress_ai_file.read_text(
+                              encoding="utf-8")).get("book") == book)
         stages = {
             "ocr_forms": "needs_review" if remaining or uncertain else "complete",
             "lexical_senses": "complete" if (workspace / "enrichment_review.json").exists() else "not_started",
             "expressions": "complete" if completed and completed.get("expressions_scanned") else "not_started",
             "relationships": "complete" if completed and completed.get("relationships_completed") else "not_started",
             "constructions": "complete" if completed and completed.get("constructions_completed") else "not_started",
-            "headword_stress_yo": "separate_post_promotion",
+            "headword_stress_yo": ("complete" if stress_ai_done else
+                                   "awaiting_ai" if aftercare_done else
+                                   "awaiting_post_promotion"),
             "inflected_forms": "generated_on_promotion",
-            "participles": "separate_post_promotion",
+            "participles": "complete" if aftercare_done else "awaiting_post_promotion",
+            "inflected_form_stress": "complete" if stress_ai_done else "awaiting_post_promotion",
+            "relationship_review_staging": "complete" if aftercare_done else "awaiting_post_promotion",
         }
         return {
             "stages": stages,
             "all_extraction_scans_complete": bool(completed and completed.get("constructions_completed")),
+            "aftercare_complete": aftercare_done,
+            "headword_ai_complete": stress_ai_done,
+            "all_automatic_stages_complete": bool(completed and completed.get("constructions_completed") and aftercare_done and stress_ai_done),
             "manual_exceptions": uncertain + (completed.get("relationship_review", 0) if completed else 0),
             "workspace": workspace.name, "book": book, "edition": books[0]["edition"],
             "pages_imported": pages, "review_decisions": statuses,
