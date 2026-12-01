@@ -288,13 +288,31 @@ def finalize(live: Path, workspace: Path, backups: Path, *, confirmed: bool,
     if not complete:
         return {**result, "book_pipeline": True}
     from .constructions import initialize as construction_init, stage as construction_stage
-    construction_init(live, backups)
-    construction = construction_stage(live, workspace / "constructions",
-                                      backups, confirmed=True)
-    from .book_aftercare import run as finish_capabilities
-    aftercare = finish_capabilities(
-        live, workspace, backups, REFERENCE_DB,
-        book=recorded["book"], confirmed=True)
+    construction_marker = workspace / "book_construction_completion.json"
+    if construction_marker.is_file():
+        saved = json.loads(construction_marker.read_text(encoding="utf-8"))
+        if saved.get("book") != recorded["book"] or not saved.get("completed"):
+            raise RuntimeError("Invalid construction completion checkpoint")
+        construction = saved["result"]
+    else:
+        construction_init(live, backups)
+        construction = construction_stage(live, workspace / "constructions",
+                                          backups, confirmed=True)
+        atomic_json(construction_marker, {
+            "book": recorded["book"], "completed": True, "result": construction,
+        })
+    aftercare_marker = workspace / "book_aftercare_completion.json"
+    if aftercare_marker.is_file():
+        saved = json.loads(aftercare_marker.read_text(encoding="utf-8"))
+        if saved.get("book") != recorded["book"] or not saved.get("all_stages_completed"):
+            raise RuntimeError("Invalid aftercare completion checkpoint")
+        aftercare = {"already_completed": True,
+                     "completed_stages": saved["completed_stages"]}
+    else:
+        from .book_aftercare import run as finish_capabilities
+        aftercare = finish_capabilities(
+            live, workspace, backups, REFERENCE_DB,
+            book=recorded["book"], confirmed=True)
     return {**result, "book_pipeline": True, "constructions": construction,
             "aftercare": aftercare,
             "relationship_review_file": str(workspace / "book_relationships_review.json")}
