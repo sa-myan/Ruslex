@@ -149,7 +149,7 @@ def advance(live: Path, workspace: Path, *, book: str | None = None,
             forms_outcome = resolve(db, workspace=workspace, book=book, model=model,
                                     executable=executable, batch_size=24,
                                     max_batches=max_batches, timeout=timeout,
-                                    dry_run=dry_run)
+                                    dry_run=dry_run, workers=workers)
         summary = book_status(workspace, book)
         if dry_run or summary["pending_forms"]:
             return {"stage": "resolve_forms", "result": forms_outcome,
