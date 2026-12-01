@@ -157,7 +157,7 @@
               </select></label>
           </div>
           <p class="text-xs opacity-70">Only use a manual identity when the textbook context confirms it. New words still need vocabulary review.</p>
-        {/if>
+        {/if}
         <label class="field w-full">
           <span>Reason (optional)</span>
           <textarea class="textarea textarea-bordered w-full" rows="2" maxlength="1000" bind:value={note}></textarea>
