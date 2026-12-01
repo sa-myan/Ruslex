@@ -813,20 +813,25 @@ def check_ocr_review(anonymous, reviewer, editor, connections) -> None:
     """OCR exceptions are source-linked, permission-gated and idempotent."""
     with connections["lexicon"].cursor() as cur:
         cur.execute("INSERT INTO books(title,edition) VALUES('OCR Test Book','test')")
+        cur.execute(
+            "INSERT INTO lexemes(lemma,pos,entry_type,human_status) "
+            "VALUES('пробалексема','NOUN','word','kept')"
+        )
+        existing_word_id = cur.lastrowid
         book_id = cur.lastrowid
         cur.execute(
             """INSERT INTO pages(book_id,pdf_page,printed_page,markdown,source)
-               VALUES(%s,17,15,'Он читает книгу.','test')""", [book_id]
+               VALUES(%s,17,15,'Вот пробалексему.','test')""", [book_id]
         )
         page_id = cur.lastrowid
         cur.execute(
             """INSERT INTO surface_pages(page_id,surface,count,context)
-               VALUES(%s,'читает',1,'Он читает книгу.')""", [page_id]
+               VALUES(%s,'пробалексему',1,'Вот пробалексему.')""", [page_id]
         )
         cur.execute(
             """INSERT INTO reviews(book_id,surface,analyses_json,status,reason)
-               VALUES(%s,'читает',%s,'needs_review','OCR ambiguous')""",
-            [book_id, json.dumps([{"lemma": "читать", "pos": "VERB",
+               VALUES(%s,'пробалексему',%s,'needs_review','OCR ambiguous')""",
+            [book_id, json.dumps([{"lemma": "пробалексема", "pos": "NOUN",
                                    "entry_type": "word"}]),],
         )
         review_id = cur.lastrowid
@@ -860,11 +865,11 @@ def check_ocr_review(anonymous, reviewer, editor, connections) -> None:
     with connections["lexicon"].cursor() as cur:
         cur.execute(
             """SELECT COUNT(*) FROM lexeme_pages
-               WHERE lexeme_id=1 AND page_id=%s AND surface='читает'""",
-            [page_id],
+               WHERE lexeme_id=%s AND page_id=%s AND surface='пробалексему'""",
+            [existing_word_id, page_id],
         )
         check(cur.fetchone()[0] == 1, "OCR admission adds source attestation")
-        cur.execute("SELECT human_status FROM lexemes WHERE id=1")
+        cur.execute("SELECT human_status FROM lexemes WHERE id=%s", [existing_word_id])
         check(cur.fetchone()[0] != "hidden",
               "OCR admission does not hide existing curated vocabulary")
 
