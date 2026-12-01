@@ -34,7 +34,19 @@ Supply a Mistral OCR ZIP, JSON, per-page directory, or page-marked Markdown unde
 ./process.sh plan book3
 ```
 
-`book-run` resumes all unfinished OCR classification, word/sense enrichment, page expression extraction, book-wide relationship analysis, construction extraction, and conservative vocabulary auto-review. A first small batch is optional but recommended to validate model access. Completed batches are reused; do not change model or verifier for an existing active workspace.
+`book-run` resumes all unfinished OCR classification, word/sense enrichment, page expression extraction, book-wide relationship analysis, construction extraction, and conservative vocabulary auto-review.
+
+### Optional parallel AI requests
+
+The default remains sequential for backwards compatibility. To perform up to three independent OpenCode model requests concurrently in **one** coordinator, use:
+
+```sh
+./process.sh book-run book3 --workers 2
+# or, if API request/token limits and VPS memory permit:
+./process.sh book-run book3 --workers 3
+```
+
+This works when resuming an existing workspace; `--workers` is not part of its immutable model/edition settings. OCR classification responses are applied serially to the candidate SQLite database. Enrichment, relationship, and construction batches use saved per-batch files, and successfully finished batches are reused on the next invocation. Neither two `book-run` commands on the **same** workspace nor two independent operators writing that workspace at once are supported. Do not change branch/image while a processing command is actively running. A running invocation cannot be sped up in place: a later run uses the rebuilt processor image. Parallel requests may hit API rate/token limits and do not necessarily reduce cost; use 2 first, increasing to 3 only after testing. To verify performance, compare the logged start/saved batch times rather than assuming linear speedup. A first small batch is optional but recommended to validate model access. Completed batches are reused; do not change model or verifier for an existing active workspace.
 
 **Before changing live data**, examine the `plan` output and backup requirements. Once accepted:
 
