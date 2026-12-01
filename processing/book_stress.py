@@ -63,6 +63,14 @@ def run(live: Path, reference: Path, workspace: Path, *,
         return {"completed": True, "already_applied": True,
                 "result": json.loads(done.read_text(encoding="utf-8")),
                 "live_mutation": "none"}
+    if (workspace / HEADWORD_APPLIED_FILE).is_file():
+        checkpoint = json.loads((workspace / HEADWORD_APPLIED_FILE).read_text(
+            encoding="utf-8"))
+        if checkpoint.get("book") != settings["book"]:
+            raise RuntimeError("Headword checkpoint belongs to a different book")
+        return {"headwords_applied": True,
+                "next_step": "Run book-stress-apply --confirm to finish form stress",
+                "live_mutation": "none"}
     model = settings.get("model")
     verifier = settings.get("verify_model")
     if not model:
