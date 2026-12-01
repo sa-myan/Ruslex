@@ -39,6 +39,33 @@ class ParallelSchedulerTests(unittest.TestCase):
         self.assertEqual(count, 3)
         self.assertEqual(sorted(saved), [(1, 10), (2, 20), (3, 30)])
 
+    def test_ordered_saves_follow_input_not_completion_order(self):
+        import time
+        saved = []
+        def produce(task):
+            if task == 1:
+                time.sleep(0.035)
+            return task
+        process_batches([1, 2, 3], workers=3, produce=produce,
+                        save=lambda task, result: saved.append(task),
+                        ordered_saves=True)
+        self.assertEqual(saved, [1, 2, 3])
+
+    def test_ordered_failure_never_applies_later_batch(self):
+        import time
+        saved = []
+        def produce(task):
+            if task == 1:
+                time.sleep(0.025)
+            if task == 2:
+                raise RuntimeError("batch 2 failed")
+            return task
+        with self.assertRaisesRegex(RuntimeError, "batch 2 failed"):
+            process_batches([1, 2, 3], workers=3, produce=produce,
+                            save=lambda task, result: saved.append(task),
+                            ordered_saves=True)
+        self.assertEqual(saved, [1])
+
     def test_failed_request_keeps_successful_checkpoints(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
