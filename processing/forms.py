@@ -250,16 +250,17 @@ def resolve(db, *, workspace: Path, book: str, model: str,
         if retry:
             break  # Do not repeatedly classify the same unresolved form.
 
-    def produce(batch):
-        progress.batch_start(number=min(progress.total_batches,
-                                        (completed_before + batch[0]["id"]) // batch_size + 1),
+    def produce(task):
+        batch_number, batch = task
+        progress.batch_start(number=min(progress.total_batches, batch_number),
                              first_id=batch[0]["id"], last_id=batch[-1]["id"],
                              count=len(batch))
         prompt = FORM_PROMPT + json.dumps(batch, ensure_ascii=False)
         return opencode(prompt, model, executable, timeout)
 
-    def save(batch, response):
+    def save(task, response):
         nonlocal completed
+        _, batch = task
         start, end = batch[0]["id"], batch[-1]["id"]
         path = workspace / "form_reviews" / f"{start:06d}-{end:06d}.json"
         revision = 2
@@ -276,7 +277,8 @@ def resolve(db, *, workspace: Path, book: str, model: str,
         progress.saved(len(batch), extra=f"decisions {dict(results)}")
 
     try:
-        process_batches(queued, workers=workers, produce=produce, save=save)
+        process_batches(enumerate(queued, start=progress.completed // batch_size + 1),
+                        workers=workers, produce=produce, save=save)
     except Exception as exc:
         progress.failure(exc)
         raise
