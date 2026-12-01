@@ -808,6 +808,67 @@ def check_sense_cleanup(anonymous, reviewer, editor, connections) -> None:
         ).status_code == 200, f"Undo {action} restores pending state")
 
 
+
+def check_ocr_review(anonymous, reviewer, editor, connections) -> None:
+    """OCR exceptions are source-linked, permission-gated and idempotent."""
+    with connections["lexicon"].cursor() as cur:
+        cur.execute("INSERT INTO books(title,edition) VALUES('OCR Test Book','test')")
+        book_id = cur.lastrowid
+        cur.execute(
+            """INSERT INTO pages(book_id,pdf_page,printed_page,markdown,source)
+               VALUES(%s,17,15,'Он читает книгу.','test')""", [book_id]
+        )
+        page_id = cur.lastrowid
+        cur.execute(
+            """INSERT INTO surface_pages(page_id,surface,count,context)
+               VALUES(%s,'читает',1,'Он читает книгу.')""", [page_id]
+        )
+        cur.execute(
+            """INSERT INTO reviews(book_id,surface,analyses_json,status,reason)
+               VALUES(%s,'читает',%s,'needs_review','OCR ambiguous')""",
+            [book_id, json.dumps([{"lemma": "читать", "pos": "VERB",
+                                   "entry_type": "word"}]),],
+        )
+        review_id = cur.lastrowid
+    route = f"/api/ocr-review/{review_id}/decision"
+    inbox = reviewer.get("/api/review/inbox")
+    check(inbox.status_code == 200 and any(
+        x["id"] == "ocr" and x["pending"] >= 1
+        for x in inbox.json()["categories"]
+    ), "OCR exceptions appear in unified inbox")
+    check(anonymous.get("/api/ocr-review/next").status_code == 403,
+          "Anonymous users cannot read uncertain OCR evidence")
+    next_item = reviewer.get("/api/ocr-review/next")
+    check(next_item.status_code == 200 and
+          next_item.json()["item"]["id"] == review_id and
+          next_item.json()["item"]["evidence"][0]["pdf_page"] == 17,
+          "Reviewer sees accurate book and PDF evidence")
+    check(json_request(reviewer, "patch", route, {
+        "action": "admit", "analysis_index": 0,
+    }).status_code == 403, "Review-only account cannot add OCR lexemes")
+    check(json_request(editor, "patch", route, {
+        "action": "admit", "analysis_index": 50,
+    }).status_code == 400, "Unrecorded morphological analysis is rejected")
+    accepted = json_request(editor, "patch", route, {
+        "action": "admit", "analysis_index": 0, "note": "Book context",
+    })
+    check(accepted.status_code == 200 and accepted.json()["status"] == "admitted",
+          "Editor admits only a documented OCR analysis")
+    check(json_request(editor, "patch", route, {
+        "action": "exclude",
+    }).status_code == 400, "OCR decision cannot silently be overwritten")
+    with connections["lexicon"].cursor() as cur:
+        cur.execute(
+            """SELECT COUNT(*) FROM lexeme_pages
+               WHERE lexeme_id=1 AND page_id=%s AND surface='читает'""",
+            [page_id],
+        )
+        check(cur.fetchone()[0] == 1, "OCR admission adds source attestation")
+        cur.execute("SELECT human_status FROM lexemes WHERE id=1")
+        check(cur.fetchone()[0] != "hidden",
+              "OCR admission does not hide existing curated vocabulary")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="ruslex-test-") as temporary:
         temp_root = Path(temporary)
@@ -861,6 +922,7 @@ def main() -> None:
         check_pronunciation(anonymous, reviewer, editor, connections)
         check_pronunciation_review_jump(anonymous, reviewer, editor, connections)
         check_abbreviations(anonymous, editor, connections)
+        check_ocr_review(anonymous, reviewer, editor, connections)
         check_constructions(anonymous, reviewer, editor, connections)
         check_sense_cleanup(anonymous, reviewer, editor, connections)
         check_signup(anonymous, User, SiteOptions)
