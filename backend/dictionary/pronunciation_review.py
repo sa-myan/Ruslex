@@ -37,7 +37,7 @@ def _eligible_sql(queue: str) -> str:
         "LEFT JOIN pronunciation_review_queue q ON q.lexeme_id=l.id "
         "WHERE l.entry_type IN ('word','abbreviation') "
         "AND l.human_status!='hidden' "
-        "AND NOT EXISTS(SELECT 1 FROM lexeme_pronunciations p WHERE p.lexeme_id=l.id AND p.verification='verified')"
+        "AND NOT EXISTS(SELECT 1 FROM lexeme_pronunciations p WHERE p.lexeme_id=l.id AND p.verification IN ('verified','source_backed'))"
         + _queue_conditions(queue)
     )
 

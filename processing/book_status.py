@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import json
 from collections import Counter
 from pathlib import Path
 
@@ -49,7 +50,23 @@ def status(workspace: Path, book: str) -> dict:
             next_step = "review-forms --retry (uncertain forms only); promotion can leave these unresolved"
         else:
             next_step = "plan, then guarded promote"
+        completion_file = workspace / "book_completion.json"
+        completed = (json.loads(completion_file.read_text(encoding="utf-8"))
+                     if completion_file.is_file() else None)
+        stages = {
+            "ocr_forms": "needs_review" if remaining or uncertain else "complete",
+            "lexical_senses": "complete" if (workspace / "enrichment_review.json").exists() else "not_started",
+            "expressions": "complete" if completed and completed.get("expressions_scanned") else "not_started",
+            "relationships": "complete" if completed and completed.get("relationships_completed") else "not_started",
+            "constructions": "complete" if completed and completed.get("constructions_completed") else "not_started",
+            "headword_stress_yo": "separate_post_promotion",
+            "inflected_forms": "generated_on_promotion",
+            "participles": "separate_post_promotion",
+        }
         return {
+            "stages": stages,
+            "all_extraction_scans_complete": bool(completed and completed.get("constructions_completed")),
+            "manual_exceptions": uncertain + (completed.get("relationship_review", 0) if completed else 0),
             "workspace": workspace.name, "book": book, "edition": books[0]["edition"],
             "pages_imported": pages, "review_decisions": statuses,
             "pending_forms": remaining, "uncertain_forms": uncertain,

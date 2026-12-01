@@ -223,12 +223,15 @@ def main(argv=None):
     book_init.add_argument("--last", type=int, help="Defaults to last page detected in OCR")
     book_init.add_argument("--offset", type=int, default=0)
     book_init.add_argument("--page-shift", type=int, default=0)
+    retro = commands.add_parser("book-retro", help="Complete a stored book without OCR reimport")
+    add_workspace(retro)
+    retro.add_argument("--book", required=True)
     book_run = commands.add_parser("book-run", help="Resume OCR AI resolution and enrichment")
     add_workspace(book_run)
     book_run.add_argument("--book", help="Defaults to title recorded at book-start")
     book_run.add_argument("--model", help="Required on first run, then remembered")
     book_run.add_argument("--verify-model")
-    book_run.add_argument("--expressions", action="store_true", help="Also analyze pages for expressions")
+    book_run.add_argument("--expressions", action="store_true", help="Legacy compatibility; full book workflow always scans expressions")
     book_run.add_argument("--max-batches", type=int)
     book_run.add_argument("--dry-run", action="store_true")
     book_run.add_argument("--timeout", type=int, default=300)
@@ -487,10 +490,13 @@ def main(argv=None):
                 book=args.book, edition=args.edition, first=args.first,
                 last=args.last, offset=args.offset, page_shift=args.page_shift,
             )
+        elif args.command == "book-retro":
+            from .book_pipeline import retrospective
+            result = retrospective(LIVE_DB, workspace_dir(args.name), book=args.book)
         elif args.command == "book-promote":
             from .book_pipeline import finalize
             result = finalize(LIVE_DB, workspace_dir(args.name), BACKUP_ROOT,
-                              confirmed=args.confirm)
+                              confirmed=args.confirm, complete=True)
         elif args.command == "inspect-ocr":
             source = args.input.resolve()
             if not source.is_relative_to(OCR_ROOT):
@@ -506,7 +512,7 @@ def main(argv=None):
                     from .book_pipeline import advance
                     result = advance(
                         LIVE_DB, workspace, book=args.book, model=args.model,
-                        verify_model=args.verify_model, expressions=args.expressions,
+                        verify_model=args.verify_model, expressions=True, complete=True,
                         max_batches=args.max_batches, timeout=args.timeout,
                         dry_run=args.dry_run,
                     )

@@ -16,6 +16,11 @@ from .ocr import import_book, inspect
 from .promotion import create_workspace, plan as promotion_plan, promote, workspace_paths
 from .storage import atomic_json, prepare, read_database, write_database, staged_files, inputs, checked_workspace, new_word_ids
 from .workflow import run as enrich_run
+from .relations_book import scan as scan_relations, proposals as relationship_proposals, apply_safe as apply_safe_relations
+from .constructions import scan as scan_constructions, proposals as construction_proposals
+from .review_auto import auto_keep_new_words
+
+REFERENCE_DB = Path('/reference/openrussian.db')
 
 SETTINGS_FILE = "book-run-settings.json"
 
@@ -57,6 +62,22 @@ def start(live: Path, workspace: Path, source: Path, *,
             "status": book_status(workspace, book), "live_mutation": "none"}
 
 
+def retrospective(live: Path, workspace: Path, *, book: str) -> dict:
+    """Reuse an imported book's pages, never duplicate OCR or curated lexemes."""
+    with read_database(live) as db:
+        matched = db.execute("SELECT id,edition FROM books WHERE title=?", (book,)).fetchall()
+        if len(matched) != 1:
+            raise ValueError("Book must identify exactly one imported edition")
+        pages = db.execute("SELECT COUNT(*) FROM pages WHERE book_id=?", (matched[0]["id"],)).fetchone()[0]
+        if not pages:
+            raise ValueError("Stored textbook has no pages")
+    create_workspace(live, workspace)
+    atomic_json(workspace / "book-import.json", {"book": book, "edition": matched[0]["edition"],
+        "retrospective": True, "pages_reused": pages})
+    return {"workspace": workspace.name, "pages_reused": pages,
+            "no_ocr_reimport": True, "live_mutation": "none"}
+
+
 def _settings(workspace: Path, *, book: str, model: str, verify_model: str | None,
               expressions: bool, dry_run: bool) -> dict:
     record = {"book": book, "model": model, "verify_model": verify_model,
@@ -88,7 +109,8 @@ def advance(live: Path, workspace: Path, *, book: str | None = None,
             model: str | None = None,
             verify_model: str | None = None, expressions: bool = True,
             max_batches: int | None = None, timeout: int = 300,
-            dry_run: bool = False, executable: str = "opencode") -> dict:
+            dry_run: bool = False, executable: str = "opencode",
+            complete: bool = False) -> dict:
     """Advance to the next unfinished step; safe to repeat after interruptions."""
     existing = workspace / SETTINGS_FILE
     if existing.is_file():
@@ -178,6 +200,43 @@ def advance(live: Path, workspace: Path, *, book: str | None = None,
     else:
         applied = {"already_applied": True}
 
+    if complete:
+        rel_work = workspace / "relationships"
+        announce("relationships", "Checking relationships for all book-attested words")
+        rel = scan_relations(workspace / "candidate.db", rel_work, book=book,
+                            model=model, verify_model=verify_model, reference=REFERENCE_DB,
+                            max_batches=max_batches, timeout=timeout, executable=executable)
+        if rel["remaining_batches"]:
+            return {"stage": "relationships", "result": rel,
+                    "next": "Run book-run again", "live_mutation": "none"}
+        review_file = workspace / "book_relationships_review.json"
+        rel_report = (json.loads(review_file.read_text(encoding="utf-8"))
+                      if review_file.exists()
+                      else apply_safe_relations(workspace / "candidate.db",
+                                                rel_work, reference=REFERENCE_DB))
+        construction_work = workspace / "constructions"
+        announce("constructions", "Scanning the book's pages and expressions")
+        construction_progress = scan_constructions(
+            workspace / "candidate.db", construction_work, book=book, model=model,
+            kind="all", max_batches=max_batches, timeout=timeout, executable=executable)
+        if construction_progress["remaining_batches"]:
+            return {"stage": "constructions", "result": construction_progress,
+                    "next": "Run book-run again", "live_mutation": "none"}
+        construction_report = construction_proposals(construction_work)
+        auto_file = workspace / "book_auto_review.json"
+        auto = (json.loads(auto_file.read_text(encoding="utf-8"))
+                if auto_file.is_file()
+                else auto_keep_new_words(workspace / "candidate.db",
+                                         workspace / "baseline.db", book, REFERENCE_DB))
+        if not auto_file.is_file():
+            atomic_json(auto_file, auto)
+        atomic_json(workspace / "book_completion.json", {
+            "book": book, "expressions_scanned": expressions,
+            "relationships_completed": True, "constructions_completed": True,
+            "relationship_auto": len(rel_report["auto"]),
+            "relationship_review": len(rel_report["needs_review"]),
+            "construction_proposals": len(construction_report["proposals"]),
+            "auto_review": auto})
     announce("complete", "AI processing complete; review the promotion plan")
     return {"stage": "ready_for_promotion", "form_review": forms_outcome,
             "enrichment": applied,
@@ -187,12 +246,21 @@ def advance(live: Path, workspace: Path, *, book: str | None = None,
             "live_mutation": "none"}
 
 
-def finalize(live: Path, workspace: Path, backups: Path, *, confirmed: bool) -> dict:
+def finalize(live: Path, workspace: Path, backups: Path, *, confirmed: bool,
+             complete: bool = False) -> dict:
     if not confirmed:
         raise ValueError("Explicit --confirm required")
     settings = workspace / SETTINGS_FILE
     if not settings.is_file():
         raise RuntimeError("Run book-run first")
+    if complete:
+        completion_file = workspace / "book_completion.json"
+        if not completion_file.is_file():
+            raise RuntimeError("Full book stages not completed; run book-run")
+        recorded = json.loads(completion_file.read_text(encoding="utf-8"))
+        if not all(recorded.get(x) for x in (
+                "expressions_scanned", "relationships_completed", "constructions_completed")):
+            raise RuntimeError("Required book stage was skipped")
     if not (workspace / "enrichment_review.json").is_file():
         # Valid for a textbook with no new senses/expressions only if all AI
         # enrichment inputs really had no work.
@@ -209,5 +277,15 @@ def finalize(live: Path, workspace: Path, backups: Path, *, confirmed: bool) -> 
                          if config["expressions"] else 0)
         if expected:
             raise RuntimeError("Incomplete enrichment; finish book-run")
-    result = promote(live, workspace, backups, confirmed=True)
-    return {**result, "book_pipeline": True}
+    prior = workspace / "promotion.json"
+    result = (json.loads(prior.read_text(encoding="utf-8"))
+              if complete and prior.exists()
+              else promote(live, workspace, backups, confirmed=True))
+    if not complete:
+        return {**result, "book_pipeline": True}
+    from .constructions import initialize as construction_init, stage as construction_stage
+    construction_init(live, backups)
+    construction = construction_stage(live, workspace / "constructions",
+                                      backups, confirmed=True)
+    return {**result, "book_pipeline": True, "constructions": construction,
+            "relationship_review_file": str(workspace / "book_relationships_review.json")}
