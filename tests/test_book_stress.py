@@ -38,6 +38,9 @@ class BookStressTests(unittest.TestCase):
         (self.work / "promotion.json").write_text(json.dumps({
             "promoted": True
         }))
+        (self.work / "book_aftercare_completion.json").write_text(json.dumps({
+            "book": "Test Book", "all_stages_completed": True,
+        }))
 
     def test_preconditions_and_no_network_run_mutation(self):
         with self.assertRaisesRegex(RuntimeError, "aftercare"):
