@@ -13,6 +13,7 @@ from pathlib import Path
 from .ocr import normalize
 from .lexical_pos import suspicious_identity, unverified_form_headword
 from .provider import opencode
+from .parallel import process_batches, MAX_WORKERS
 from .progress import AIProgress
 from .storage import atomic_json
 
@@ -56,7 +57,7 @@ INPUT:
 
 
 def review_batch(db, book: str, limit: int = 24, retry: bool = False,
-                 excluded: bool = False) -> list[dict]:
+                 excluded: bool = False, after: int = 0) -> list[dict]:
     if retry and excluded:
         raise ValueError("Choose only one of uncertain or excluded")
     editions = db.execute("SELECT COUNT(*) FROM books WHERE title=?", (book,)).fetchone()[0]
@@ -69,8 +70,8 @@ def review_batch(db, book: str, limit: int = 24, retry: bool = False,
     candidates = db.execute("""
         SELECT r.id,r.surface,r.analyses_json,r.book_id,r.reason,r.model
         FROM reviews r JOIN books b ON b.id=r.book_id
-        WHERE b.title=? AND r.status=? ORDER BY r.id LIMIT ?
-    """, (book, status, limit)).fetchall()
+        WHERE b.title=? AND r.status=? AND r.id>? ORDER BY r.id LIMIT ?
+    """, (book, status, after, limit)).fetchall()
     results = []
     for row in candidates:
         pages = db.execute("""
@@ -198,9 +199,12 @@ def apply_decisions(db, batch: list[dict], response: dict, model: str) -> dict:
 def resolve(db, *, workspace: Path, book: str, model: str,
             executable: str = "opencode", batch_size: int = 24,
             max_batches: int | None = None, timeout: int = 240,
-            retry: bool = False, dry_run: bool = False) -> dict:
+            retry: bool = False, dry_run: bool = False,
+            workers: int = 1) -> dict:
     if not 1 <= batch_size <= 100:
         raise ValueError("batch-size must be between 1 and 100")
+    if type(workers) is not int or not 1 <= workers <= MAX_WORKERS:
+        raise ValueError(f"workers must be between 1 and {MAX_WORKERS}")
     if max_batches is not None and max_batches < 1:
         raise ValueError("max-batches must be positive")
     if not db.execute("SELECT 1 FROM books WHERE title=?", (book,)).fetchone():
@@ -227,8 +231,12 @@ def resolve(db, *, workspace: Path, book: str, model: str,
     )
     if not dry_run:
         progress.begin()
-    while max_batches is None or completed < max_batches:
-        batch = review_batch(db, book, batch_size, retry=retry)
+    # Collect immutable OCR evidence before any worker starts. Workers never
+    # receive the SQLite connection or change the candidate database.
+    queued = []
+    cursor = 0
+    while max_batches is None or len(queued) < max_batches:
+        batch = review_batch(db, book, batch_size, retry=retry, after=cursor)
         if not batch:
             break
         while len(batch) > 1 and len(json.dumps(batch, ensure_ascii=False)) > 18000:
@@ -237,19 +245,22 @@ def resolve(db, *, workspace: Path, book: str, model: str,
             return {"dry_run": True, "next_batch": batch[:2], "total_pending":
                     db.execute("SELECT COUNT(*) FROM reviews WHERE status='pending' AND book_id "
                                "IN (SELECT id FROM books WHERE title=?)", (book,)).fetchone()[0]}
+        queued.append(batch)
+        cursor = batch[-1]["id"]
+        if retry:
+            break  # Do not repeatedly classify the same unresolved form.
+
+    def produce(batch):
+        progress.batch_start(number=min(progress.total_batches,
+                                        (completed_before + batch[0]["id"]) // batch_size + 1),
+                             first_id=batch[0]["id"], last_id=batch[-1]["id"],
+                             count=len(batch))
         prompt = FORM_PROMPT + json.dumps(batch, ensure_ascii=False)
-        progress.batch_start(number=min(progress.total_batches, progress.completed // batch_size + 1),
-                             first_id=batch[0]["id"],
-                             last_id=batch[-1]["id"], count=len(batch))
-        try:
-            response = opencode(prompt, model, executable, timeout)
-        except Exception as exc:
-            progress.failure(exc)
-            raise
-        # Model outputs are retained as evidence; a failure never silently writes.
+        return opencode(prompt, model, executable, timeout)
+
+    def save(batch, response):
+        nonlocal completed
         start, end = batch[0]["id"], batch[-1]["id"]
-        # Reopened forms may be reconsidered with the same ID range. Preserve
-        # the previous AI response for audit instead of overwriting the file.
         path = workspace / "form_reviews" / f"{start:06d}-{end:06d}.json"
         revision = 2
         while path.exists():
@@ -259,16 +270,16 @@ def resolve(db, *, workspace: Path, book: str, model: str,
             revision += 1
         atomic_json(path, {"model": model, "input_ids": [b["id"] for b in batch],
                            "response": response})
-        try:
-            results = apply_decisions(db, batch, response, model)
-        except Exception as exc:
-            progress.failure(exc)
-            raise
+        results = apply_decisions(db, batch, response, model)
         totals.update(results)
         completed += 1
         progress.saved(len(batch), extra=f"decisions {dict(results)}")
-        if retry:
-            break  # Do not loop indefinitely over uncertain forms.
+
+    try:
+        process_batches(queued, workers=workers, produce=produce, save=save)
+    except Exception as exc:
+        progress.failure(exc)
+        raise
     if not dry_run:
         progress.finish()
     return {"batches": completed, "results": dict(totals)}
