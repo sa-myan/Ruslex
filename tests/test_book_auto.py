@@ -46,6 +46,32 @@ class BookAutoTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM pages").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT notes FROM lexemes WHERE id=1").fetchone()[0], "Human note")
 
+    def test_status_distinguishes_extraction_aftercare_and_headword_ai(self):
+        from processing.book_status import status
+        target = self.root / "status_retro"
+        retrospective(self.live, target, book="Existing Book")
+        initial = status(target, "Existing Book")
+        self.assertFalse(initial["all_automatic_stages_complete"])
+        (target / "book_completion.json").write_text(json.dumps({
+            "book": "Existing Book", "expressions_scanned": True,
+            "relationships_completed": True, "constructions_completed": True,
+        }), encoding="utf-8")
+        extraction = status(target, "Existing Book")
+        self.assertTrue(extraction["all_extraction_scans_complete"])
+        self.assertFalse(extraction["aftercare_complete"])
+        (target / "book_aftercare_completion.json").write_text(json.dumps({
+            "book": "Existing Book", "all_stages_completed": True,
+        }), encoding="utf-8")
+        morph = status(target, "Existing Book")
+        self.assertTrue(morph["aftercare_complete"])
+        self.assertEqual(morph["stages"]["headword_stress_yo"], "awaiting_ai")
+        (target / "headword_ai_completion.json").write_text(json.dumps({
+            "book": "Existing Book", "source_backed_only": True,
+        }), encoding="utf-8")
+        finished = status(target, "Existing Book")
+        self.assertTrue(finished["all_automatic_stages_complete"])
+        self.assertEqual(finished["stages"]["inflected_form_stress"], "complete")
+
     def test_relationship_invalid_sense_cannot_be_admitted(self):
         with sqlite3.connect(self.live) as db:
             db.row_factory = sqlite3.Row
