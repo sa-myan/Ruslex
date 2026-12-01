@@ -876,6 +876,36 @@ def check_ocr_review(anonymous, reviewer, editor, connections) -> None:
         cur.execute("SELECT human_status FROM lexemes WHERE id=%s", [existing_word_id])
         check(cur.fetchone()[0] != "hidden",
               "OCR admission does not hide existing curated vocabulary")
+        cur.execute(
+            "INSERT INTO surface_pages(page_id,surface,count,context) "
+            "VALUES(%s,'радиотест',1,'Оператор проверил радиотест.')",
+            [page_id],
+        )
+        cur.execute(
+            """INSERT INTO reviews(book_id,surface,analyses_json,status,reason)
+               VALUES(%s,'радиотест','[]','needs_review','No analyzer option')""",
+            [book_id],
+        )
+        manual_id = cur.lastrowid
+    manual_path = f"/api/ocr-review/{manual_id}/decision"
+    wrong = json_request(editor, "patch", manual_path, {
+        "action": "admit", "manual_identity": {"lemma": "радиотест",
+                                               "pos": "PRTF", "entry_type": "word"},
+    })
+    check(wrong.status_code == 400, "Manual OCR identity rejects participle POS")
+    corrected = json_request(editor, "patch", manual_path, {
+        "action": "admit", "manual_identity": {"lemma": "радиотест",
+                                               "pos": "NOUN", "entry_type": "word"},
+    })
+    check(corrected.status_code == 200, "Editor corrects morphology absent from analyzer")
+    with connections["lexicon"].cursor() as cur:
+        cur.execute(
+            "SELECT human_status FROM lexemes WHERE id=%s",
+            [corrected.json()["lexeme_id"]],
+        )
+        check(cur.fetchone()[0] == "unreviewed",
+              "Manual OCR correction is not falsely marked fully reviewed")
+
 
 
 def main() -> None:
