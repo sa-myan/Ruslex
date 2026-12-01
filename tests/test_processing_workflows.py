@@ -164,7 +164,7 @@ class ProcessingTest(unittest.TestCase):
         gate = threading.Barrier(2, timeout=5)
 
         def model(prompt, name, executable, timeout):
-            batch = json.loads(prompt.split("INPUT:\\n", 1)[1])
+            batch = json.loads(prompt.split("INPUT:\n", 1)[1])
             gate.wait()
             return {"results": [
                 {"id": item["id"], "decision": "review",
