@@ -847,7 +847,10 @@ def check_ocr_review(anonymous, reviewer, editor, connections) -> None:
     ), "OCR exceptions appear in unified inbox")
     check(anonymous.get("/api/ocr-review/next").status_code == 403,
           "Anonymous users cannot read uncertain OCR evidence")
-    next_item = reviewer.get("/api/ocr-review/next")
+    # Original dictionaries may have earlier unresolved OCR reviews. Move
+    # the cursor immediately before our newly inserted fixture rather than
+    # assuming it is the first pending item in the entire database.
+    next_item = reviewer.get(f"/api/ocr-review/next?after={review_id - 1}")
     check(next_item.status_code == 200 and
           next_item.json()["item"]["id"] == review_id and
           next_item.json()["item"]["evidence"][0]["pdf_page"] == 17,
