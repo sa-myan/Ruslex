@@ -45,3 +45,18 @@ The end-to-end orchestration above is a **first implementation**, not a claim th
 - A complete stage ledger that gates **all** optional schema features, not only the extraction stages.
 
 Keep the original `docs/BOOK_PROCESSING.md` for the existing commands and safety requirements. These experimental commands must be tested with synthetic fixtures and disposable VPS copies before any merge or deployment.
+
+## Post-promotion pronunciation automation
+
+Post-promotion processing is deliberately split by security boundary. The networked worker only writes AI results to the private workspace; the offline promoter performs validated, backup-protected live writes. After `book-promote` finishes the normal source-backed aftercare, run:
+
+```sh
+./process.sh book-stress-run book3 --max-batches 1    # optional small first batch
+./process.sh book-stress-run book3                   # resume, no repeated finished batches
+./process.sh book-stress-plan book3                  # read-only preview
+./process.sh book-stress-apply book3 --confirm       # source-backed unanimous results only
+```
+
+The models and book title are loaded from the original workspace settings. Use `--verify-model` in the initial `book-run` to enable consensus-based automatic stress selection. Without an independent verifier, all AI-selected ambiguous readings remain human exceptions. Suggestions without matching OpenRussian references are never automatically published. The final apply step also reruns safe inflected-form stress enrichment, since newly verified headword identities can unlock reference forms. The completion record makes this step safely resumable.
+
+The public pronunciation review queue intentionally retains unresolved words until they have a verified or source-backed reading. The OCR review inbox now handles any imported `needs_review` records without requiring terminal approval IDs, but forms whose correct canonical lemma is missing from all proposed morphological options still need the existing manual repair workflow.
