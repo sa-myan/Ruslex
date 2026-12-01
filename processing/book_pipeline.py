@@ -281,11 +281,20 @@ def finalize(live: Path, workspace: Path, backups: Path, *, confirmed: bool,
     result = (json.loads(prior.read_text(encoding="utf-8"))
               if complete and prior.exists()
               else promote(live, workspace, backups, confirmed=True))
+    if complete and not prior.is_file():
+        # A retrospective pass can have zero additive rows. Persist that
+        # verified no-op so the idempotent aftercare can still finish safely.
+        atomic_json(prior, result)
     if not complete:
         return {**result, "book_pipeline": True}
     from .constructions import initialize as construction_init, stage as construction_stage
     construction_init(live, backups)
     construction = construction_stage(live, workspace / "constructions",
                                       backups, confirmed=True)
+    from .book_aftercare import run as finish_capabilities
+    aftercare = finish_capabilities(
+        live, workspace, backups, REFERENCE_DB,
+        book=recorded["book"], confirmed=True)
     return {**result, "book_pipeline": True, "constructions": construction,
+            "aftercare": aftercare,
             "relationship_review_file": str(workspace / "book_relationships_review.json")}

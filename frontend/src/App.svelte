@@ -12,6 +12,8 @@
   import References from './pages/References.svelte';
   import Stats from './pages/Stats.svelte';
   import Review from './pages/Review.svelte';
+  import ReviewInbox from './pages/ReviewInbox.svelte';
+  import RelationshipReview from './pages/RelationshipReview.svelte';
   import PronunciationReview from './pages/PronunciationReview.svelte';
   import NewEntry from './pages/NewEntry.svelte';
   import Constructions from './pages/Constructions.svelte';
@@ -183,6 +185,10 @@
         <Constructions />
       {:else if path === '/construction-review' && $reviewMode}
         <ConstructionReview />
+      {:else if path === '/review-inbox' && ($reviewMode || $editMode)}
+        <ReviewInbox />
+      {:else if path === '/relationship-review' && $editMode}
+        <RelationshipReview />
       {:else if path === '/review' && $reviewMode}
         <Review />
       {:else if path === '/sense-cleanup' && $editMode}

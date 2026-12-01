@@ -1,0 +1,106 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { request } from '../lib/http';
+  import { errorMessage } from '../lib/errors';
+  import { editMode, reviewMode } from '../lib/session';
+  import FastReview from './Review.svelte';
+  import PronunciationReview from './PronunciationReview.svelte';
+  import ConstructionReview from './ConstructionReview.svelte';
+  import SenseCleanup from './SenseCleanup.svelte';
+  import RelationshipReview from './RelationshipReview.svelte';
+
+  type Category = {
+    id: string; label: string; pending: number; deferred: number; available: boolean;
+  };
+  type Inbox = { categories: Category[]; pending: number; deferred: number; note: string };
+  let report = $state<Inbox | null>(null);
+  let selected = $state('');
+  let error = $state('');
+  let busy = $state(false);
+  let requestId = 0;
+
+  onMount(() => { void refresh(); });
+  async function refresh(): Promise<void> {
+    const current = ++requestId;
+    busy = true;
+    error = '';
+    try {
+      const next = await request<Inbox>('/api/review/inbox');
+      if (current === requestId) report = next;
+    } catch (err) { if (current === requestId) error = errorMessage(err); }
+    finally { if (current === requestId) busy = false; }
+  }
+  function open(category: string): void {
+    selected = category;
+  }
+  function back(): void {
+    selected = '';
+    void refresh();
+  }
+</script>
+
+<div class="mb-6">
+  <p class="kicker">Human exceptions only</p>
+  <h2 class="text-3xl font-bold">Review inbox</h2>
+  <p class="text-sm opacity-70 mt-2">
+    Automatically supported decisions should not appear here. Choose a review type only
+    when it has unresolved items; all existing specialized editors are available in one place.
+  </p>
+</div>
+
+{#if selected}
+  <div class="mb-5 flex gap-2 items-center">
+    <button class="btn btn-outline btn-sm" onclick={back}>← Review inbox</button>
+    <span class="text-sm opacity-60">{report?.categories.find(c => c.id === selected)?.label ?? selected}</span>
+  </div>
+  {#key selected}
+    {#if selected === 'lexemes' && $reviewMode}
+      <FastReview />
+    {:else if selected === 'constructions' && $reviewMode}
+      <ConstructionReview />
+    {:else if selected === 'pronunciations' && $editMode}
+      <PronunciationReview />
+    {:else if selected === 'meanings' && $editMode}
+      <SenseCleanup />
+    {:else if selected === 'relationships' && $editMode}
+      <RelationshipReview />
+    {:else}
+      <div class="surface p-5">You do not have permission for this review type.</div>
+    {/if}
+  {/key}
+{:else}
+  {#if error}<div class="alert alert-error mb-5" role="alert">{error}</div>{/if}
+  {#if busy}<span class="loading loading-spinner mb-3" aria-label="Loading inbox"></span>{/if}
+  {#if report}
+    <section class="surface p-4 sm:p-5">
+      <div class="flex items-center justify-between gap-3 mb-5 flex-wrap">
+        <div>
+          <p class="text-sm opacity-70">Pending exceptions</p>
+          <p class="text-3xl font-bold">{report.pending}</p>
+          <p class="text-sm opacity-60">{report.deferred} deferred</p>
+        </div>
+        <button class="btn btn-outline btn-sm" onclick={() => void refresh()}>Refresh</button>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {#each report.categories as category (category.id)}
+          <button
+            class="p-4 border border-base-300 rounded-xl text-left hover:border-primary focus-visible:outline-primary"
+            disabled={!category.available}
+            onclick={() => open(category.id)}
+          >
+            <div class="flex justify-between gap-2 font-semibold">
+              <span>{category.label}</span>
+              <span class="badge badge-outline">{category.pending}</span>
+            </div>
+            <p class="text-xs opacity-65 mt-2">
+              {#if !category.available}Not initialized{:else if category.pending === 0}
+                No new exceptions{:else}Items awaiting a decision{/if}
+              {#if category.deferred} · {category.deferred} deferred{/if}
+            </p>
+          </button>
+        {/each}
+      </div>
+      <p class="text-xs opacity-60 mt-4">{report.note}</p>
+    </section>
+  {/if}
+{/if}

@@ -235,6 +235,11 @@ def main(argv=None):
     book_run.add_argument("--max-batches", type=int)
     book_run.add_argument("--dry-run", action="store_true")
     book_run.add_argument("--timeout", type=int, default=300)
+    aftercare = commands.add_parser(
+        "book-aftercare", help="Resume backup-protected book morphology, stress and review staging")
+    add_workspace(aftercare)
+    aftercare.add_argument("--book", required=True)
+    aftercare.add_argument("--confirm", action="store_true", required=True)
     book_promote = commands.add_parser("book-promote", help="One final safe book promotion")
     add_workspace(book_promote)
     book_promote.add_argument("--confirm", action="store_true", required=True)
@@ -493,6 +498,11 @@ def main(argv=None):
         elif args.command == "book-retro":
             from .book_pipeline import retrospective
             result = retrospective(LIVE_DB, workspace_dir(args.name), book=args.book)
+        elif args.command == "book-aftercare":
+            from .book_aftercare import run as book_aftercare
+            result = book_aftercare(
+                LIVE_DB, workspace_dir(args.name), BACKUP_ROOT, REFERENCE_DB,
+                book=args.book, confirmed=args.confirm)
         elif args.command == "book-promote":
             from .book_pipeline import finalize
             result = finalize(LIVE_DB, workspace_dir(args.name), BACKUP_ROOT,

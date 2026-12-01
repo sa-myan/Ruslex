@@ -16,7 +16,7 @@ from django.views.decorators.http import require_http_methods
 
 from accounts.api import has_edit, has_review
 
-from . import queries, services, pronunciation, pronunciation_review, constructions, sense_cleanup
+from . import queries, services, pronunciation, pronunciation_review, constructions, sense_cleanup, relationship_review, review_hub
 from .catalog import ANIMACIES, ASPECTS, PARTS_OF_SPEECH, RELATIONS
 
 
@@ -431,3 +431,41 @@ def sense_cleanup_decision(request, sense_id: int):
         sense_id, payload["action"],
         payload.get("target_sense_id"), payload.get("notes", "")
     ))
+
+
+@api_errors
+@require_http_methods(["GET"])
+def review_inbox(request):
+    from accounts.api import has_review, has_edit
+    can_review, can_edit = has_review(request.user), has_edit(request.user)
+    if not (can_review or can_edit):
+        return require(request, "review")
+    return respond(review_hub.summary(can_review=can_review, can_edit=can_edit))
+
+
+@api_errors
+@require_http_methods(["GET"])
+def relationship_review_next(request):
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    try:
+        after = int(request.GET.get("after", "0"))
+    except (TypeError, ValueError) as exc:
+        raise services.BadRequest("Invalid relationship review cursor") from exc
+    return respond(relationship_review.next_review(
+        request.GET.get("queue", "pending"), after))
+
+
+@api_errors
+@require_http_methods(["PATCH"])
+def relationship_review_decide(request, review_id: int):
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    payload = data(request)
+    services.fields(payload, {"action", "notes"})
+    if "action" not in payload:
+        raise services.BadRequest("Action required")
+    return respond(relationship_review.decide(
+        review_id, payload["action"], payload.get("notes", "")))

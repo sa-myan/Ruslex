@@ -1,0 +1,152 @@
+"""Single-purpose, permission-gated relationship proposal review.
+
+Approval creates one validated lexical relationship atomically; rejection and
+deferral preserve the proposal and rationale for later inspection.
+"""
+from __future__ import annotations
+
+from django.db import connections, transaction
+
+from .query_helpers import LEXICON, legacy_rows
+from .services import BadRequest
+
+
+def installed() -> bool:
+    with connections[LEXICON].cursor() as cur:
+        cur.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='relationship_review_items'"
+        )
+        return cur.fetchone() is not None
+
+
+def counts() -> dict[str, int]:
+    if not installed():
+        return {"pending": 0, "deferred": 0, "approved": 0, "rejected": 0}
+    return {row["review_status"]: row["n"] for row in legacy_rows(
+        "SELECT review_status,COUNT(*) AS n FROM relationship_review_items GROUP BY review_status"
+    )}
+
+
+def next_review(queue: str = "pending", after: int = 0) -> dict:
+    where = {"pending": ("pending",), "deferred": ("deferred",),
+             "all": ("pending", "deferred"), "done": ("approved", "rejected")}
+    if queue not in where or type(after) is not int or after < 0:
+        raise BadRequest("Invalid relationship review queue or cursor")
+    totals = counts()
+    if not installed():
+        return {"installed": False, "item": None, "counts": totals, "total": 0}
+    valid = where[queue]
+    placeholders = ",".join("%s" for _ in valid)
+    sql = (
+        "SELECT r.id,r.source_lexeme_id,r.target_lexeme_id,r.relation_type,"
+        "r.source_sense_id,r.target_sense_id,r.reason,r.notes,r.review_status,"
+        "s.lemma AS source_lemma,t.lemma AS target_lemma,"
+        "ss.meaning AS source_meaning,ts.meaning AS target_meaning,"
+        "b.title AS book_title,b.edition AS book_edition "
+        "FROM relationship_review_items r "
+        "JOIN lexemes s ON s.id=r.source_lexeme_id "
+        "JOIN lexemes t ON t.id=r.target_lexeme_id "
+        "LEFT JOIN senses ss ON ss.id=r.source_sense_id "
+        "LEFT JOIN senses ts ON ts.id=r.target_sense_id "
+        "JOIN books b ON b.id=r.book_id "
+        f"WHERE r.review_status IN ({placeholders})"
+    )
+    rows = legacy_rows(sql + " AND r.id>%s ORDER BY r.id LIMIT 1",
+                       [*valid, after])
+    if not rows:
+        rows = legacy_rows(sql + " ORDER BY r.id LIMIT 1", list(valid))
+    return {"installed": True, "item": rows[0] if rows else None,
+            "counts": totals, "total": sum(totals.get(x, 0) for x in valid)}
+
+
+@transaction.atomic(using=LEXICON)
+def decide(item_id: int, action: object, notes: object = "") -> dict:
+    if not installed():
+        raise BadRequest("Relationship review is not initialized")
+    if type(item_id) is not int or item_id < 1:
+        raise BadRequest("Invalid relationship proposal")
+    if action not in {"approve", "reject", "defer"}:
+        raise BadRequest("Invalid relationship review action")
+    if not isinstance(notes, str) or len(notes) > 1000:
+        raise BadRequest("Review notes must be up to 1000 characters")
+    with connections[LEXICON].cursor() as cur:
+        cur.execute(
+            """SELECT source_lexeme_id,target_lexeme_id,relation_type,
+                      source_sense_id,target_sense_id,review_status,book_id
+               FROM relationship_review_items WHERE id=%s""",
+            [item_id],
+        )
+        row = cur.fetchone()
+        if row is None:
+            raise BadRequest("Relationship proposal no longer exists")
+        a, b, kind, sid_a, sid_b, status, book_id = row
+        if status not in {"pending", "deferred"}:
+            raise BadRequest("Decision is final; no silent rewriting of reviewed items")
+        approved = action == "approve"
+        if approved:
+            # The proposal's original source (before optional symmetric
+            # canonicalization) must be supported by an actual book occurrence.
+            cur.execute(
+                """SELECT 1 FROM lexeme_pages lp JOIN pages p ON p.id=lp.page_id
+                   WHERE p.book_id=%s AND lp.lexeme_id IN (%s,%s) LIMIT 1""",
+                [book_id, a, b],
+            )
+            if cur.fetchone() is None:
+                raise BadRequest("Book attestation for the proposal is missing")
+            cur.execute("SELECT pos,aspect,human_status FROM lexemes WHERE id IN (%s,%s)", [a, b])
+            words = cur.fetchall()
+            if len(words) != 2 or any(w[2] == "hidden" for w in words):
+                raise BadRequest("A proposed word is missing or hidden")
+            for lid, sid in ((a, sid_a), (b, sid_b)):
+                if sid is not None:
+                    cur.execute(
+                        "SELECT 1 FROM senses WHERE id=%s AND lexeme_id=%s AND active=1",
+                        [sid, lid],
+                    )
+                    if cur.fetchone() is None:
+                        raise BadRequest("A proposed meaning has changed")
+            if kind == "aspect_pair" and (
+                any(w[0] not in ("VERB", "INFN") for w in words) or
+                {w[1] for w in words} != {"perfective", "imperfective"}
+            ):
+                raise BadRequest("Aspect partners must be opposite-aspect verbs")
+            symmetric = kind in {"aspect_pair", "synonym", "antonym", "related"}
+            if symmetric:
+                cur.execute(
+                    """SELECT 1 FROM lexeme_relations WHERE
+                       ((source_lexeme_id=%s AND target_lexeme_id=%s
+                         AND source_sense_id IS %s AND target_sense_id IS %s)
+                        OR (source_lexeme_id=%s AND target_lexeme_id=%s
+                         AND source_sense_id IS %s AND target_sense_id IS %s))
+                       AND relation_type=%s LIMIT 1""",
+                    [a, b, sid_a, sid_b, b, a, sid_b, sid_a, kind],
+                )
+            else:
+                cur.execute(
+                    """SELECT 1 FROM lexeme_relations WHERE
+                       source_lexeme_id=%s AND target_lexeme_id=%s
+                       AND source_sense_id IS %s AND target_sense_id IS %s
+                       AND relation_type=%s LIMIT 1""",
+                    [a, b, sid_a, sid_b, kind],
+                )
+            if cur.fetchone() is None:
+                cur.execute(
+                    """INSERT INTO lexeme_relations
+                       (source_lexeme_id,target_lexeme_id,relation_type,
+                        source_sense_id,target_sense_id,notes)
+                       VALUES(%s,%s,%s,%s,%s,%s)""",
+                    [a, b, kind, sid_a, sid_b,
+                     ("Approved from book relationship review" + (
+                         ": " + notes.strip() if notes.strip() else ""
+                     ))[:1000]],
+                )
+        new_status = {"approve": "approved", "reject": "rejected",
+                      "defer": "deferred"}[action]
+        cur.execute(
+            """UPDATE relationship_review_items SET
+               review_status=%s,notes=%s,reviewed_at=datetime('now')
+               WHERE id=%s""",
+            [new_status, notes.strip(), item_id],
+        )
+    return {"id": item_id, "status": new_status}
