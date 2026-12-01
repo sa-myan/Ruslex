@@ -836,7 +836,11 @@ def check_ocr_review(anonymous, reviewer, editor, connections) -> None:
         )
         review_id = cur.lastrowid
     route = f"/api/ocr-review/{review_id}/decision"
-    inbox = reviewer.get("/api/review/inbox")
+    reviewer_inbox = reviewer.get("/api/review/inbox")
+    check(reviewer_inbox.status_code == 200 and not any(
+        x["id"] == "ocr" for x in reviewer_inbox.json()["categories"]
+    ), "Reviewer inbox hides editor-only OCR actions")
+    inbox = editor.get("/api/review/inbox")
     check(inbox.status_code == 200 and any(
         x["id"] == "ocr" and x["pending"] >= 1
         for x in inbox.json()["categories"]
