@@ -8,6 +8,7 @@
   import ConstructionReview from './ConstructionReview.svelte';
   import SenseCleanup from './SenseCleanup.svelte';
   import RelationshipReview from './RelationshipReview.svelte';
+  import OcrReview from './OcrReview.svelte';
 
   type Category = {
     id: string; label: string; pending: number; deferred: number; available: boolean;
@@ -54,7 +55,9 @@
     <span class="text-sm opacity-60">{report?.categories.find(c => c.id === selected)?.label ?? selected}</span>
   </div>
   {#key selected}
-    {#if selected === 'lexemes' && $reviewMode}
+    {#if selected === 'ocr' && $reviewMode}
+      <OcrReview />
+    {:else if selected === 'lexemes' && $reviewMode}
       <FastReview />
     {:else if selected === 'constructions' && $reviewMode}
       <ConstructionReview />
