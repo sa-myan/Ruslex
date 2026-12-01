@@ -14,6 +14,10 @@
   let result = $state<Result | null>(null);
   let after = $state(0);
   let choice = $state('');
+  let custom = $state(false);
+  let manualLemma = $state('');
+  let manualPOS = $state('NOUN');
+  let manualKind = $state('word');
   let note = $state('');
   let busy = $state(false);
   let error = $state('');
@@ -29,6 +33,10 @@
       if (current === seq) {
         result = res;
         choice = '';
+        custom = false;
+        manualLemma = '';
+        manualPOS = 'NOUN';
+        manualKind = 'word';
         note = '';
       }
     } catch (err) {
@@ -51,8 +59,12 @@
   async function decide(action: 'admit' | 'exclude'): Promise<void> {
     const item = result?.item;
     if (!item || busy) return;
-    if (action === 'admit' && choice === '') {
+    if (action === 'admit' && !custom && choice === '') {
       error = 'Select a verified dictionary analysis before admitting this form.';
+      return;
+    }
+    if (action === 'admit' && custom && !manualLemma.trim()) {
+      error = 'Enter the verified canonical Russian headword.';
       return;
     }
     busy = true;
@@ -61,7 +73,9 @@
     try {
       await mutate(`/api/ocr-review/${item.id}/decision`, 'PATCH', {
         action,
-        ...(action === 'admit' ? { analysis_index: Number(choice) } : {}),
+        ...(action === 'admit' ? (custom ? {
+          manual_identity: { lemma: manualLemma, pos: manualPOS, entry_type: manualKind },
+        } : { analysis_index: Number(choice) }) : {}),
         note,
       });
       notice = action === 'admit' ? 'Form admitted with textbook evidence.' : 'OCR form excluded.';
@@ -113,7 +127,7 @@
       {#if item.status === 'needs_review'}
         <label class="field w-full">
           <span>Dictionary analysis</span>
-          <select class="select select-bordered w-full" bind:value={choice}>
+          <select class="select select-bordered w-full" bind:value={choice} disabled={custom}>
             <option value="">Select an analysis</option>
             {#each item.analyses as analysis, i}
               <option value={String(i)}>
@@ -122,15 +136,34 @@
             {/each}
           </select>
         </label>
-        <p class="text-xs opacity-70">
-          If the correct lemma is absent, leave this unresolved and use the existing terminal review workflow.
-        </p>
+        <label class="flex gap-2 items-center text-sm">
+          <input type="checkbox" class="checkbox checkbox-sm" bind:checked={custom} />
+          Correct lemma absent: enter a manually verified identity
+        </label>
+        {#if custom}
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label class="field"><span>Canonical headword</span>
+              <input class="input input-bordered" bind:value={manualLemma} placeholder="Русское слово" /></label>
+            <label class="field"><span>Dictionary POS</span>
+              <select class="select select-bordered" bind:value={manualPOS}>
+                {#each ['NOUN','VERB','ADJF','ADJS','ADVB','NPRO','NUMR','INFN','PREP','CONJ','PRCL','INTJ','PRED','COMP','OTHER'] as pos}
+                  <option value={pos}>{pos}</option>
+                {/each}
+              </select></label>
+            <label class="field"><span>Entry type</span>
+              <select class="select select-bordered" bind:value={manualKind}>
+                <option value="word">Word</option>
+                <option value="abbreviation">Abbreviation</option>
+              </select></label>
+          </div>
+          <p class="text-xs opacity-70">Only use a manual identity when the textbook context confirms it. New words still need vocabulary review.</p>
+        {/if>
         <label class="field w-full">
           <span>Reason (optional)</span>
           <textarea class="textarea textarea-bordered w-full" rows="2" maxlength="1000" bind:value={note}></textarea>
         </label>
         <div class="flex gap-2 flex-wrap">
-          <button class="btn btn-success" disabled={busy || choice === ''} onclick={() => decide('admit')}>Admit form</button>
+          <button class="btn btn-success" disabled={busy || (!custom && choice === '') || (custom && !manualLemma.trim())} onclick={() => decide('admit')}>Admit form</button>
           <button class="btn btn-error" disabled={busy} onclick={() => decide('exclude')}>Exclude OCR</button>
           <button class="btn btn-ghost" disabled={busy} onclick={skip}>Skip</button>
         </div>
