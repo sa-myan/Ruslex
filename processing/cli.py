@@ -233,6 +233,8 @@ def main(argv=None):
     book_run.add_argument("--verify-model")
     book_run.add_argument("--expressions", action="store_true", help="Legacy compatibility; full book workflow always scans expressions")
     book_run.add_argument("--max-batches", type=int)
+    book_run.add_argument("--workers", type=int, default=1,
+                          help="Concurrent independent AI batches (1-3; default 1)")
     book_run.add_argument("--dry-run", action="store_true")
     book_run.add_argument("--timeout", type=int, default=300)
     aftercare = commands.add_parser(
@@ -552,7 +554,7 @@ def main(argv=None):
                         LIVE_DB, workspace, book=args.book, model=args.model,
                         verify_model=args.verify_model, expressions=True, complete=True,
                         max_batches=args.max_batches, timeout=args.timeout,
-                        dry_run=args.dry_run,
+                        dry_run=args.dry_run, workers=args.workers,
                     )
                 elif args.command == "book-status":
                     result = book_status(workspace, args.book)
