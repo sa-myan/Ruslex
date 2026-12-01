@@ -16,7 +16,7 @@ from django.views.decorators.http import require_http_methods
 
 from accounts.api import has_edit, has_review
 
-from . import queries, services, pronunciation, pronunciation_review, constructions, sense_cleanup, relationship_review, review_hub
+from . import queries, services, pronunciation, pronunciation_review, constructions, sense_cleanup, relationship_review, review_hub, ocr_review
 from .catalog import ANIMACIES, ASPECTS, PARTS_OF_SPEECH, RELATIONS
 
 
@@ -469,3 +469,30 @@ def relationship_review_decide(request, review_id: int):
         raise services.BadRequest("Action required")
     return respond(relationship_review.decide(
         review_id, payload["action"], payload.get("notes", "")))
+
+
+@api_errors
+@require_http_methods(["GET"])
+def ocr_review_next(request):
+    denied = require(request, "review")
+    if denied is not None:
+        return denied
+    try:
+        after = int(request.GET.get("after", "0"))
+    except (ValueError, TypeError) as exc:
+        raise services.BadRequest("Invalid OCR review cursor") from exc
+    return respond(ocr_review.next_review(request.GET.get("queue", "pending"), after))
+
+
+@api_errors
+@require_http_methods(["PATCH"])
+def ocr_review_decide(request, review_id: int):
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    payload = data(request)
+    services.fields(payload, {"action", "analysis_index", "note"})
+    if "action" not in payload:
+        raise services.BadRequest("Review action required")
+    return respond(ocr_review.decide(review_id, payload["action"],
+                                    payload.get("analysis_index"), payload.get("note", "")))
