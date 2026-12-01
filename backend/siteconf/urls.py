@@ -43,6 +43,8 @@ urlpatterns = [
     path("api/lexemes/<int:word_id>/reference-pages", dictionary.ref_pages),
     path("api/review/next", dictionary.next_review),
     path("api/review/inbox", dictionary.review_inbox),
+    path("api/ocr-review/next", dictionary.ocr_review_next),
+    path("api/ocr-review/<int:review_id>/decision", dictionary.ocr_review_decide),
     path("api/relationship-review/next", dictionary.relationship_review_next),
     path("api/relationship-review/<int:review_id>/decision", dictionary.relationship_review_decide),
     path("api/pronunciation-review/next", dictionary.pronunciation_review_next),
