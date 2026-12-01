@@ -240,6 +240,19 @@ def main(argv=None):
     add_workspace(aftercare)
     aftercare.add_argument("--book", required=True)
     aftercare.add_argument("--confirm", action="store_true", required=True)
+    book_stress_run = commands.add_parser(
+        "book-stress-run", help="Resume two-model headword stress/yo AI for a promoted book")
+    add_workspace(book_stress_run)
+    book_stress_run.add_argument("--max-batches", type=int)
+    book_stress_run.add_argument("--timeout", type=int, default=240)
+    book_stress_run.add_argument("--dry-run", action="store_true")
+    book_stress_plan = commands.add_parser(
+        "book-stress-plan", help="Preview safe post-book stress decisions and exceptions")
+    add_workspace(book_stress_plan)
+    book_stress_apply = commands.add_parser(
+        "book-stress-apply", help="Offline approval of unanimously verified book stress")
+    add_workspace(book_stress_apply)
+    book_stress_apply.add_argument("--confirm", action="store_true", required=True)
     book_promote = commands.add_parser("book-promote", help="One final safe book promotion")
     add_workspace(book_promote)
     book_promote.add_argument("--confirm", action="store_true", required=True)
@@ -498,6 +511,21 @@ def main(argv=None):
         elif args.command == "book-retro":
             from .book_pipeline import retrospective
             result = retrospective(LIVE_DB, workspace_dir(args.name), book=args.book)
+        elif args.command == "book-stress-run":
+            from .book_stress import run as post_book_stress
+            result = post_book_stress(
+                LIVE_DB, REFERENCE_DB, workspace_dir(args.name),
+                max_batches=args.max_batches, timeout=args.timeout,
+                dry_run=args.dry_run)
+        elif args.command == "book-stress-plan":
+            from .book_stress import plan as post_book_stress_plan
+            result = post_book_stress_plan(
+                LIVE_DB, REFERENCE_DB, workspace_dir(args.name))
+        elif args.command == "book-stress-apply":
+            from .book_stress import apply as post_book_stress_apply
+            result = post_book_stress_apply(
+                LIVE_DB, REFERENCE_DB, workspace_dir(args.name),
+                BACKUP_ROOT, confirmed=args.confirm)
         elif args.command == "book-aftercare":
             from .book_aftercare import run as book_aftercare
             result = book_aftercare(
