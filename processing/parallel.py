@@ -3,7 +3,7 @@
 At most 'workers' model subprocesses are in flight. Batch outputs are
 validated by callers; only the coordinator saves them. If a request fails,
 stop scheduling new requests, drain other in-flight requests and save any
-successful responses before raising so that paid results can be resumed.
+successful responses before raising when safe. Ordered mode deliberately avoids\napplying later batches past a missing or failed earlier batch.
 """
 from __future__ import annotations
 
@@ -78,7 +78,7 @@ def process_batches(tasks: Iterable[T], *, workers: int,
                         break
                     next_save += 1
             if failed is None:
-                while len(pending) < workers and submit_one():
+                while len(pending) + (len(ready) if ordered_saves else 0) < workers and submit_one():
                     pass
     if failed is not None:
         raise failed
