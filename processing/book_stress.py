@@ -38,6 +38,12 @@ def _context(live: Path, workspace: Path) -> dict:
         raise RuntimeError("Invalid or incomplete full textbook extraction")
     if not promoted.get("promoted") and promoted.get("reason") != "no new data":
         raise RuntimeError("Book promotion has not been verified")
+    aftercare_record = workspace / "book_aftercare_completion.json"
+    if not aftercare_record.is_file():
+        raise RuntimeError("Complete book aftercare before stress AI")
+    aftercare = json.loads(aftercare_record.read_text(encoding="utf-8"))
+    if aftercare.get("book") != book or not aftercare.get("all_stages_completed"):
+        raise RuntimeError("Book aftercare completion record is invalid")
     with read_database(live) as db:
         if not pronunciation_installed(db):
             raise RuntimeError("Book aftercare must initialize stress schema first")
