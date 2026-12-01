@@ -46,6 +46,45 @@ class BookAutoTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM pages").fetchone()[0], 1)
             self.assertEqual(db.execute("SELECT notes FROM lexemes WHERE id=1").fetchone()[0], "Human note")
 
+    def test_retro_finalization_can_resume_after_promotion_without_repeating_aftercare(self):
+        from unittest.mock import patch
+        import processing.book_pipeline as pipeline
+        target = self.root / "resume_retro"
+        retrospective(self.live, target, book="Existing Book")
+        (target / "book-run-settings.json").write_text(json.dumps({
+            "book": "Existing Book", "model": "fake", "verify_model": "second",
+            "expressions": True,
+        }), encoding="utf-8")
+        (target / "book_completion.json").write_text(json.dumps({
+            "book": "Existing Book", "expressions_scanned": True,
+            "relationships_completed": True, "constructions_completed": True,
+        }), encoding="utf-8")
+        (target / "enrichment_review.json").write_text(json.dumps({
+            "statistics": {"already_enriched": True},
+        }), encoding="utf-8")
+        def fake_aftercare(*args, **kwargs):
+            (target / "book_aftercare_completion.json").write_text(json.dumps({
+                "book": "Existing Book", "all_stages_completed": True,
+                "completed_stages": ["forms", "participles", "form_stress"],
+            }), encoding="utf-8")
+            return {"book": "Existing Book", "stages": {}}
+        with patch("processing.constructions.initialize", return_value={"changed": False}) as initialize, patch(
+            "processing.constructions.stage", return_value={"staged": 0}) as stage, patch(
+            "processing.book_aftercare.run", side_effect=fake_aftercare) as aftercare:
+            first = pipeline.finalize(self.live, target, self.root / "backups",
+                                      confirmed=True, complete=True)
+            self.assertIn("aftercare", first)
+            self.assertTrue((target / "promotion.json").exists())
+            self.assertTrue((target / "book_construction_completion.json").exists())
+            second = pipeline.finalize(self.live, target, self.root / "backups",
+                                       confirmed=True, complete=True)
+            self.assertTrue(second["aftercare"]["already_completed"])
+            self.assertEqual(initialize.call_count, 1)
+            self.assertEqual(stage.call_count, 1)
+            self.assertEqual(aftercare.call_count, 1)
+        with sqlite3.connect(self.live) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
     def test_status_distinguishes_extraction_aftercare_and_headword_ai(self):
         from processing.book_status import status
         target = self.root / "status_retro"
