@@ -154,6 +154,25 @@ case "$command" in
   book-stress-apply)
     compose run --rm --no-deps promoter python -m processing.cli "$command" "$@"
     ;;
+  book-finish)
+    # The user must already have checked ./process.sh plan NAME.
+    # Each stage is resumable; worker has no live DB write permission.
+    name=${1:-}
+    confirm=${2:-}
+    case "$name" in
+      ''|*[!a-zA-Z0-9_-]*) echo 'Provide a workspace name (letters, digits, _ or -).' >&2; exit 2 ;;
+    esac
+    if [ "$confirm" != "--confirm" ] || [ "$#" -ne 2 ]; then
+      echo 'Usage: ./process.sh book-finish NAME --confirm' >&2
+      echo 'Review ./process.sh plan NAME first.' >&2
+      exit 2
+    fi
+    compose run --rm --no-deps promoter python -m processing.cli book-promote "$name" --confirm
+    ensure_state
+    compose run --rm --no-deps worker python -m processing.cli book-stress-run "$name"
+    compose run --rm --no-deps promoter python -m processing.cli book-stress-apply "$name" --confirm
+    echo 'Book finish succeeded. Review remaining human exceptions in the website.'
+    ;;
   book-promote|book-aftercare)
     compose run --rm --no-deps promoter python -m processing.cli "$command" "$@"
     ;;
