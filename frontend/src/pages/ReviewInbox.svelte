@@ -55,7 +55,7 @@
     <span class="text-sm opacity-60">{report?.categories.find(c => c.id === selected)?.label ?? selected}</span>
   </div>
   {#key selected}
-    {#if selected === 'ocr' && $reviewMode}
+    {#if selected === 'ocr' && $editMode}
       <OcrReview />
     {:else if selected === 'lexemes' && $reviewMode}
       <FastReview />
