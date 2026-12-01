@@ -19,6 +19,7 @@ SETTINGS_FILE = "book-run-settings.json"
 COMPLETION_FILE = "book_completion.json"
 PROMOTION_FILE = "promotion.json"
 DONE_FILE = "headword_ai_completion.json"
+HEADWORD_APPLIED_FILE = "headword_ai_applied.json"
 RUN_NAME = "headwords"
 
 
@@ -86,6 +87,12 @@ def plan(live: Path, reference: Path, workspace: Path) -> dict:
         return {"already_completed": True,
                 "result": json.loads(done.read_text(encoding="utf-8")),
                 "data_mutation": "none"}
+    checkpoint = workspace / HEADWORD_APPLIED_FILE
+    if checkpoint.is_file():
+        prior = json.loads(checkpoint.read_text(encoding="utf-8"))
+        if prior.get("book") != settings["book"]:
+            raise RuntimeError("Headword checkpoint belongs to a different book")
+        return {"headwords_applied": True, "result": prior, "data_mutation": "none"}
     report = stress_ai.plan(live, reference, workspace, RUN_NAME)
     if report["book"] != settings["book"]:
         raise RuntimeError("AI report is not scoped to this textbook")
@@ -101,21 +108,34 @@ def apply(live: Path, reference: Path, workspace: Path, backups: Path, *,
     if done.is_file():
         return {**json.loads(done.read_text(encoding="utf-8")),
                 "already_completed": True, "data_mutation": "none"}
-    report = stress_ai.plan(live, reference, workspace, RUN_NAME)
-    if report.get("book") != settings["book"] or report["remaining"]:
-        raise RuntimeError("Finish all book stress AI batches before applying")
-    # The underlying promoter independently revalidates all source references,
-    # senses, lexemes, and AI decisions under its SQLite write transaction.
-    applied = stress_ai.apply(live, reference, workspace, backups, RUN_NAME)
+    checkpoint = workspace / HEADWORD_APPLIED_FILE
+    if checkpoint.is_file():
+        saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+        if saved.get("book") != settings["book"]:
+            raise RuntimeError("Headword checkpoint belongs to a different book")
+    else:
+        report = stress_ai.plan(live, reference, workspace, RUN_NAME)
+        if report.get("book") != settings["book"] or report["remaining"]:
+            raise RuntimeError("Finish all book stress AI batches before applying")
+        # The underlying promoter independently revalidates all source references,
+        # senses, lexemes, and AI decisions under its SQLite write transaction.
+        applied = stress_ai.apply(live, reference, workspace, backups, RUN_NAME)
+        saved = {
+            "book": settings["book"],
+            "ai_cases": report["total_cases"],
+            "auto_eligible": report["auto_eligible"],
+            "manual_exceptions": report["review_required"],
+            "pronunciations_inserted": applied["inserted"],
+        }
+        # Headword application changes the evidence snapshot: the stress AI
+        # report can no longer be safely replayed. Record it BEFORE form stress.
+        atomic_json(checkpoint, saved)
     # A newly selected sense-specific headword can unlock otherwise ambiguous
     # stressed inflections. This pass uses the same reference, not model guesses.
+    # If the process fails here, replay skips headwords and retries forms.
     inflections = apply_form_stress(live, reference, backups)
     result = {
-        "book": settings["book"],
-        "ai_cases": report["total_cases"],
-        "auto_eligible": report["auto_eligible"],
-        "manual_exceptions": report["review_required"],
-        "pronunciations_inserted": applied["inserted"],
+        **saved,
         "inflected_readings_added": inflections["inserted"],
         "source_backed_only": True,
         "data_mutation": "backup_guarded_additive",
