@@ -19,6 +19,7 @@ from .workflow import run as enrich_run
 from .relations_book import scan as scan_relations, proposals as relationship_proposals, apply_safe as apply_safe_relations
 from .constructions import scan as scan_constructions, proposals as construction_proposals
 from .review_auto import auto_keep_new_words
+from .parallel import MAX_WORKERS
 
 REFERENCE_DB = Path('/reference/openrussian.db')
 
@@ -110,7 +111,7 @@ def advance(live: Path, workspace: Path, *, book: str | None = None,
             verify_model: str | None = None, expressions: bool = True,
             max_batches: int | None = None, timeout: int = 300,
             dry_run: bool = False, executable: str = "opencode",
-            complete: bool = False) -> dict:
+            complete: bool = False, workers: int = 1) -> dict:
     """Advance to the next unfinished step; safe to repeat after interruptions."""
     existing = workspace / SETTINGS_FILE
     if existing.is_file():
@@ -131,6 +132,8 @@ def advance(live: Path, workspace: Path, *, book: str | None = None,
         raise ValueError("Verifier must be a distinct model ID")
     if max_batches is not None and max_batches < 1:
         raise ValueError("max-batches must be positive")
+    if type(workers) is not int or not 1 <= workers <= MAX_WORKERS:
+        raise ValueError(f"workers must be between 1 and {MAX_WORKERS}")
     workspace_paths(workspace)
     _settings(workspace, book=book, model=model, verify_model=verify_model,
               expressions=expressions, dry_run=dry_run)
@@ -180,7 +183,7 @@ def advance(live: Path, workspace: Path, *, book: str | None = None,
         progress = enrich_run(
             stage, stage=name, model=model, executable=executable,
             batch_size=count, max_batches=max_batches, timeout=timeout,
-            verify_model=verify_model, book=book,
+            verify_model=verify_model, book=book, workers=workers,
         )
         if progress["remaining_batches"]:
             return {"stage": "enrich_" + name, "prepared": prepared,
@@ -205,7 +208,8 @@ def advance(live: Path, workspace: Path, *, book: str | None = None,
         announce("relationships", "Checking relationships for all book-attested words")
         rel = scan_relations(workspace / "candidate.db", rel_work, book=book,
                             model=model, verify_model=verify_model, reference=REFERENCE_DB,
-                            max_batches=max_batches, timeout=timeout, executable=executable)
+                            max_batches=max_batches, timeout=timeout, executable=executable,
+                            workers=workers)
         if rel["remaining_batches"]:
             return {"stage": "relationships", "result": rel,
                     "next": "Run book-run again", "live_mutation": "none"}
@@ -218,7 +222,8 @@ def advance(live: Path, workspace: Path, *, book: str | None = None,
         announce("constructions", "Scanning the book's pages and expressions")
         construction_progress = scan_constructions(
             workspace / "candidate.db", construction_work, book=book, model=model,
-            kind="all", max_batches=max_batches, timeout=timeout, executable=executable)
+            kind="all", max_batches=max_batches, timeout=timeout, executable=executable,
+            workers=workers)
         if construction_progress["remaining_batches"]:
             return {"stage": "constructions", "result": construction_progress,
                     "next": "Run book-run again", "live_mutation": "none"}
