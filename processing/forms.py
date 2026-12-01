@@ -278,7 +278,8 @@ def resolve(db, *, workspace: Path, book: str, model: str,
 
     try:
         process_batches(enumerate(queued, start=progress.completed // batch_size + 1),
-                        workers=workers, produce=produce, save=save,\n                        ordered_saves=True)
+                        workers=workers, produce=produce, save=save,
+                        ordered_saves=True)
     except Exception as exc:
         progress.failure(exc)
         raise
