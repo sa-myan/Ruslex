@@ -82,7 +82,7 @@ def _selected_identity(analyses: object, index: object) -> dict:
 
 @transaction.atomic(using=LEXICON)
 def decide(review_id: int, action: object, analysis_index: object = None,
-           note: object = "") -> dict:
+           note: object = "", manual_identity: object = None) -> dict:
     if type(review_id) is not int or review_id < 1:
         raise BadRequest("Invalid OCR review ID")
     if action not in {"admit", "exclude"}:
@@ -102,11 +102,23 @@ def decide(review_id: int, action: object, analysis_index: object = None,
             raise BadRequest("OCR review was already decided")
         chosen = None
         if action == "admit":
-            try:
-                analyses = json.loads(raw)
-            except (TypeError, ValueError) as exc:
-                raise BadRequest("Invalid stored morphological analyses") from exc
-            chosen = _selected_identity(analyses, analysis_index)
+            if manual_identity is not None:
+                if analysis_index is not None or not isinstance(manual_identity, dict):
+                    raise BadRequest("Select one identity source")
+                if set(manual_identity) != {"lemma", "pos", "entry_type"}:
+                    raise BadRequest("Manual identity requires lemma, POS and entry type")
+                if manual_identity["pos"] in {"PRTF", "PRTS", "GRND"}:
+                    raise BadRequest("Use canonical verb identity for participles")
+                try:
+                    chosen = identity(manual_identity)
+                except (TypeError, ValueError, KeyError) as exc:
+                    raise BadRequest("Invalid manual dictionary identity") from exc
+            else:
+                try:
+                    analyses = json.loads(raw)
+                except (TypeError, ValueError) as exc:
+                    raise BadRequest("Invalid stored morphological analyses") from exc
+                chosen = _selected_identity(analyses, analysis_index)
             cur.execute(
                 """SELECT id,entry_type,human_status FROM lexemes
                    WHERE lemma=%s AND pos=%s""",
