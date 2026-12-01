@@ -91,6 +91,30 @@ class BookStressTests(unittest.TestCase):
         with patch("processing.book_stress.pronunciation_installed", return_value=True):
             self.assertTrue(plan(self.live, self.reference, self.work)["already_completed"])
 
+    def test_crash_after_headwords_retries_only_form_stress(self):
+        with patch("processing.book_stress.pronunciation_installed", return_value=True):
+            with patch("processing.book_stress.stress_ai.plan", return_value={
+                "book": "Test Book", "remaining": 0, "total_cases": 1,
+                "auto_eligible": 1, "review_required": 0,
+            }), patch("processing.book_stress.stress_ai.apply",
+                      return_value={"inserted": 1}) as ai_apply, patch(
+                          "processing.book_stress.apply_form_stress",
+                          side_effect=[RuntimeError("Interrupted form stress"),
+                                       {"inserted": 7}]) as forms:
+                with self.assertRaisesRegex(RuntimeError, "Interrupted"):
+                    apply(self.live, self.reference, self.work, self.backups,
+                          confirmed=True)
+                self.assertTrue((self.work / "headword_ai_applied.json").exists())
+                self.assertFalse((self.work / "headword_ai_completion.json").exists())
+                self.assertTrue(plan(self.live, self.reference, self.work)["headwords_applied"])
+                self.assertTrue(run(self.live, self.reference, self.work)["headwords_applied"])
+                result = apply(self.live, self.reference, self.work, self.backups,
+                               confirmed=True)
+                self.assertEqual(result["pronunciations_inserted"], 1)
+                self.assertEqual(result["inflected_readings_added"], 7)
+                ai_apply.assert_called_once()
+                self.assertEqual(forms.call_count, 2)
+
     def test_missing_verifier_is_flagged_not_auto_approved(self):
         settings = self.work / "book-run-settings.json"
         value = json.loads(settings.read_text())
