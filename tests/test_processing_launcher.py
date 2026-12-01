@@ -134,6 +134,22 @@ class ProcessingLauncherTest(unittest.TestCase):
             "stress43_trial2 --confirm --approve 21,93"
         ])
 
+    def test_book_finish_requires_confirmation_and_uses_separate_workers(self):
+        missing = self.run_command("book-finish", "test_book")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertEqual(self.log_lines(), [])
+        result = self.run_command("book-finish", "test_book", "--confirm")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.log_lines()
+        self.assertEqual(len(calls), 4)
+        self.assertIn("promoter python -m processing.cli book-promote test_book --confirm",
+                      calls[0])
+        self.assertIn("state-init", calls[1])
+        self.assertIn("worker python -m processing.cli book-stress-run test_book",
+                      calls[2])
+        self.assertIn("promoter python -m processing.cli book-stress-apply test_book --confirm",
+                      calls[3])
+
     def test_bad_uid_does_not_launch_docker(self):
         (self.project / ".env").write_text(
             f"DATA_ROOT={self.data}\nPUID=0\nPGID=1234\n"
