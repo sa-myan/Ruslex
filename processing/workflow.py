@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 from .prompts import BASE_PROMPT, LEXEME_TASK, PAGE_TASK
 from .provider import opencode
+from .parallel import process_batches, MAX_WORKERS
 from .progress import AIProgress
 from .storage import read_database, write_database, snapshot, atomic_json, checked_workspace, staged_files, inputs, chunks, new_word_ids
 from .validation import validate_lexemes, validate_pages, normalized
@@ -55,7 +56,8 @@ def validated_model_batch(response, *, stage: str, batch, prompt: str, model: st
 
 def run(workspace: Path, *, stage: str, model: str, executable: str,
         batch_size: int, max_batches: int | None, timeout: int, dry_run=False,
-        verify_model: str | None = None, book: str | None = None):
+        verify_model: str | None = None, book: str | None = None,
+        workers: int = 1):
     source = checked_workspace(workspace)
     selection = workspace / f"selection-{stage}.json"
     previous = json.loads(selection.read_text(encoding="utf-8")) if selection.exists() else None
@@ -76,12 +78,15 @@ def run(workspace: Path, *, stage: str, model: str, executable: str,
                           batch_size=batch_size, max_batches=max_batches)
     if not dry_run:
         progress.begin()
+    if type(workers) is not int or not 1 <= workers <= MAX_WORKERS:
+        raise ValueError(f"workers must be between 1 and {MAX_WORKERS}")
+    pending_tasks = []
     for batch_number, batch in enumerate(all_batches, start=1):
         ids = [item["id"] for item in batch]
         target = workspace / "batches" / stage / f"{ids[0]:06d}-{ids[-1]:06d}.json"
         if target.exists():
             continue
-        if max_batches is not None and completed >= max_batches:
+        if max_batches is not None and len(pending_tasks) >= max_batches:
             break
         payload = json.dumps(batch, ensure_ascii=False, separators=(",", ":"))
         prompt = BASE_PROMPT + "\n\n" + (LEXEME_TASK if stage == "lexemes" else PAGE_TASK) + payload
@@ -90,17 +95,17 @@ def run(workspace: Path, *, stage: str, model: str, executable: str,
                               "model": model, "prompt_preview": prompt[:2000]},
                              ensure_ascii=False, indent=2))
             break
-        progress.batch_start(number=batch_number, first_id=ids[0],
+        pending_tasks.append((batch_number, batch, ids, target, payload, prompt))
+
+    def produce(task):
+        number, batch, ids, target, payload, prompt = task
+        progress.batch_start(number=number, first_id=ids[0],
                              last_id=ids[-1], count=len(ids))
-        try:
-            response = opencode(prompt, model, executable, timeout)
-            validated = validated_model_batch(
-                response, stage=stage, batch=batch, prompt=prompt, model=model,
-                executable=executable, timeout=timeout, workspace=workspace,
-                phase="generate", progress=progress)
-        except Exception as exc:
-            progress.failure(exc)
-            raise
+        response = opencode(prompt, model, executable, timeout)
+        validated = validated_model_batch(
+            response, stage=stage, batch=batch, prompt=prompt, model=model,
+            executable=executable, timeout=timeout, workspace=workspace,
+            phase="generate", progress=progress)
         normalized_result = {"input_ids": ids,
                              "entries" if stage == "lexemes" else "expressions": validated}
         if verify_model:
@@ -111,20 +116,27 @@ def run(workspace: Path, *, stage: str, model: str, executable: str,
                 "including all requested IDs and actual page attestations. "
                 "ORIGINAL SOURCE INPUT:\n" + payload + "\nPRIOR OUTPUT:\n" +
                 json.dumps(normalized_result, ensure_ascii=False))
-            try:
-                reviewed = opencode(verify_prompt, verify_model, executable, timeout)
-                validated = validated_model_batch(
-                    reviewed, stage=stage, batch=batch, prompt=verify_prompt,
-                    model=verify_model, executable=executable, timeout=timeout,
-                    workspace=workspace, phase="verify", progress=progress)
-            except Exception as exc:
-                progress.failure(exc)
-                raise
+            reviewed = opencode(verify_prompt, verify_model, executable, timeout)
+            validated = validated_model_batch(
+                reviewed, stage=stage, batch=batch, prompt=verify_prompt,
+                model=verify_model, executable=executable, timeout=timeout,
+                workspace=workspace, phase="verify", progress=progress)
             normalized_result = {"input_ids": ids,
                                  "entries" if stage == "lexemes" else "expressions": validated}
+        return normalized_result, len(validated)
+
+    def save(task, result):
+        number, batch, ids, target, payload, prompt = task
+        normalized_result, record_count = result
         atomic_json(target, normalized_result)
-        completed += 1
-        progress.saved(len(ids), extra=f"{len(validated)} records; file {target.name}")
+        progress.saved(len(ids), extra=f"{record_count} records; file {target.name}")
+
+    try:
+        completed = process_batches(pending_tasks, workers=workers,
+                                    produce=produce, save=save)
+    except Exception as exc:
+        progress.failure(exc)
+        raise
     if not dry_run:
         progress.finish()
     remaining = sum(not (workspace / "batches" / stage /
