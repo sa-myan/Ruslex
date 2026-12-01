@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .openrussian import connect_reference, plain_spelling
 from .provider import opencode
+from .parallel import process_batches, MAX_WORKERS
 from .storage import atomic_json, read_database, snapshot, write_database
 
 TYPES = {"aspect_pair", "synonym", "antonym", "derivation", "related"}
@@ -164,7 +165,8 @@ def _key(row: dict) -> tuple:
 def scan(source_db: Path, work: Path, *, book: str, model: str,
          reference: Path, verify_model: str | None = None,
          max_batches: int | None = None, batch_size: int = 12,
-         timeout: int = 300, executable: str = "opencode") -> dict:
+         timeout: int = 300, executable: str = "opencode",
+         workers: int = 1) -> dict:
     if not model or batch_size < 1 or batch_size > 30 or max_batches is not None and max_batches < 1:
         raise ValueError("Invalid relationship model or batch settings")
     if verify_model and verify_model == model:
@@ -188,7 +190,9 @@ def scan(source_db: Path, work: Path, *, book: str, model: str,
     with read_database(source) as db:
         entries, known = _eligible(db, book)
     batches = [entries[i:i + batch_size] for i in range(0, len(entries), batch_size)]
-    new = 0
+    if type(workers) is not int or not 1 <= workers <= MAX_WORKERS:
+        raise ValueError(f"workers must be between 1 and {MAX_WORKERS}")
+    outstanding = []
     for index, batch in enumerate(batches, 1):
         file = work / "batches" / f"{index:06d}.json"
         if file.exists():
@@ -197,15 +201,24 @@ def scan(source_db: Path, work: Path, *, book: str, model: str,
             if saved["second"] is not None:
                 _validate({"results": saved["second"]}, batch, known)
             continue
-        if max_batches is not None and new >= max_batches:
+        if max_batches is not None and len(outstanding) >= max_batches:
             break
+        outstanding.append((index, batch, file))
+
+    def produce(task):
+        index, batch, file = task
         prompt = PROMPT + json.dumps(batch, ensure_ascii=False, separators=(",", ":"))
         first = _validate(opencode(prompt, model, executable, timeout), batch, known)
         second = (_validate(opencode(prompt, verify_model, executable, timeout), batch, known)
                   if verify_model else None)
-        atomic_json(file, {"first": first, "second": second})
-        new += 1
+        return {"first": first, "second": second}
+
+    def save(task, value):
+        index, batch, file = task
+        atomic_json(file, value)
         print(f"[AI relationships] {index}/{len(batches)} saved", flush=True)
+
+    new = process_batches(outstanding, workers=workers, produce=produce, save=save)
     finished = sum((work / "batches" / f"{i:06d}.json").exists()
                    for i in range(1, len(batches) + 1))
     return {"source_words": len(entries), "total_batches": len(batches),
