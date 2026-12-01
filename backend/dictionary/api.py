@@ -491,8 +491,9 @@ def ocr_review_decide(request, review_id: int):
     if denied is not None:
         return denied
     payload = data(request)
-    services.fields(payload, {"action", "analysis_index", "note"})
+    services.fields(payload, {"action", "analysis_index", "note", "manual_identity"})
     if "action" not in payload:
         raise services.BadRequest("Review action required")
     return respond(ocr_review.decide(review_id, payload["action"],
-                                    payload.get("analysis_index"), payload.get("note", "")))
+                                    payload.get("analysis_index"), payload.get("note", ""),
+                                    payload.get("manual_identity")))
