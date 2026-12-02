@@ -106,14 +106,14 @@ def stage(live: Path, reference: Path, workspace: Path, backups: Path,
         raise ValueError("Explicit --confirm required")
     plan = preview(live, reference, workspace)
     book_id, model, proposals = _proposals(live, reference, workspace)
-    if plan["previously_staged"] == plan["eligible_unresolved"] and installed_for_book(live, book_id):
+    if installed_for_book(live, book_id) and plan["previously_staged"] >= plan["eligible_unresolved"]:
         return {**plan, "new_suggestions": 0, "already_staged": True,
                 "data_mutation": "none"}
     backup = _backup(live, backups, "book-stress-suggestions")
     added = 0
     with write_database(live) as db:
-        db.execute("BEGIN IMMEDIATE")
         db.executescript(SCHEMA)
+        db.execute("BEGIN IMMEDIATE")
         for item in proposals:
             word_id = item["id"]
             original = item["first"]
