@@ -249,6 +249,12 @@ def main(argv=None):
     add_workspace(aftercare)
     aftercare.add_argument("--book", required=True)
     aftercare.add_argument("--confirm", action="store_true", required=True)
+    saved_stress = commands.add_parser(
+        "book-stress-suggestions",
+        help="Preview or stage saved stress AI proposals as non-authoritative review hints")
+    add_workspace(saved_stress)
+    saved_stress.add_argument("--confirm", action="store_true",
+                              help="Stage evidence-checked suggestions after backup")
     book_stress_run = commands.add_parser(
         "book-stress-run", help="Resume two-model headword stress/yo AI for a promoted book")
     add_workspace(book_stress_run)
@@ -524,6 +530,12 @@ def main(argv=None):
             from .book_relation_triage import preview as relation_preview, apply as relation_apply
             result = (relation_apply(workspace_dir(args.name), REFERENCE_DB, confirmed=True)
                       if args.confirm else relation_preview(workspace_dir(args.name), REFERENCE_DB))
+        elif args.command == "book-stress-suggestions":
+            from .book_stress_suggestions import preview as suggestions_preview, stage as suggestions_stage
+            result = (suggestions_stage(LIVE_DB, REFERENCE_DB, workspace_dir(args.name),
+                                        BACKUP_ROOT, confirmed=True)
+                      if args.confirm else suggestions_preview(
+                          LIVE_DB, REFERENCE_DB, workspace_dir(args.name)))
         elif args.command == "book-stress-run":
             from .book_stress import run as post_book_stress
             result = post_book_stress(
