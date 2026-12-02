@@ -173,8 +173,10 @@ class BookAutoTests(unittest.TestCase):
             self.assertEqual(resumed["new_batches"], 0)
             api.assert_not_called()
         report = proposals(self.live, work, reference=self.root / "reference.db")
-        self.assertEqual(len(report["needs_review"]), 1)
-        self.assertEqual(report["needs_review"][0]["target_lemma"], "писать")
+        self.assertEqual(len(report["needs_review"]), 0)
+        self.assertEqual(len(report["deferred"]), 1)
+        self.assertEqual(report["deferred"][0]["target_lemma"], "писать")
+        self.assertEqual(report["deferred"][0]["deferred_reason"], "generic_related_link")
 
     def test_relationship_saved_links_reject_changed_dictionary_id(self):
         from processing.relations_book import _eligible
