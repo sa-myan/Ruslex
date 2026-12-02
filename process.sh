@@ -153,6 +153,13 @@ case "$command" in
     ensure_state
     compose run --rm --no-deps worker python -m processing.cli "$command" "$@"
     ;;
+  book-stress-suggestions)
+    case "${2:-}" in
+      --confirm) compose run --rm --no-deps promoter python -m processing.cli "$command" "$@" ;;
+      '') compose run --rm --no-deps rehearsal python -m processing.cli "$command" "$@" ;;
+      *) echo 'Usage: ./process.sh book-stress-suggestions NAME [--confirm]' >&2; exit 2 ;;
+    esac
+    ;;
   book-stress-plan)
     compose run --rm --no-deps rehearsal python -m processing.cli "$command" "$@"
     ;;
