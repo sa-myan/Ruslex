@@ -76,6 +76,28 @@ For the prior technical textbook:
 
 This reuses saved pages and existing entries. If the original live dictionary changes during staging, promotion intentionally refuses; do not bypass baseline validation.
 
+## Reduce relationship review clutter without new AI calls
+
+For a completed, **unpromoted** textbook, first preview conservative relationship triage:
+
+```sh
+./process.sh book-relations-triage book2_completion_1
+```
+
+This is read-only and uses saved batch JSON. It reports how many suggestions will remain for review, how many are deferred for optional future inspection, and how many aspect pairs match reciprocal OpenRussian declarations and the stored verb aspects. The default policy defers vague `related` links, unverified derivations, low-confidence links, and synonym/antonym proposals that do not identify *both* senses. Nothing is silently discarded: deferred entries remain in the report and original batches.
+
+After reviewing the counts and deciding to use the policy:
+
+```sh
+./process.sh book-relations-triage book2_completion_1 --confirm
+./process.sh book-status book2_completion_1 --book technical_book2
+./process.sh plan book2_completion_1
+```
+
+This confirmed operation runs in the network-disabled rehearsal container, saves copies of the original review report, book completion JSON, and candidate database in `relationship_triage_original/`, and updates **only** the candidate dictionary and its workspace reports. It does not promote to the live database or use OpenAI. Do not rerun `book-run` after a completed relationship triage; proceed to inspect the new promotion plan. The confirmed triage is deliberately one-shot and requires inspection if re-invoked.
+
+**Important:** An automatic aspect pair is accepted only if both verbs have compatible opposite aspects and OpenRussian independently lists the pairing reciprocally. For a single-model import, the reference evidence is the independent check. Other semantic relations remain subject to human review.
+
 ## The review inbox
 
 After the UI release is deployed, sign in with **Editor** permission and enable `Edit & review mode`. Use **Review inbox** for pending vocabulary, OCR forms, pronunciation, meanings, relationships, and constructions. Editors can select a supplied OCR morphological reading or explicitly correct an absent canonical headword, with original textbook evidence visible. Any newly admitted lexeme remains unreviewed rather than being auto-published as fully vetted.
