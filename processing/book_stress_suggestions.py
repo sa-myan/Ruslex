@@ -106,7 +106,7 @@ def stage(live: Path, reference: Path, workspace: Path, backups: Path,
         raise ValueError("Explicit --confirm required")
     plan = preview(live, reference, workspace)
     book_id, model, proposals = _proposals(live, reference, workspace)
-    if installed_for_book(live, book_id) and plan["previously_staged"] >= plan["eligible_unresolved"]:
+    if installed_for_book(live, book_id) and plan["previously_staged"] == len(proposals):
         return {**plan, "new_suggestions": 0, "already_staged": True,
                 "data_mutation": "none"}
     backup = _backup(live, backups, "book-stress-suggestions")
