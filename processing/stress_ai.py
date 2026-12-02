@@ -405,6 +405,7 @@ def plan(live: Path, reference: Path, work_root: Path, name: str) -> dict:
                 {"id": x["id"], "lemma": by_id[x["id"]]["lemma"],
                  "senses": by_id[x["id"]]["senses"],
                  "status": by_id[x["id"]]["status"],
+                 "evidence_hash": x["evidence_hash"],
                  "first": x["first"], "second": x["second"],
                  "review_reasons": x["review_reasons"]}
                 for x in results if not x["auto_eligible"]
