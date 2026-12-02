@@ -124,6 +124,76 @@ class BookAutoTests(unittest.TestCase):
             # Self-links do not survive into suggestions, even if a model proposes one.
             self.assertEqual(_validate(bad, entries, known)[0]["relations"], [])
 
+    def test_relationship_scan_resume_handles_saved_links_without_target_pos(self):
+        # The previous scanner wrote normalized records without target_pos,
+        # then tried to validate them using the raw model-output schema.
+        from processing.relations_book import _eligible
+        with sqlite3.connect(self.live) as db:
+            db.execute(
+                "INSERT INTO lexemes(id,lemma,pos,entry_type,human_status) "
+                "VALUES(2,'писать','VERB','word','kept')"
+            )
+            db.execute("INSERT INTO senses(id,lexeme_id,meaning) VALUES(2,2,'write')")
+            db.commit()
+            db.row_factory = sqlite3.Row
+            entries, known = _eligible(db, "Existing Book")
+        payload = {"results": [{"id": 1, "relations": [
+            {"type": "related", "target_lemma": "писать", "target_pos": "VERB",
+             "source_sense_id": 1, "target_sense_id": 2,
+             "confidence": "high", "reason": "Different written activities"},
+            {"type": "related", "target_lemma": "с.а.", "target_pos": "NOUN",
+             "source_sense_id": None, "target_sense_id": None,
+             "confidence": "high", "reason": "Malformed AI suggestion"},
+        ]}]}
+        validated = _validate(payload, entries, known)
+        self.assertEqual(len(validated[0]["relations"]), 1)
+        self.assertEqual(validated[0]["relations"][0]["target_pos"], "VERB")
+        self.assertEqual(_validate({"results": validated}, entries, known), validated)
+
+        # Recheck actual older saved files, without the newly added target_pos.
+        legacy = json.loads(json.dumps(validated))
+        del legacy[0]["relations"][0]["target_pos"]
+        self.assertEqual(_validate({"results": legacy}, entries, known), validated)
+        work = self.root / "relationship_scan"
+        with patch("processing.relations_book.opencode", return_value=payload) as api:
+            first = scan(self.live, work, book="Existing Book", model="fake",
+                         reference=self.root / "reference.db", max_batches=1)
+            self.assertEqual(first["remaining_batches"], 0)
+            self.assertEqual(api.call_count, 1)
+        saved_file = work / "batches" / "000001.json"
+        saved = json.loads(saved_file.read_text(encoding="utf-8"))
+        self.assertEqual(len(saved["first"][0]["relations"]), 1)
+        del saved["first"][0]["relations"][0]["target_pos"]
+        saved_file.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+        with patch("processing.relations_book.opencode") as api:
+            resumed = scan(self.live, work, book="Existing Book", model="fake",
+                           reference=self.root / "reference.db", max_batches=1,
+                           workers=2)
+            self.assertEqual(resumed["remaining_batches"], 0)
+            self.assertEqual(resumed["new_batches"], 0)
+            api.assert_not_called()
+        report = proposals(self.live, work, reference=self.root / "reference.db")
+        self.assertEqual(len(report["needs_review"]), 1)
+        self.assertEqual(report["needs_review"][0]["target_lemma"], "писать")
+
+    def test_relationship_saved_links_reject_changed_dictionary_id(self):
+        from processing.relations_book import _eligible
+        with sqlite3.connect(self.live) as db:
+            db.execute(
+                "INSERT INTO lexemes(id,lemma,pos,entry_type,human_status) "
+                "VALUES(2,'писать','VERB','word','kept')"
+            )
+            db.row_factory = sqlite3.Row
+            entries, known = _eligible(db, "Existing Book")
+        old = {"results": [{"id": 1, "relations": [{
+            "type": "related", "source_id": 1, "source_lemma": "читать",
+            "target_id": 999, "target_lemma": "писать",
+            "source_sense_id": None, "target_sense_id": None,
+            "confidence": "high", "reason": "Invalid saved target ID",
+        }]}]}
+        with self.assertRaisesRegex(ValueError, "conflicts with scan snapshot"):
+            _validate(old, entries, known)
+
     def test_incomplete_full_workflow_cannot_promote(self):
         retro = self.root / "retro"
         retrospective(self.live, retro, book="Existing Book")
