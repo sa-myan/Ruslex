@@ -226,6 +226,13 @@ def main(argv=None):
     retro = commands.add_parser("book-retro", help="Complete a stored book without OCR reimport")
     add_workspace(retro)
     retro.add_argument("--book", required=True)
+    relation_triage = commands.add_parser(
+        "book-relations-triage",
+        help="Reassess completed relationship batches without AI calls; preview by default")
+    add_workspace(relation_triage)
+    relation_triage.add_argument(
+        "--confirm", action="store_true",
+        help="Explicitly update only the candidate relationship report and completion")
     book_run = commands.add_parser("book-run", help="Resume OCR AI resolution and enrichment")
     add_workspace(book_run)
     book_run.add_argument("--book", help="Defaults to title recorded at book-start")
@@ -513,6 +520,10 @@ def main(argv=None):
         elif args.command == "book-retro":
             from .book_pipeline import retrospective
             result = retrospective(LIVE_DB, workspace_dir(args.name), book=args.book)
+        elif args.command == "book-relations-triage":
+            from .book_relation_triage import preview as relation_preview, apply as relation_apply
+            result = (relation_apply(workspace_dir(args.name), REFERENCE_DB, confirmed=True)
+                      if args.confirm else relation_preview(workspace_dir(args.name), REFERENCE_DB))
         elif args.command == "book-stress-run":
             from .book_stress import run as post_book_stress
             result = post_book_stress(
