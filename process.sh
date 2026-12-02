@@ -144,6 +144,11 @@ case "$command" in
       *) echo "Use ./process.sh forms {plan|rehearse|init|backfill|stress-plan|stress-rehearse|stress-init|stress-apply}" >&2; exit 2 ;;
     esac
     ;;
+  book-relations-triage)
+    # Read or reclassify saved proposals only; this route has no network
+    # access or live DB write permissions.
+    compose run --rm --no-deps rehearsal python -m processing.cli "$command" "$@"
+    ;;
   book-stress-run)
     ensure_state
     compose run --rm --no-deps worker python -m processing.cli "$command" "$@"
