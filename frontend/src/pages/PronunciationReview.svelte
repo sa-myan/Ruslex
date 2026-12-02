@@ -226,7 +226,7 @@
             <div class="flex items-center flex-wrap gap-3">
               <strong class="russian text-xl">{result.ai_suggestion.reading}</strong>
               <button type="button" class="btn btn-outline btn-sm" disabled={busy}
-                onclick={() => useOption(result.ai_suggestion!.reading)}>
+                onclick={() => { if (result?.ai_suggestion?.reading) useOption(result.ai_suggestion.reading); }}>
                 Copy to editor for manual checking
               </button>
             </div>
