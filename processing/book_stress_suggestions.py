@@ -112,8 +112,9 @@ def stage(live: Path, reference: Path, workspace: Path, backups: Path,
     backup = _backup(live, backups, "book-stress-suggestions")
     added = 0
     with write_database(live) as db:
-        db.executescript(SCHEMA)
-        db.execute("BEGIN IMMEDIATE")
+        # executescript commits any open transaction; start the transaction
+        # inside the script so schema and rows roll back together on failure.
+        db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
         for item in proposals:
             word_id = item["id"]
             original = item["first"]
