@@ -269,7 +269,11 @@ def proposals(source_db: Path, work: Path, *, reference: Path) -> dict:
             existing.add(_key({"source_id":rel[0], "target_id":rel[1],
                                "type":rel[2],"source_sense_id":rel[3],
                                "target_sense_id":rel[4]}))
-    accepted, human, seen = [], [], set()
+    # Keep every independently valid suggestion in the report, but do not
+    # turn vague thesaurus links into a mandatory human workload. Suppressed
+    # proposals remain recoverable from the completed AI batches and report.
+    accepted, human, deferred, seen = [], [], [], set()
+    triage_counts = Counter()
     for idx, batch in enumerate(batches, 1):
         file = work / "batches" / f"{idx:06d}.json"
         if not file.exists():
@@ -287,20 +291,55 @@ def proposals(source_db: Path, work: Path, *, reference: Path) -> dict:
                 seen.add(link_key)
                 partner = tuple(sorted((link["source_lemma"].casefold(),
                                         link["target_lemma"].casefold())))
-                auto = (link["type"] == "aspect_pair"
-                        and link["confidence"] == "high"
-                        and second is not None and link_key in voted
-                        and partner in reference_pairs)
-                (accepted if auto else human).append({
-                    **link, "review_reason": "" if auto else
-                    "Requires sense/direction or independent lexical verification",
-                })
+                # Objective reciprocal OpenRussian evidence + opposite Ruslex
+                # aspects are independent of the single LLM's confidence.
+                # Disagreement from an optional second model blocks automatic
+                # approval rather than being ignored.
+                reference_verified = (link["type"] == "aspect_pair"
+                                      and partner in reference_pairs
+                                      and link["confidence"] == "high")
+                if reference_verified and (second is None or link_key in voted):
+                    accepted.append({**link, "review_reason": "",
+                                     "verification": "reciprocal_openrussian_and_aspects"})
+                    triage_counts["auto_verified_aspect_pair"] += 1
+                    continue
+                reason = ""
+                if link["type"] == "related":
+                    reason = "generic_related_link"
+                elif link["confidence"] != "high":
+                    reason = "not_high_confidence"
+                elif link["type"] == "derivation":
+                    reason = "derivation_unverified"
+                elif link["type"] in {"synonym", "antonym"} and (
+                        link["source_sense_id"] is None
+                        or link["target_sense_id"] is None):
+                    reason = "missing_sense_alignment"
+                elif link["type"] in {"synonym", "antonym"} and not link["reason"].strip():
+                    reason = "missing_justification"
+                if reason:
+                    deferred.append({**link, "deferred_reason": reason})
+                    triage_counts[reason] += 1
+                else:
+                    # Unverified aspect partners or fully aligned, high-quality
+                    # meaning links still need a human decision.
+                    human.append({
+                        **link,
+                        "review_reason": (
+                            "Aspect pair lacks reciprocal source confirmation"
+                            if link["type"] == "aspect_pair" else
+                            "Verify meaning-specific lexical relation"
+                        ),
+                    })
+                    triage_counts["manual_review"] += 1
     return {"book": record["book"], "total_inputs": len(entries),
             "completed_batches": sum((work / "batches" / f"{i:06d}.json").exists()
                                      for i in range(1, len(batches) + 1)),
             "remaining_batches": sum(not (work / "batches" / f"{i:06d}.json").exists()
                                      for i in range(1, len(batches) + 1)),
-            "auto": accepted, "needs_review": human}
+            "auto": accepted, "needs_review": human,
+            "deferred": deferred, "deferred_count": len(deferred),
+            "triage_counts": dict(sorted(triage_counts.items())),
+            "triage_policy": "focused_lexicon_v1"}
 
 
 def apply_safe(candidate: Path, work: Path, *, reference: Path) -> dict:
