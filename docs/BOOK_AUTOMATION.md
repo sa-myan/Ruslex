@@ -98,6 +98,20 @@ This confirmed operation runs in the network-disabled rehearsal container, saves
 
 **Important:** An automatic aspect pair is accepted only if both verbs have compatible opposite aspects and OpenRussian independently lists the pairing reciprocally. For a single-model import, the reference evidence is the independent check. Other semantic relations remain subject to human review.
 
+## Reuse completed single-model stress AI suggestions in the review editor
+
+When `book-finish` has completed with no independent verifier, the saved stress results are still **advisory**. They must not become dictionary pronunciations merely because Sol labeled them high confidence. To see the existing decisions and attach them to the website's ordinary pronunciation editor, without another model call:
+
+```sh
+./process.sh book-stress-suggestions book2_completion_1
+# Review the counts; then explicitly stage only the suggestions:
+./process.sh book-stress-suggestions book2_completion_1 --confirm
+```
+
+The first command is read-only with respect to the live dictionary. The second uses the network-disabled, backup-backed promoter and creates a separate `pronunciation_ai_suggestions` table with book provenance, model, action, reading, confidence and rationale. Only currently unresolved, non-hidden headwords attested in that book are staged. Repeated staging is idempotent and does not overwrite reviewer decisions. **No pronunciation record is created by staging.** The website's `Stress and ё` review UI displays the Sol suggestion with an unverified warning; a human must select and save a reading. Existing OpenRussian source alternatives stay separate.
+
+All completed AI batches are retained. This command may follow a completed `book-finish`, including a run where zero stress readings were automatically applied. The UI change requires a tested website release before it becomes visible to reviewers.
+
 ## The review inbox
 
 After the UI release is deployed, sign in with **Editor** permission and enable `Edit & review mode`. Use **Review inbox** for pending vocabulary, OCR forms, pronunciation, meanings, relationships, and constructions. Editors can select a supplied OCR morphological reading or explicitly correct an absent canonical headword, with original textbook evidence visible. Any newly admitted lexeme remains unreviewed rather than being auto-published as fully vetted.
