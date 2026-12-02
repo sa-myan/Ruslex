@@ -81,6 +81,11 @@ def _validate(payload, batch, known) -> list[dict]:
         x.get("id") for x in rows if isinstance(x, dict)
     } != set(requested):
         raise ValueError("Relationships response must cover every source exactly once")
+    # Saved batches contain validated links; older workspaces omit target_pos
+    # but include source_id/target_id. Revalidate them against the frozen
+    # dictionary rather than trusting saved IDs or repeating paid AI calls.
+    known_ids = {word["id"]: word for key, word in known.items()
+                 if isinstance(key, tuple) and isinstance(word, dict)}
     result = []
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("relations"), list):
@@ -93,13 +98,36 @@ def _validate(payload, batch, known) -> list[dict]:
             if not isinstance(link, dict) or link.get("type") not in TYPES or link.get("confidence") not in {"high", "medium", "low"}:
                 raise ValueError("Invalid relationship type or confidence")
             lemma, pos = link.get("target_lemma"), link.get("target_pos")
-            if not isinstance(lemma, str) or not re.fullmatch(r"[А-Яа-яЁё-]{1,100}", lemma) or not isinstance(pos, str):
-                raise ValueError("Malformed relationship target")
+            # Legacy validated batch JSON has target_id but no target_pos.
+            # Recover it ONLY when both IDs and both lemmas match the
+            # immutable scan snapshot. Otherwise never trust a stored ID.
+            if pos is None and type(link.get("target_id")) is int:
+                target_by_id = known_ids.get(link["target_id"])
+                if (target_by_id is None or link.get("source_id") != source["id"]
+                        or link.get("source_lemma") != source["lemma"]
+                        or lemma != target_by_id["lemma"]):
+                    raise ValueError("Saved relationship target conflicts with scan snapshot")
+                pos = target_by_id["pos"]
+            # An LLM may emit punctuation, spaces, or a nonexistent POS.
+            # Such individual suggestions must not abort the entire batch.
+            # They cannot become relations, even as automatic proposals.
+            if (not isinstance(lemma, str)
+                    or not re.fullmatch(r"[А-Яа-яЁё-]{1,100}", lemma)
+                    or not isinstance(pos, str)):
+                continue
             target = known.get((lemma.casefold(), pos))
             # Unknown targets and self-links are not inserted or reviewed: the
             # LLM cannot extend the lexicon by inventing relationship targets.
             if not target or target["id"] == source["id"]:
                 continue
+            if ("target_id" in link and
+                    (type(link["target_id"]) is not int
+                     or link["target_id"] != target["id"])):
+                raise ValueError("Saved relationship target ID conflicts with scan snapshot")
+            if ("source_id" in link and
+                    (type(link["source_id"]) is not int
+                     or link["source_id"] != source["id"])):
+                raise ValueError("Saved relationship source ID conflicts with scan snapshot")
             own_sid = link.get("source_sense_id")
             other_sid = link.get("target_sense_id")
             if any(type(x) is not int and x is not None for x in (own_sid, other_sid)):
@@ -121,7 +149,7 @@ def _validate(payload, batch, known) -> list[dict]:
             options.append({
                 "source_id": source["id"], "target_id": target["id"],
                 "source_lemma": source["lemma"], "target_lemma": target["lemma"],
-                "type": link["type"], "source_sense_id": own_sid,
+                "target_pos": target["pos"], "type": link["type"], "source_sense_id": own_sid,
                 "target_sense_id": other_sid, "confidence": link["confidence"],
                 "reason": reason.strip(),
             })
