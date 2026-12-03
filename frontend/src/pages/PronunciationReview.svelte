@@ -197,6 +197,18 @@
           {/each}
         </div>
       {/if}
+      <div class="mt-4">
+        <label class="field">
+          <span>Reason to defer (optional; private to this queue)</span>
+          <textarea
+            class="textarea textarea-bordered w-full"
+            rows="2"
+            maxlength="1000"
+            bind:value={note}
+            placeholder="e.g. ambiguous homograph, compound stress, check source meaning"
+          ></textarea>
+        </label>
+      </div>
       {#if entry.sources.length}
         <div class="mt-4">
           <h4 class="font-semibold mb-2">Textbook context</h4>
@@ -287,16 +299,6 @@
         {/key}
       </div>
       <div class="mt-4 border-t border-base-300 pt-4">
-        <label class="field">
-          <span>Reason to defer (optional; private to this queue)</span>
-          <textarea
-            class="textarea textarea-bordered w-full"
-            rows="2"
-            maxlength="1000"
-            bind:value={note}
-            placeholder="e.g. ambiguous homograph, compound stress, check source meaning"
-          ></textarea>
-        </label>
         <div class="flex flex-wrap gap-2 mt-3">
           {#if result.deferred}
             <button class="btn btn-outline btn-sm" disabled={busy}
