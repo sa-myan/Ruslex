@@ -957,6 +957,25 @@ def main() -> None:
         editor.force_login(editor_user)
         editor.get("/api/auth/me")
 
+        # Full OCR pages are reviewer-only and never require changing the
+        # current review cursor. The returned text is the stored page itself.
+        with connections["lexicon"].cursor() as cursor:
+            cursor.execute("SELECT id,markdown FROM pages ORDER BY id LIMIT 1")
+            source_page = cursor.fetchone()
+        if source_page:
+            pid, original_markdown = source_page
+            url = f"/api/textbook-pages/{pid}"
+            check(anonymous.get(url).status_code == 403,
+                  "Full textbook page is unavailable anonymously")
+            result = reviewer.get(url)
+            check(result.status_code == 200
+                  and result.json()["page_id"] == pid
+                  and result.json()["markdown"] == original_markdown,
+                  "Reviewer can inspect the exact stored full OCR page")
+            check(editor.get(url).status_code == 200,
+                  "Editor can inspect full OCR page")
+            check(reviewer.get("/api/textbook-pages/999999999").status_code == 404,
+                  "Missing textbook page returns 404")
         check_permissions(anonymous, reviewer, editor)
         check_bad_input(editor)
         check_existing_tag_reuse(anonymous, editor, connections)
