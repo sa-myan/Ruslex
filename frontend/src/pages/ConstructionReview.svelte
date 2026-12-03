@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { request, mutate } from '../lib/http';
   import { errorMessage } from '../lib/errors';
+  import { navigate } from '../lib/navigation';
   import type { ConstructionReviewNext, Status } from '../lib/types';
 
   type Queue = 'pending' | 'deferred' | 'all';
