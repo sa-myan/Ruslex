@@ -241,7 +241,7 @@
       <p class="text-sm opacity-60">{item.pos} · sense #{item.sense_id} · {item.status}</p>
     </div>
     <button class="btn btn-outline btn-sm"
-      onclick={() => navigate('/word/' + item?.lexeme_id)}>Open full entry</button>
+      onclick={() => window.open('/word/' + item?.lexeme_id, '_blank', 'noopener,noreferrer')}>Open full entry ↗</button>
   </section>
 
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
@@ -259,7 +259,7 @@
           <h5 class="font-medium text-sm mb-2">Textbook evidence</h5>
           {#each item.sources as source, i (i)}
             <div class="mb-2">
-              <p class="text-xs opacity-60">{source.title} · PDF {source.pdf_page}</p>
+              <p class="text-xs opacity-60">{source.title} · PDF {source.pdf_page}{#if source.page_id} · <a class="link link-primary" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>{/if}</p>
               <p class="russian text-sm">{source.context || source.surface}</p>
             </div>
           {/each}
