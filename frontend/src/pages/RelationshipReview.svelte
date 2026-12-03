@@ -8,6 +8,7 @@
     target_meaning: string | null; relation_type: string;
     reason: string; notes: string; review_status: string;
     book_title: string; book_edition: string;
+    source_pages: {page_id: number; pdf_page: number; printed_page: number; title: string; lexeme_id: number; lemma: string; context: string}[];
   };
   type Result = {
     installed: boolean; item: Relation | null; counts: Record<string, number>; total: number;
@@ -101,6 +102,18 @@
         <p class="text-sm opacity-80">{item.source_meaning ?? 'Any meaning'} ↔ {item.target_meaning ?? 'Any meaning'}</p>
       {/if}
       <p class="text-sm">{item.reason}</p>
+      {#if item.source_pages.length}
+        <div>
+          <h4 class="font-semibold mb-2">Textbook evidence</h4>
+          {#each item.source_pages as page (page.page_id + ':' + page.lexeme_id)}
+            <div class="border-t border-base-300 py-2">
+              <small class="opacity-65">{page.lemma} · {page.title} · PDF {page.pdf_page} · printed {page.printed_page}</small>
+              <a class="link link-primary text-xs ml-2" href={`/textbook-page/${page.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>
+              <p class="russian text-sm mt-1">{page.context}</p>
+            </div>
+          {/each}
+        </div>
+      {/if}
       <label class="field w-full">
         <span>Review note (optional)</span>
         <textarea class="textarea textarea-bordered w-full" rows="2" bind:value={note} maxlength="1000"></textarea>
