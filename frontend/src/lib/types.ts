@@ -131,6 +131,7 @@ export interface Source {
   page_id?: number;
   title: string;
   edition?: string;
+  page_id?: number;
   pdf_page: number;
   printed_page: number;
   surface: string;
