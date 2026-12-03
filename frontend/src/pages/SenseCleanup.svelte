@@ -244,6 +244,16 @@
       onclick={() => window.open('/word/' + item?.lexeme_id, '_blank', 'noopener,noreferrer')}>Open full entry ↗</button>
   </section>
 
+  {#if item.status === 'pending' || item.status === 'deferred'}
+    <section class="surface p-4 sm:p-5 mb-4">
+      <label class="field mb-4">
+        <span>Private review note (optional)</span>
+        <textarea class="textarea textarea-bordered w-full" rows="2" maxlength="1000"
+          bind:value={note} placeholder="Reason or source to check"></textarea>
+      </label>
+    </section>
+  {/if}
+
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
     <section class="surface p-4 sm:p-5">
       <p class="kicker">Candidate</p>
@@ -317,11 +327,6 @@
 
   <section class="surface p-4 sm:p-5 mt-4">
     {#if item.status === 'pending' || item.status === 'deferred'}
-      <label class="field mb-4">
-        <span>Private review note (optional)</span>
-        <textarea class="textarea textarea-bordered w-full" rows="2" maxlength="1000"
-          bind:value={note} placeholder="Reason or source to check"></textarea>
-      </label>
       <div class="flex gap-2 flex-wrap">
         <button class="btn btn-primary btn-sm" disabled={busy || selectedTarget === null}
           onclick={() => decide('merge', selectedTarget)}>Merge selected · M</button>
