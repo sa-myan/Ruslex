@@ -88,9 +88,9 @@
       <h3 class="russian text-3xl font-bold">
         {batch.word.lemma} <span class="text-base opacity-50">{batch.word.pos}</span>
       </h3>
-      <button class="link link-primary my-3" onclick={openEntry}>
+      <a class="link link-primary inline-block my-3" href={`/word/${batch.word.id}`} target="_blank" rel="noopener noreferrer">
         Open complete entry ↗
-      </button>
+      </a>
       <div class="flex flex-wrap gap-2 my-5">
         {#each actions as action}
           <button
@@ -104,6 +104,9 @@
       {#each batch.sources as source}
         <div class="border-t border-base-300 py-2">
           <small class="opacity-55">{source.title} · PDF {source.pdf_page}</small>
+          {#if source.page_id}
+            <a class="link link-primary text-xs ml-2" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>
+          {/if}
           <p class="russian">{source.context}</p>
         </div>
       {/each}
