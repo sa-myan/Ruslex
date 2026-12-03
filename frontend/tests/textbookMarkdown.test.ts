@@ -1,0 +1,53 @@
+import { describe, expect, it } from 'vitest';
+import { renderTextbookMarkdown } from '../src/lib/textbookMarkdown';
+
+describe('textbook Markdown', () => {
+  it('renders exercise numbering, vocabulary tables and dialogue lines with their stress marks', () => {
+    const html = renderTextbookMarkdown([
+      '## Урок',
+      '',
+      '7. Прочита́йте **диало́г**.',
+      '8. Найди́те *глаго́л*.',
+      '',
+      '— Где ёж?',
+      '— До́ма.',
+      '',
+      '| Сло́во | Перево́д |',
+      '| --- | --- |',
+      '| ёж | hedgehog |',
+    ].join('\n'));
+
+    expect(html).toContain('<h2>Урок</h2>');
+    expect(html).toContain('<ol start="7">');
+    expect(html).toContain('<li>Прочита́йте <strong>диало́г</strong>.</li>');
+    expect(html).toContain('<em>глаго́л</em>');
+    expect(html).toContain('— Где ёж?<br>\n— До́ма.');
+    expect(html).toContain('<table>');
+    expect(html).toContain('<th>Сло́во</th>');
+    expect(html).toContain('<td>ёж</td>');
+  });
+
+  it('typesets the OCR time notation and display equations while preserving code spans', () => {
+    const html = renderTextbookMarkdown('В 8$^{00}$. `$x$`\n\n$$\nx^2\n$$');
+    expect(html).toContain('<msup>');
+    expect(html).toContain('<mn>00</mn>');
+    expect(html).toContain('display="block"');
+    expect(html).toContain('<code>$x$</code>');
+  });
+
+  it('shows a caption for an unserved OCR image and renders a web image normally', () => {
+    const local = renderTextbookMarkdown('![**План** & <метка>](img-1.jpeg)');
+    expect(local).toContain('Illustration unavailable · План &amp; &lt;метка&gt;');
+    expect(local).not.toContain('<img');
+    expect(renderTextbookMarkdown('![](img-2.jpeg)')).toContain('Illustration unavailable · img-2.jpeg');
+    expect(renderTextbookMarkdown('![План](https://example.org/plan.png)'))
+      .toContain('<img src="https://example.org/plan.png" alt="План"');
+  });
+
+  it('treats source HTML as text and renders ordinary Markdown links', () => {
+    const html = renderTextbookMarkdown('<button>Текст</button> [словарь](https://example.org) [файл](file:///book)');
+    expect(html).toContain('&lt;button&gt;Текст&lt;/button&gt;');
+    expect(html).toContain('<a href="https://example.org">словарь</a>');
+    expect(html).not.toContain('href="file:');
+  });
+});
