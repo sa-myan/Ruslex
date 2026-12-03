@@ -113,6 +113,9 @@
           {item.title} · PDF {item.pdf_page} · printed {item.printed_page} · {item.surface} × {item.count}
         </small>
         {#if item.page_id}<a class="link link-primary text-xs" href={`/textbook-page/${item.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>{/if}
+        {#if item.page_id}
+          <a class="link link-primary text-xs" href={`/textbook-page/${item.page_id}`} target="_blank" rel="noopener noreferrer">Open complete OCR page ↗</a>
+        {/if}
         <p class="russian mt-2">{item.context}</p>
       </div>
     {/each}
