@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { request, mutate } from '../lib/http';
   import { errorMessage } from '../lib/errors';
+  import ReviewActions from '../components/ReviewActions.svelte';
 
   type Analysis = { lemma: string; pos: string; entry_type?: string; known?: boolean };
   type Item = {
@@ -52,7 +53,7 @@
   }
   function skip(): void {
     const id = result?.item?.id;
-    if (!id) return;
+    if (!id || busy) return;
     after = id;
     void load();
   }
@@ -118,6 +119,12 @@
       <p class="text-xs opacity-60">{item.book_title}{item.book_edition ? ` · ${item.book_edition}` : ''}</p>
       <h3 class="russian text-3xl font-bold">{item.surface}</h3>
       {#if item.reason}<p class="text-sm opacity-80">{item.reason}</p>{/if}
+      <ReviewActions subject={item.surface} {busy} actions={item.status === 'needs_review' ? [
+        { label: 'Admit form', key: 'a', variant: 'btn-success',
+          disabled: (!custom && choice === '') || (custom && !manualLemma.trim()), run: () => decide('admit') },
+        { label: 'Exclude OCR', key: 'r', variant: 'btn-error', run: () => decide('exclude') },
+        { label: 'Skip', key: 's', variant: 'btn-ghost', run: skip },
+      ] : [{ label: 'Next', key: 's', run: skip }]} />
       {#if item.status === 'needs_review'}
         <label class="field w-full">
           <span>Reason (optional)</span>
@@ -164,14 +171,8 @@
           </div>
           <p class="text-xs opacity-70">Only use a manual identity when the textbook context confirms it. New words still need vocabulary review.</p>
         {/if}
-        <div class="flex gap-2 flex-wrap">
-          <button class="btn btn-success" disabled={busy || (!custom && choice === '') || (custom && !manualLemma.trim())} onclick={() => decide('admit')}>Admit form</button>
-          <button class="btn btn-error" disabled={busy} onclick={() => decide('exclude')}>Exclude OCR</button>
-          <button class="btn btn-ghost" disabled={busy} onclick={skip}>Skip</button>
-        </div>
       {:else}
         <p class="text-sm opacity-70">Recorded classification: {item.status}</p>
-        <button class="btn btn-ghost" onclick={skip}>Next</button>
       {/if}
     </div>
   {:else if result}

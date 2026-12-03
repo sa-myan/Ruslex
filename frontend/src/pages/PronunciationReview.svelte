@@ -4,6 +4,7 @@
   import { errorMessage } from '../lib/errors';
   import PronunciationEditor from '../components/entry/PronunciationEditor.svelte';
   import type { Entry } from '../lib/types';
+  import ReviewActions from '../components/ReviewActions.svelte';
 
   type Queue = 'pending' | 'deferred' | 'all';
   type Option = {
@@ -27,6 +28,7 @@
   let draftReading = $state('');
   let draftToken = $state(0);
   let busy = $state(false);
+  let editorSaving = $state(false);
   let error = $state('');
   let notice = $state('');
   let seq = 0;
@@ -95,7 +97,7 @@
     void load();
   }
   function next(): void {
-    if (!result?.entry) return;
+    if (!result?.entry || busy || editorSaving) return;
     after = result.entry.id;
     notice = '';
     void load();
@@ -114,7 +116,7 @@
   }
   async function saveDeferral(deferred: boolean): Promise<void> {
     const id = result?.entry?.id;
-    if (!id || busy) return;
+    if (!id || busy || editorSaving) return;
     busy = true;
     error = '';
     try {
@@ -188,6 +190,13 @@
         </div>
         <a class="btn btn-sm btn-outline" href={`/word/${entry.id}`} target="_blank" rel="noopener noreferrer">Complete entry ↗</a>
       </div>
+
+      <ReviewActions subject={entry.stressed_lemma ?? entry.lemma} busy={busy || editorSaving} actions={[
+        result.deferred
+          ? { label: 'Return to pending', key: 'a', run: () => saveDeferral(false) }
+          : { label: 'Defer', key: 'd', run: () => saveDeferral(true) },
+        { label: 'Skip', key: 's', variant: 'btn-ghost', run: next },
+      ]} />
 
       {#if entry.senses.length}
         <div class="mt-4">
@@ -295,21 +304,9 @@
       <div class="mt-5">
         {#key entry.id}
           <PronunciationEditor {entry} {refresh} onSaved={saved}
+            bind:saving={editorSaving}
             suggestedReading={draftReading} suggestionToken={draftToken} />
         {/key}
-      </div>
-      <div class="mt-4 border-t border-base-300 pt-4">
-        <div class="flex flex-wrap gap-2 mt-3">
-          {#if result.deferred}
-            <button class="btn btn-outline btn-sm" disabled={busy}
-              onclick={() => saveDeferral(false)}>Return to pending</button>
-          {:else}
-            <button class="btn btn-outline btn-sm" disabled={busy}
-              onclick={() => saveDeferral(true)}>Defer</button>
-          {/if}
-          <button class="btn btn-primary btn-sm" disabled={busy}
-            onclick={next}>Skip / next</button>
-        </div>
       </div>
     </div>
   {:else if result && !busy}

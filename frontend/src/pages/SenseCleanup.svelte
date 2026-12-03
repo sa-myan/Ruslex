@@ -4,6 +4,7 @@
   import { navigate } from '../lib/navigation';
   import { errorMessage } from '../lib/errors';
   import type { Sense, SenseCleanupResponse } from '../lib/types';
+  import ReviewActions from '../components/ReviewActions.svelte';
 
   type Queue = 'pending' | 'deferred' | 'all' | 'done';
   type Action = 'merge' | 'keep' | 'reject' | 'defer';
@@ -139,27 +140,8 @@
     }
   }
 
-  function onKey(event: KeyboardEvent): void {
-    const target = event.target as HTMLElement | null;
-    if (busy || !item || event.ctrlKey || event.altKey || event.metaKey
-        || target?.closest('input,textarea,select,[contenteditable],button')) return;
-    switch (event.key.toLowerCase()) {
-      case 'k': event.preventDefault(); void decide('keep'); break;
-      case 'm': if (selectedTarget !== null) {
-        event.preventDefault(); void decide('merge', selectedTarget);
-      } break;
-      case 'x': event.preventDefault(); void decide('reject'); break;
-      case 'd': event.preventDefault(); void decide('defer'); break;
-      case 'n': event.preventDefault(); skip(); break;
-      case 'u': if (lastDecisionId) { event.preventDefault(); void undo(); } break;
-    }
-  }
+  onMount(() => { void load(); });
 
-  onMount(() => {
-    void load();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
 </script>
 
 {#snippet evidence(sense: Sense)}
@@ -194,9 +176,9 @@
       <span class="badge badge-ghost">{finished} reviewed</span>
       {#if item}<span class="text-xs opacity-60">Candidate #{item.sense_id}</span>{/if}
     </div>
-    {#if lastDecisionId}
+    {#if lastDecisionId && !item}
       <button class="btn btn-outline btn-sm" disabled={busy}
-        onclick={() => undo()}>↶ Undo last · U</button>
+        onclick={() => undo()}>↶ Undo last</button>
     {/if}
   </div>
   <div class="flex items-end gap-3 flex-wrap">
@@ -220,9 +202,6 @@
       <button class="btn btn-outline btn-sm" disabled={busy || !jumpTerm.trim()}>Find</button>
     </form>
   </div>
-  <p class="text-xs opacity-60">
-    Shortcuts: K keep · M merge selected · X reject · D defer · N skip · U undo.
-  </p>
   {#if notice}<p class="text-success text-sm" role="status">{notice}</p>{/if}
   {#if error}<p class="text-error text-sm" role="alert">{error}</p>{/if}
 </section>
@@ -238,13 +217,29 @@
   <section class="surface p-4 sm:p-5 mb-4 flex flex-wrap items-center justify-between gap-3">
     <div>
       <h3 class="russian text-3xl font-bold">{item.lemma}</h3>
-      <p class="text-sm opacity-60">{item.pos} · sense #{item.sense_id} · {item.status}</p>
+      <p class="text-sm opacity-60">{item.pos} · sense #{item.sense_id} · {item.status}
+        {#if item.merge_target_id} · merged into #{item.merge_target_id}{/if}</p>
     </div>
     <button class="btn btn-outline btn-sm"
       onclick={() => window.open('/word/' + item?.lexeme_id, '_blank', 'noopener,noreferrer')}>Open full entry ↗</button>
   </section>
 
+  <ReviewActions subject={item.lemma} {busy} actions={item.status === 'pending' || item.status === 'deferred' ? [
+    { label: 'Keep separate', key: 'a', aliases: ['k'], variant: 'btn-success', run: () => decide('keep') },
+    { label: 'Reject', key: 'r', aliases: ['x'], variant: 'btn-error', run: () => decide('reject') },
+    { label: 'Defer', key: 'd', run: () => decide('defer') },
+    { label: 'Skip', key: 's', aliases: ['n'], variant: 'btn-ghost', run: skip },
+    { label: 'Merge selected', key: 'm', variant: 'btn-primary', disabled: selectedTarget === null,
+      run: () => decide('merge', selectedTarget) },
+    ...(lastDecisionId ? [{ label: 'Undo last', key: 'u', run: () => undo() }] : []),
+  ] : [
+    { label: 'Undo this decision', key: 'u', run: () => undo(item.sense_id) },
+    { label: 'Next', key: 's', aliases: ['n'], run: skip },
+  ]} />
+
   {#if item.status === 'pending' || item.status === 'deferred'}
+    <p class="text-xs opacity-60 mb-4">Merge copies unique examples, patterns and tags;
+      the original sense remains inactive, not deleted. Reject is also non-destructive.</p>
     <section class="surface p-4 sm:p-5 mb-4">
       <label class="field mb-4">
         <span>Private review note (optional)</span>
@@ -325,32 +320,7 @@
     </section>
   </div>
 
-  <section class="surface p-4 sm:p-5 mt-4">
-    {#if item.status === 'pending' || item.status === 'deferred'}
-      <div class="flex gap-2 flex-wrap">
-        <button class="btn btn-primary btn-sm" disabled={busy || selectedTarget === null}
-          onclick={() => decide('merge', selectedTarget)}>Merge selected · M</button>
-        <button class="btn btn-success btn-sm" disabled={busy}
-          onclick={() => decide('keep')}>Keep separate · K</button>
-        <button class="btn btn-outline btn-error btn-sm" disabled={busy}
-          onclick={() => decide('reject')}>Reject · X</button>
-        <button class="btn btn-outline btn-sm" disabled={busy}
-          onclick={() => decide('defer')}>Defer · D</button>
-        <button class="btn btn-ghost btn-sm" disabled={busy}
-          onclick={skip}>Skip / next · N</button>
-      </div>
-      <p class="text-xs opacity-60 mt-3">Merge copies unique examples, patterns and tags;
-        the original sense remains inactive, not deleted. Reject is also non-destructive.</p>
-    {:else}
-      <p class="mb-3">Reviewed: <strong>{item.status}</strong>
-        {#if item.merge_target_id} · merged into #{item.merge_target_id}{/if}</p>
-      <div class="flex gap-2 flex-wrap">
-        <button class="btn btn-outline btn-sm" disabled={busy}
-          onclick={() => undo(item.sense_id)}>Undo this decision</button>
-        <button class="btn btn-ghost btn-sm" disabled={busy} onclick={skip}>Next</button>
-      </div>
-    {/if}
-  </section>
+
 {:else if result && !busy}
   <section class="surface p-8 text-center">
     <p class="font-semibold">No candidates remain in this queue.</p>

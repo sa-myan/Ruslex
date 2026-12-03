@@ -4,8 +4,8 @@
   import { reviewMode } from '../lib/session';
   import { errorMessage } from '../lib/errors';
   import type { ReviewNext, Status } from '../lib/types';
+  import ReviewActions from '../components/ReviewActions.svelte';
 
-  const actions: Status[] = ['kept', 'followup', 'hidden', 'unreviewed'];
   const filters = ['unreviewed', 'followup', 'kept', 'hidden', 'all'];
 
   let filter = $state('unreviewed');
@@ -55,7 +55,7 @@
 
   function skip(): void {
     const wordId = batch?.word?.id;
-    if (!wordId) return;
+    if (!wordId || busy) return;
     after = wordId;
     void load();
   }
@@ -85,16 +85,13 @@
       <a class="link link-primary inline-block my-3" href={`/word/${batch.word.id}`} target="_blank" rel="noopener noreferrer">
         Open complete entry ↗
       </a>
-      <div class="flex flex-wrap gap-2 my-5">
-        {#each actions as action}
-          <button
-            class={`btn ${action === 'kept' ? 'btn-success' : action === 'hidden' ? 'btn-error' : 'btn-outline'}`}
-            disabled={busy}
-            onclick={() => choose(action)}
-          >{action}</button>
-        {/each}
-        <button class="btn btn-ghost" disabled={busy} onclick={skip}>Skip →</button>
-      </div>
+      <ReviewActions subject={batch.word.lemma} {busy} actions={[
+        { label: 'Approve', key: 'a', variant: 'btn-success', run: () => choose('kept') },
+        { label: 'Reject', key: 'r', variant: 'btn-error', run: () => choose('hidden') },
+        { label: 'Defer', key: 'd', run: () => choose('followup') },
+        { label: 'Skip', key: 's', variant: 'btn-ghost', run: skip },
+        { label: 'Reset to unreviewed', run: () => choose('unreviewed') },
+      ]} />
       {#each batch.sources as source}
         <div class="border-t border-base-300 py-2">
           <small class="opacity-55">{source.title} · PDF {source.pdf_page}</small>

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { request, mutate } from '../lib/http';
   import { errorMessage } from '../lib/errors';
+  import ReviewActions from '../components/ReviewActions.svelte';
   type Relation = {
     id: number; source_lexeme_id: number; target_lexeme_id: number;
     source_lemma: string; target_lemma: string; source_meaning: string | null;
@@ -53,7 +54,7 @@
     } catch (err) { error = errorMessage(err); busy = false; }
   }
   function skip(): void {
-    if (!result?.item) return;
+    if (!result?.item || busy) return;
     after = result.item.id;
     void load();
   }
@@ -102,6 +103,17 @@
         <p class="text-sm opacity-80">{item.source_meaning ?? 'Any meaning'} ↔ {item.target_meaning ?? 'Any meaning'}</p>
       {/if}
       <p class="text-sm">{item.reason}</p>
+      {#if item.review_status === 'pending' || item.review_status === 'deferred'}
+        <ReviewActions subject={`${item.source_lemma} → ${item.target_lemma}`} {busy} actions={[
+          { label: 'Approve', key: 'a', variant: 'btn-success', run: () => decide('approve') },
+          { label: 'Reject', key: 'r', variant: 'btn-error', run: () => decide('reject') },
+          { label: 'Defer', key: 'd', run: () => decide('defer') },
+          { label: 'Skip', key: 's', variant: 'btn-ghost', run: skip },
+        ]} />
+      {:else}
+        <ReviewActions subject={`Decision recorded · ${item.review_status}`} {busy}
+          actions={[{ label: 'Next', key: 's', run: skip }]} />
+      {/if}
       <label class="field w-full">
         <span>Review note (optional)</span>
         <textarea class="textarea textarea-bordered w-full" rows="2" bind:value={note} maxlength="1000"></textarea>
@@ -117,17 +129,6 @@
             </div>
           {/each}
         </div>
-      {/if}
-      {#if item.review_status === 'pending' || item.review_status === 'deferred'}
-        <div class="flex flex-wrap gap-2">
-          <button class="btn btn-success" disabled={busy} onclick={() => decide('approve')}>Approve</button>
-          <button class="btn btn-error" disabled={busy} onclick={() => decide('reject')}>Reject</button>
-          <button class="btn btn-outline" disabled={busy} onclick={() => decide('defer')}>Defer</button>
-          <button class="btn btn-ghost" disabled={busy} onclick={skip}>Skip</button>
-        </div>
-      {:else}
-        <p class="text-sm opacity-70">Decision recorded: {item.review_status}.</p>
-        <button class="btn btn-ghost" onclick={skip}>Next</button>
       {/if}
     </div>
   {:else if result}
