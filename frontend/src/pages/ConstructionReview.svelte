@@ -2,7 +2,6 @@
   import { onMount } from 'svelte';
   import { request, mutate } from '../lib/http';
   import { errorMessage } from '../lib/errors';
-  import { navigate } from '../lib/navigation';
   import type { ConstructionReviewNext, Status } from '../lib/types';
 
   type Queue = 'pending' | 'deferred' | 'all';
@@ -122,14 +121,12 @@
           {#each item.sources as source}
             <div class="border-t border-base-300 py-2">
               <small class="opacity-65">{source.title} · PDF {source.pdf_page} · printed {source.printed_page}</small>
+              <a class="link link-primary text-xs ml-2" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>
               <p class="russian">{source.surface}</p>
             </div>
           {/each}
           {#each item.expressions as expression}
-            <button class="link link-primary block text-sm my-2"
-              onclick={() => navigate(`/word/${expression.id}`)}>
-              Related expression: {expression.lemma}
-            </button>
+            <a class="link link-primary block text-sm my-2" href={`/word/${expression.id}`} target="_blank" rel="noopener noreferrer">Related expression: {expression.lemma} ↗</a>
           {/each}
         </div>
       {/if}
