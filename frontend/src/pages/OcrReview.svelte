@@ -7,7 +7,7 @@
   type Item = {
     id: number; surface: string; status: string; reason: string;
     book_title: string; book_edition: string; analyses: Analysis[];
-    evidence: { pdf_page: number; printed_page: number; context: string }[];
+    evidence: { page_id: number; pdf_page: number; printed_page: number; context: string }[];
   };
   type Result = { item: Item | null; total: number; counts: Record<string, number> };
   let queue = $state<'pending' | 'done'>('pending');
@@ -120,7 +120,7 @@
       {#if item.reason}<p class="text-sm opacity-80">{item.reason}</p>{/if}
       {#each item.evidence as source}
         <div class="border-t border-base-300 py-2">
-          <p class="text-xs opacity-60">PDF {source.pdf_page} · Printed {source.printed_page}</p>
+          <p class="text-xs opacity-60">PDF {source.pdf_page} · Printed {source.printed_page} · <a class="link link-primary" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a></p>
           <p class="russian">{source.context}</p>
         </div>
       {/each}
