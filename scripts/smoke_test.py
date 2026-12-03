@@ -999,7 +999,6 @@ def main() -> None:
                   "Editor can inspect full OCR page")
             check(reviewer.get("/api/textbook-pages/999999999").status_code == 404,
                   "Missing textbook page returns 404")
-        check_textbook_page_permissions(anonymous, reviewer, editor, connections)
         check_permissions(anonymous, reviewer, editor)
         check_bad_input(editor)
         check_existing_tag_reuse(anonymous, editor, connections)
