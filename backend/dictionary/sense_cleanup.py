@@ -72,7 +72,7 @@ def _detail(item_id: int) -> dict:
     ]
     source_id = item["source_lexeme_id"] or item["lexeme_id"]
     evidence = legacy_rows(
-        """SELECT b.title,p.pdf_page,p.printed_page,lp.surface,lp.context
+        """SELECT p.id AS page_id,b.title,p.pdf_page,p.printed_page,lp.surface,lp.context
            FROM lexeme_pages lp JOIN pages p ON p.id=lp.page_id
            JOIN books b ON b.id=p.book_id WHERE lp.lexeme_id=%s
            ORDER BY lp.count DESC,p.id LIMIT 4""",
