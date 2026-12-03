@@ -52,6 +52,7 @@ urlpatterns = [
     path("api/pronunciation-review/<int:word_id>/defer", dictionary.pronunciation_review_defer),
     path("api/stats", dictionary.stats),
     path("api/books", dictionary.books),
+    path("api/books/<int:book_id>/pages", dictionary.book_pages),
     path("api/constructions", dictionary.construction_list),
     path("api/construction-review/next", dictionary.construction_review_next),
     path("api/constructions/<int:construction_id>/status", dictionary.construction_status),

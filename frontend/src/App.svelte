@@ -11,6 +11,7 @@
   import Entry from './pages/Entry.svelte';
   import References from './pages/References.svelte';
   import TextbookPage from './pages/TextbookPage.svelte';
+  import Books from './pages/Books.svelte';
   import Stats from './pages/Stats.svelte';
   import Review from './pages/Review.svelte';
   import ReviewInbox from './pages/ReviewInbox.svelte';
@@ -32,6 +33,7 @@
   let path = $derived($currentPath);
   let wordMatch = $derived(path.match(/^\/word\/(\d+)(\/references)?$/));
   let textbookPageMatch = $derived(path.match(/^\/textbook-page\/(\d+)$/));
+  let bookMatch = $derived(path.match(/^\/books\/(\d+)$/));
   $effect(() => {
     document.body.classList.toggle('ruslex-drawer-open', menuOpen && !desktopSidebar);
   });
@@ -179,6 +181,10 @@
         <Search />
       {:else if textbookPageMatch}
         {#key textbookPageMatch[1]}<TextbookPage pageId={Number(textbookPageMatch[1])} />{/key}
+      {:else if path === '/books'}
+        <Books />
+      {:else if bookMatch}
+        {#key bookMatch[1]}<TextbookPage bookId={Number(bookMatch[1])} />{/key}
       {:else if wordMatch && wordMatch[2]}
         {#key wordMatch[1]}<References wordId={Number(wordMatch[1])} />{/key}
       {:else if wordMatch}

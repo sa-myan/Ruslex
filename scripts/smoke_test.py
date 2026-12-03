@@ -84,6 +84,52 @@ def check_textbook_page_permissions(anonymous, reviewer, editor, connections) ->
           "Missing textbook page does not fall back to another page")
 
 
+def check_book_reader(anonymous, reviewer, editor, connections) -> None:
+    """Exercise sparse PDF numbering, book boundaries and protected page indexes."""
+    with connections["lexicon"].cursor() as cursor:
+        cursor.execute("INSERT INTO books(title,edition) VALUES('Reader smoke','test')")
+        book_id = cursor.lastrowid
+        cursor.execute("INSERT INTO books(title,edition) VALUES('Empty reader smoke','test')")
+        empty_id = cursor.lastrowid
+        for pdf_page in (9, 2, 5):
+            cursor.execute(
+                """INSERT INTO pages(book_id,pdf_page,printed_page,markdown,source)
+                   VALUES(%s,%s,%s,'Reader test','smoke')""",
+                [book_id, pdf_page, pdf_page - 2],
+            )
+        cursor.execute(
+            """SELECT id AS page_id,pdf_page,printed_page FROM pages
+               WHERE book_id=%s ORDER BY pdf_page,id""", [book_id],
+        )
+        expected = [dict(zip(("page_id", "pdf_page", "printed_page"), row))
+                    for row in cursor.fetchall()]
+    try:
+        path = f"/api/books/{book_id}/pages"
+        check(anonymous.get(path).status_code == 403,
+              "Anonymous visitors cannot browse full book page indexes")
+        result = reviewer.get(path)
+        check(result.status_code == 200 and result.json()["pages"] == expected,
+              "Book reader returns only this book's pages in PDF order, including gaps")
+        check([page["pdf_page"] for page in result.json()["pages"]] == [2, 5, 9],
+              "Book order follows PDF numbering rather than page IDs")
+        check(editor.get(path).json()["id"] == book_id,
+              "Editor can browse a book without changing its identity")
+        check(reviewer.get(f"/api/books/{empty_id}/pages").json()["pages"] == [],
+              "Existing empty books have an empty page list")
+        check(reviewer.get("/api/books/999999999/pages").status_code == 404,
+              "Missing books return 404")
+        check(reviewer.post(path).status_code in (403, 405),
+              "Book page indexes reject writes")
+        for page in expected:
+            detail = reviewer.get(f"/api/textbook-pages/{page['page_id']}").json()
+            check(detail["book_id"] == book_id and detail["pdf_page"] == page["pdf_page"],
+                  "Every book navigation target opens the matching stored page")
+    finally:
+        with connections["lexicon"].cursor() as cursor:
+            cursor.execute("DELETE FROM pages WHERE book_id=%s", [book_id])
+            cursor.execute("DELETE FROM books WHERE id IN (%s,%s)", [book_id, empty_id])
+
+
 def check_public_search(anonymous, queries, connections) -> None:
     from django.http import QueryDict
 
@@ -981,6 +1027,7 @@ def main() -> None:
         editor.get("/api/auth/me")
 
         check_textbook_page_permissions(anonymous, reviewer, editor, connections)
+        check_book_reader(anonymous, reviewer, editor, connections)
         check_permissions(anonymous, reviewer, editor)
         check_bad_input(editor)
         check_existing_tag_reuse(anonymous, editor, connections)

@@ -2,9 +2,11 @@
   import { onMount } from 'svelte';
   import { request } from '../lib/http';
   import { errorMessage } from '../lib/errors';
+  import BookNavigation from '../components/BookNavigation.svelte';
+  import type { BookContents } from '../lib/types';
 
-  interface Props { pageId: number }
-  let { pageId }: Props = $props();
+  interface Props { pageId?: number; bookId?: number }
+  let { pageId, bookId }: Props = $props();
 
   type TextbookPage = {
     page_id: number; book_id: number; title: string; edition: string;
@@ -12,16 +14,23 @@
   };
 
   let page = $state<TextbookPage | null>(null);
+  let book = $state<BookContents | null>(null);
   let pageHtml = $state('');
   let busy = $state(true);
   let error = $state('');
 
   onMount(async () => {
     try {
+      if (bookId !== undefined) {
+        book = await request<BookContents>(`/api/books/${bookId}/pages`);
+        if (!book.pages.length) return;
+      }
+      const firstPageId = pageId ?? book!.pages[0].page_id;
       const [value, { renderTextbookMarkdown }] = await Promise.all([
-        request<TextbookPage>(`/api/textbook-pages/${pageId}`),
+        request<TextbookPage>(`/api/textbook-pages/${firstPageId}`),
         import('../lib/textbookMarkdown'),
       ]);
+      book ??= await request<BookContents>(`/api/books/${value.book_id}/pages`);
       pageHtml = renderTextbookMarkdown(value.markdown);
       page = value;
     } catch (reason) {
@@ -33,35 +42,32 @@
 </script>
 
 <svelte:head>
-  <title>{page ? `${page.title} · PDF ${page.pdf_page} | Ruslex` : 'Textbook page | Ruslex'}</title>
+  <title>{page ? `${page.title} · PDF ${page.pdf_page} | Ruslex` : 'Book reader | Ruslex'}</title>
 </svelte:head>
 
 <div class="mb-5">
-  <p class="kicker">Source text · read-only</p>
-  <h2 class="text-2xl font-bold">Textbook page</h2>
-  <p class="text-sm opacity-65 mt-2">
-    Opened separately so your review stays at the same item. Use your browser's Find
-    command to locate the word in the complete OCR text.
-  </p>
+  <a class="link link-primary text-sm" href="/books">← Books</a>
 </div>
 
 {#if busy}
   <div class="loading loading-spinner" aria-label="Loading textbook page"></div>
 {:else if error}
   <div class="alert alert-error" role="alert">{error}</div>
-{:else if page}
+{:else if page && book}
+  <div class="mb-5"><BookNavigation pages={book.pages} pageId={page.page_id} /></div>
   <section class="surface p-5">
-    <h3 class="text-xl font-semibold">{page.title}{page.edition ? ` · ${page.edition}` : ''}</h3>
+    <h2 lang="ru" class="text-xl font-semibold">{page.title}{page.edition ? ` · ${page.edition}` : ''}</h2>
     <p class="text-sm opacity-70 mt-1">
       PDF page {page.pdf_page} · Printed page {page.printed_page}
-    </p>
-    <p class="text-xs opacity-60 mt-2">
-      This is the stored OCR transcription, not an image of the original printed PDF.
     </p>
     <article lang="ru" class="textbook-markdown russian border-t border-base-300 mt-5 pt-5 break-words leading-relaxed">
       {@html pageHtml}
     </article>
   </section>
+  <div class="mt-5"><BookNavigation pages={book.pages} pageId={page.page_id} /></div>
+{:else if book}
+  <h2 lang="ru" class="text-xl font-semibold">{book.title}</h2>
+  <p class="surface p-5 mt-5">This book has no imported pages yet.</p>
 {/if}
 
 <style>

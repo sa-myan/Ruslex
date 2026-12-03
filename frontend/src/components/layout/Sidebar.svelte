@@ -42,6 +42,9 @@
 
   <nav class="p-3 space-y-1" aria-label="Dictionary pages">
     <NavLink href="/" title="Dictionary" symbol="⌕" onNavigate={onClose} />
+    {#if $user?.can_review}
+      <NavLink href="/books" title="Books" symbol="▥" onNavigate={onClose} />
+    {/if}
     <NavLink href="/stats" title="Statistics" symbol="▤" onNavigate={onClose} />
     <NavLink href="/constructions" title="Constructions" symbol="◇" onNavigate={onClose} />
     {#if $reviewMode || $editMode}

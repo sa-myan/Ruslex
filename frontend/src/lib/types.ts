@@ -26,6 +26,19 @@ export interface Book {
   page_count: number;
 }
 
+export interface BookPage {
+  page_id: number;
+  pdf_page: number;
+  printed_page: number;
+}
+
+export interface BookContents {
+  id: number;
+  title: string;
+  edition: string;
+  pages: BookPage[];
+}
+
 export interface POS {
   code: string;
   label: string;

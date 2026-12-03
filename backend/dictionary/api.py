@@ -189,6 +189,15 @@ def _public_entry_allowed(request, word_id: int) -> bool:
 
 @api_errors
 @require_http_methods(["GET"])
+def book_pages(request, book_id: int):
+    denied = require(request, "review")
+    if denied is not None:
+        return denied
+    return respond(source_pages.book(book_id))
+
+
+@api_errors
+@require_http_methods(["GET"])
 def textbook_page(request, page_id: int):
     denied = require(request, "review")
     if denied is not None:
