@@ -102,6 +102,10 @@
         <p class="text-sm opacity-80">{item.source_meaning ?? 'Any meaning'} ↔ {item.target_meaning ?? 'Any meaning'}</p>
       {/if}
       <p class="text-sm">{item.reason}</p>
+      <label class="field w-full">
+        <span>Review note (optional)</span>
+        <textarea class="textarea textarea-bordered w-full" rows="2" bind:value={note} maxlength="1000"></textarea>
+      </label>
       {#if item.source_pages.length}
         <div>
           <h4 class="font-semibold mb-2">Textbook evidence</h4>
@@ -114,10 +118,6 @@
           {/each}
         </div>
       {/if}
-      <label class="field w-full">
-        <span>Review note (optional)</span>
-        <textarea class="textarea textarea-bordered w-full" rows="2" bind:value={note} maxlength="1000"></textarea>
-      </label>
       {#if item.review_status === 'pending' || item.review_status === 'deferred'}
         <div class="flex flex-wrap gap-2">
           <button class="btn btn-success" disabled={busy} onclick={() => decide('approve')}>Approve</button>
