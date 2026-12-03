@@ -118,6 +118,12 @@
       <p class="text-xs opacity-60">{item.book_title}{item.book_edition ? ` · ${item.book_edition}` : ''}</p>
       <h3 class="russian text-3xl font-bold">{item.surface}</h3>
       {#if item.reason}<p class="text-sm opacity-80">{item.reason}</p>{/if}
+      {#if item.status === 'needs_review'}
+        <label class="field w-full">
+          <span>Reason (optional)</span>
+          <textarea class="textarea textarea-bordered w-full" rows="2" maxlength="1000" bind:value={note}></textarea>
+        </label>
+      {/if}
       {#each item.evidence as source}
         <div class="border-t border-base-300 py-2">
           <p class="text-xs opacity-60">PDF {source.pdf_page} · Printed {source.printed_page} · <a class="link link-primary" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a></p>
@@ -158,10 +164,6 @@
           </div>
           <p class="text-xs opacity-70">Only use a manual identity when the textbook context confirms it. New words still need vocabulary review.</p>
         {/if}
-        <label class="field w-full">
-          <span>Reason (optional)</span>
-          <textarea class="textarea textarea-bordered w-full" rows="2" maxlength="1000" bind:value={note}></textarea>
-        </label>
         <div class="flex gap-2 flex-wrap">
           <button class="btn btn-success" disabled={busy || (!custom && choice === '') || (custom && !manualLemma.trim())} onclick={() => decide('admit')}>Admit form</button>
           <button class="btn btn-error" disabled={busy} onclick={() => decide('exclude')}>Exclude OCR</button>
