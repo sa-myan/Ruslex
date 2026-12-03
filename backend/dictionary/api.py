@@ -16,7 +16,7 @@ from django.views.decorators.http import require_http_methods
 
 from accounts.api import has_edit, has_review
 
-from . import queries, services, pronunciation, pronunciation_review, constructions, sense_cleanup, relationship_review, review_hub, ocr_review
+from . import queries, services, pronunciation, pronunciation_review, constructions, sense_cleanup, relationship_review, review_hub, ocr_review, source_pages
 from .catalog import ANIMACIES, ASPECTS, PARTS_OF_SPEECH, RELATIONS
 
 
@@ -185,6 +185,15 @@ def _public_entry_allowed(request, word_id: int) -> bool:
     if has_review(request.user):
         return True
     return queries.detail(word_id)["human_status"] != "hidden"
+
+
+@api_errors
+@require_http_methods(["GET"])
+def textbook_page(request, page_id: int):
+    denied = require(request, "review")
+    if denied is not None:
+        return denied
+    return respond(source_pages.get(page_id))
 
 
 @api_errors
