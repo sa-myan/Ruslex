@@ -45,7 +45,7 @@ def next_review(queue: str = "pending", after: int = 0) -> dict:
     if item:
         item["analyses"] = json.loads(item.pop("analyses_json"))
         pages = legacy_rows(
-            """SELECT p.pdf_page,p.printed_page,sp.context
+            """SELECT p.id AS page_id,p.pdf_page,p.printed_page,sp.context
                FROM surface_pages sp JOIN pages p ON p.id=sp.page_id
                WHERE p.book_id=%s AND sp.surface=%s
                ORDER BY p.pdf_page LIMIT 3""",
