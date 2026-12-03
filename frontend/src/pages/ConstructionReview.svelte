@@ -116,6 +116,12 @@
           {/each}
         </div>
       {/if}
+      <label class="field">
+        <span>Review note (optional)</span>
+        <textarea class="textarea textarea-bordered w-full" rows="2"
+          maxlength="1000" bind:value={note}
+          placeholder="e.g. ordinary expression, check the full page, duplicate pattern"></textarea>
+      </label>
       {#if item.sources.length || item.expressions.length}
         <div>
           <h4 class="font-semibold mb-2">Original evidence</h4>
@@ -131,12 +137,6 @@
           {/each}
         </div>
       {/if}
-      <label class="field">
-        <span>Review note (optional)</span>
-        <textarea class="textarea textarea-bordered w-full" rows="2"
-          maxlength="1000" bind:value={note}
-          placeholder="e.g. ordinary expression, check the full page, duplicate pattern"></textarea>
-      </label>
       <div class="flex flex-wrap gap-2 pt-2">
         <button class="btn btn-success btn-sm" disabled={busy}
           onclick={() => decide('kept')}>Keep</button>
