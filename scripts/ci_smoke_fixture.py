@@ -39,6 +39,13 @@ def create_fixture(db_path: Path, backups: Path) -> None:
             "INSERT INTO senses(id,lexeme_id,meaning) VALUES(?,?,?)",
             [(1, 1, "to read"), (2, 2, "secret"), (3, 3, "book")],
         )
+        # Provide a real, self-contained textbook page for the protected
+        # full-page reviewer API tests.
+        db.execute("INSERT INTO books(id,title,edition) VALUES(1,'Fixture Textbook','')")
+        db.execute(
+            "INSERT INTO pages(id,book_id,pdf_page,printed_page,markdown,source) "
+            "VALUES(1,1,3,2,'Читать книгу.\\nВторая строка.','fixture')"
+        )
         db.execute("INSERT INTO tags(name,category) VALUES('vocabulary','semantic')")
         db.commit()
 
