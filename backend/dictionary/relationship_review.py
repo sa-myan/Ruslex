@@ -56,7 +56,21 @@ def next_review(queue: str = "pending", after: int = 0) -> dict:
                        [*valid, after])
     if not rows:
         rows = legacy_rows(sql + " ORDER BY r.id LIMIT 1", list(valid))
-    return {"installed": True, "item": rows[0] if rows else None,
+    item = rows[0] if rows else None
+    if item:
+        item["source_pages"] = legacy_rows(
+            """SELECT p.id AS page_id,p.pdf_page,p.printed_page,b.title,
+                      l.id AS lexeme_id,l.lemma,lp.context
+               FROM relationship_review_items r
+               JOIN lexemes l ON l.id IN (r.source_lexeme_id,r.target_lexeme_id)
+               JOIN lexeme_pages lp ON lp.lexeme_id=l.id
+               JOIN pages p ON p.id=lp.page_id AND p.book_id=r.book_id
+               JOIN books b ON b.id=p.book_id
+               WHERE r.id=%s
+               ORDER BY lp.count DESC,p.pdf_page,l.id LIMIT 6""",
+            [item["id"]],
+        )
+    return {"installed": True, "item": item,
             "counts": totals, "total": sum(totals.get(x, 0) for x in valid)}
 
 
