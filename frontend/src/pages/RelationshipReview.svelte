@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { request, mutate } from '../lib/http';
-  import { navigate } from '../lib/navigation';
   import { errorMessage } from '../lib/errors';
   type Relation = {
     id: number; source_lexeme_id: number; target_lexeme_id: number;
@@ -94,9 +93,9 @@
     <div class="mt-5 space-y-4">
       <div class="text-xs opacity-60">{item.book_title} · {item.relation_type}</div>
       <div class="flex gap-3 items-center flex-wrap">
-        <button class="link link-primary russian text-xl" onclick={() => navigate(`/word/${item.source_lexeme_id}`)}>{item.source_lemma}</button>
+        <a class="link link-primary russian text-xl" href={`/word/${item.source_lexeme_id}`} target="_blank" rel="noopener noreferrer">{item.source_lemma} ↗</a>
         <span class="opacity-60">→</span>
-        <button class="link link-primary russian text-xl" onclick={() => navigate(`/word/${item.target_lexeme_id}`)}>{item.target_lemma}</button>
+        <a class="link link-primary russian text-xl" href={`/word/${item.target_lexeme_id}`} target="_blank" rel="noopener noreferrer">{item.target_lemma} ↗</a>
       </div>
       {#if item.source_meaning || item.target_meaning}
         <p class="text-sm opacity-80">{item.source_meaning ?? 'Any meaning'} ↔ {item.target_meaning ?? 'Any meaning'}</p>
