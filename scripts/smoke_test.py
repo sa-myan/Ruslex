@@ -82,6 +82,27 @@ def check_textbook_page_view(anonymous, reviewer, editor, connections) -> None:
           "Source page API rejects modifications")
 
 
+def check_textbook_page_permissions(anonymous, reviewer, editor, connections) -> None:
+    """Full OCR pages must be available only to authenticated reviewers."""
+    with connections["lexicon"].cursor() as cursor:
+        cursor.execute("SELECT id,markdown,pdf_page,printed_page FROM pages ORDER BY id LIMIT 1")
+        item = cursor.fetchone()
+    check(item is not None, "Test dictionary includes a source textbook page")
+    page_id, markdown, pdf_page, printed_page = item
+    address = f"/api/textbook-pages/{page_id}"
+    check(anonymous.get(address).status_code == 403,
+          "Full textbook OCR cannot be read anonymously")
+    check(reviewer.get(address).status_code == 200,
+          "Reviewer can read full textbook page")
+    answer = editor.get(address)
+    check(answer.status_code == 200 and answer.json()["markdown"] == markdown
+          and answer.json()["pdf_page"] == pdf_page
+          and answer.json()["printed_page"] == printed_page,
+          "Editor sees exact stored OCR text and page labels")
+    check(editor.get("/api/textbook-pages/999999999").status_code == 404,
+          "Missing textbook page does not fall back to another page")
+
+
 def check_public_search(anonymous, queries, connections) -> None:
     from django.http import QueryDict
 
@@ -997,6 +1018,7 @@ def main() -> None:
                   "Editor can inspect full OCR page")
             check(reviewer.get("/api/textbook-pages/999999999").status_code == 404,
                   "Missing textbook page returns 404")
+        check_textbook_page_permissions(anonymous, reviewer, editor, connections)
         check_permissions(anonymous, reviewer, editor)
         check_textbook_page_view(anonymous, reviewer, editor, connections)
         check_bad_input(editor)
