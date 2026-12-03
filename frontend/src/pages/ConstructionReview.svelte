@@ -122,6 +122,7 @@
             <div class="border-t border-base-300 py-2">
               <small class="opacity-65">{source.title} · PDF {source.pdf_page} · printed {source.printed_page}</small>
               <a class="link link-primary text-xs ml-2" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>
+              <a class="link link-primary text-xs ml-2" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>
               <p class="russian">{source.surface}</p>
             </div>
           {/each}
