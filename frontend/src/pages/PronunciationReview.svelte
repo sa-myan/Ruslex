@@ -203,6 +203,9 @@
           {#each entry.sources.slice(0, 3) as source, index (index)}
             <div class="border-t border-base-300 py-2">
               <small class="opacity-60">{source.title} · PDF {source.pdf_page}</small>
+              {#if source.page_id}
+                <a class="link link-primary text-xs ml-2" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>
+              {/if}
               {#if source.page_id}<a class="link link-primary text-xs ml-2" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>{/if}
               {#if source.page_id}<a class="link link-primary text-xs ml-2" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>{/if}
 
