@@ -41,6 +41,7 @@ urlpatterns = [
     path("api/lexemes/<int:word_id>/records/<str:table>/<int:record_id>/active", dictionary.activation),
     path("api/lexemes/<int:word_id>/references", dictionary.refs),
     path("api/lexemes/<int:word_id>/reference-pages", dictionary.ref_pages),
+    path("api/textbook-pages/<int:page_id>", dictionary.textbook_page),
     path("api/review/next", dictionary.next_review),
     path("api/review/inbox", dictionary.review_inbox),
     path("api/ocr-review/next", dictionary.ocr_review_next),
