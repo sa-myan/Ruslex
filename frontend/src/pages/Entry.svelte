@@ -333,6 +333,9 @@
         <div class="py-2 border-b border-base-300">
           <div class="text-xs opacity-60">
             {source.title} · PDF {source.pdf_page} · printed {source.printed_page} · {source.surface}
+            {#if source.page_id}
+              · <a class="link link-primary" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>
+            {/if}
           </div>
           <p class="russian text-sm mt-1">{source.context}</p>
         </div>
