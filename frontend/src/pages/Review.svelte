@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { mutate, request } from '../lib/http';
-  import { navigate } from '../lib/navigation';
   import { reviewMode } from '../lib/session';
   import { errorMessage } from '../lib/errors';
   import type { ReviewNext, Status } from '../lib/types';
@@ -54,11 +53,6 @@
     }
   }
 
-  function openEntry(): void {
-    const wordId = batch?.word?.id;
-    if (wordId) navigate(`/word/${wordId}`);
-  }
-
   function skip(): void {
     const wordId = batch?.word?.id;
     if (!wordId) return;
@@ -104,6 +98,7 @@
       {#each batch.sources as source}
         <div class="border-t border-base-300 py-2">
           <small class="opacity-55">{source.title} · PDF {source.pdf_page}</small>
+          {#if source.page_id}<a class="link link-primary text-xs ml-2" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>{/if}
           {#if source.page_id}
             <a class="link link-primary text-xs ml-2" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>
           {/if}
