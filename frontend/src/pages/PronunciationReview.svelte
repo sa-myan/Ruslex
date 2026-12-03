@@ -187,8 +187,7 @@
           <h3 class="russian text-3xl font-bold">{entry.stressed_lemma ?? entry.lemma}</h3>
           <p class="text-sm opacity-60">{entry.pos} · {entry.entry_type} · #{entry.id}</p>
         </div>
-        <button type="button" class="btn btn-sm btn-outline"
-          onclick={() => navigate(`/word/${entry.id}`)}>Complete entry</button>
+        <a class="btn btn-sm btn-outline" href={`/word/${entry.id}`} target="_blank" rel="noopener noreferrer">Complete entry ↗</a>
       </div>
 
       {#if entry.senses.length}
@@ -205,6 +204,7 @@
           {#each entry.sources.slice(0, 3) as source, index (index)}
             <div class="border-t border-base-300 py-2">
               <small class="opacity-60">{source.title} · PDF {source.pdf_page}</small>
+              {#if source.page_id}<a class="link link-primary text-xs ml-2" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>{/if}
               <p class="russian text-sm mt-1">{source.context}</p>
             </div>
           {/each}
