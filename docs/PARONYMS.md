@@ -1,0 +1,91 @@
+# Paronym review
+
+Paronyms are available in the relationship editor and in the review inbox.
+A whole-dictionary audit checks each stored `word` entry, including words with
+no textbook occurrence and hidden entries. Similar spellings and every existing
+synonym connection are supplied as candidate hints. The model can also nominate
+other headwords, which are resolved against the saved dictionary snapshot.
+
+The model provides a semantic distinction for each proposal. Every proposal
+requires a reviewer decision. Approval adds the paronym relationship and replaces
+the synonym links shown between those two entries. Their original IDs, directions,
+meaning assignments and private notes are retained for undo. Rejection and deferral
+preserve the current relationships. Proposals with hidden endpoints remain in the
+audit report, with a count in staging results.
+
+## Run an audit
+
+Use the OpenCode model and authentication already configured for book processing.
+The processing image needs rebuilding after this update.
+
+```sh
+cd /srv/apps/ruslex
+./process.sh build
+./process.sh paronyms init --confirm
+./process.sh paronyms start paronyms_all_v1 --model provider/model
+./process.sh paronyms plan paronyms_all_v1
+```
+
+Replace `provider/model` with the model you use for the other AI jobs. `start`
+launches a detached container, so the job continues when the SSH session closes.
+Use `./process.sh paronyms logs paronyms_all_v1` while it is running. The container
+is removed on completion and the audit results stay under the processing directory.
+
+`plan` reports the number of reviewed words, remaining words, completion state,
+new words added since the snapshot, and proposed pairs. Once results are ready,
+stage them for the website.
+
+```sh
+./process.sh paronyms stage paronyms_all_v1 --confirm
+```
+
+Open **Edit & review mode → Review inbox → Paronyms**. The A/R/D/S shortcuts
+approve, reject, defer and skip. In the previously decided queue, U undoes a
+recorded decision. Approval is disabled when definitions or synonym links have
+changed since the audit. A fresh audit supplies current evidence for those pairs.
+
+Staging can be repeated and can also run while a longer audit is still in progress.
+Existing decisions and notes are preserved. Changes to the live dictionary after a
+snapshot are reported or rejected during staging and approval. Use a new audit name
+for a later snapshot covering newly added words. An interrupted audit resumes with
+its original name and model, reusing every completed word result. Its batch size
+can be reduced while resuming if an input is too large for the model.
+
+For a small foreground trial or a scheduled slice of the audit, use
+
+```sh
+./process.sh paronyms run paronyms_trial --model provider/model --max-batches 2
+```
+
+## Provider limits across all AI stages
+
+The common OpenCode request runner handles reported rate limits, quota exhaustion
+and retry delays for all AI commands, including book processing, OCR, constructions,
+pronunciation and semantic review. It waits for the provider's Retry-After/reset
+hint and retries the same pending request. Without a reset hint, the wait increases
+from one minute to a maximum of fifteen minutes between probes. Completed batches
+remain checkpointed. Cooldowns are saved under the private processing state and
+are shared across models from the same provider.
+
+Waiting continues while the job is running. A stopped job resumes from its saved
+checkpoints when the same command is started again. Authentication errors, invalid
+configuration and context-size failures retain checkpoints and report the problem
+for correction. Ctrl+C stops a foreground job. Parallel workers cancel quota waits
+when the coordinator stops or another batch fails.
+
+Any supported AI analysis command can also run detached through the common wrapper.
+
+```sh
+./process.sh background book2_ai book-run book2_workspace --model provider/model
+# Follow the running job
+# docker logs -f ruslex-ai-book2_ai
+```
+
+## Schema and existing imports
+
+`paronyms init` creates a backup, extends the relationship type checks, and creates
+the review storage. Existing relationship rows, indexes, triggers and foreign keys
+are preserved. Import comparison accepts this specific additive type extension
+while continuing to check every existing row against its baseline. Web requests
+use the existing editor permissions for paronym decisions. AI analysis runs in the
+processing worker with a read-only live dictionary mount.

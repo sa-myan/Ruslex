@@ -120,7 +120,7 @@ def _relation_rows(word_id: int, private_notes: bool) -> list[dict]:
         )
     rows.sort(
         key=lambda row: (
-            row["relation_type"] != "aspect_pair",
+            {"aspect_pair": 0, "paronym": 1}.get(row["relation_type"], 2),
             row["relation_type"],
             row["other_lemma"],
             row["id"],

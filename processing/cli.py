@@ -13,6 +13,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .audit import connect_read_only, make_audit
+from . import paronyms
 from .constructions import (initialize as constructions_init, scan as constructions_scan,
                             proposals as constructions_plan, apply as constructions_apply,
                             stage as constructions_stage,
@@ -71,6 +72,20 @@ def add_workspace(command):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+
+    paronym_cmd = commands.add_parser("paronyms", help="Whole-dictionary paronym audit and review")
+    paronym_actions = paronym_cmd.add_subparsers(dest="paronym_action", required=True)
+    paronym_actions.add_parser("init").add_argument("--confirm", action="store_true", required=True)
+    paronym_run = paronym_actions.add_parser("run", help="Resume an AI check of every stored word")
+    paronym_run.add_argument("name")
+    paronym_run.add_argument("--model", required=True)
+    paronym_run.add_argument("--batch-size", type=int, default=8)
+    paronym_run.add_argument("--max-batches", type=int)
+    paronym_run.add_argument("--timeout", type=int, default=300)
+    paronym_actions.add_parser("plan", help="Show saved audit coverage and proposals").add_argument("name")
+    paronym_stage = paronym_actions.add_parser("stage", help="Stage proposals for the review inbox")
+    paronym_stage.add_argument("name")
+    paronym_stage.add_argument("--confirm", action="store_true", required=True)
 
     commands.add_parser("inventory", help="Read-only statistics on the live dictionary")
     pos_review = commands.add_parser(
@@ -337,7 +352,17 @@ def main(argv=None):
 
     args = parser.parse_args(argv)
     try:
-        if args.command == "constructions":
+        if args.command == "paronyms":
+            if args.paronym_action == "init":
+                result = paronyms.initialize(LIVE_DB, BACKUP_ROOT)
+            elif args.paronym_action == "run":
+                result = paronyms.scan(LIVE_DB, workspace_dir(args.name), model=args.model,
+                    batch_size=args.batch_size, max_batches=args.max_batches, timeout=args.timeout)
+            elif args.paronym_action == "plan":
+                result = paronyms.plan(LIVE_DB, workspace_dir(args.name))
+            else:
+                result = paronyms.stage(LIVE_DB, workspace_dir(args.name), BACKUP_ROOT, confirmed=args.confirm)
+        elif args.command == "constructions":
             if args.construction_action == "init":
                 result = constructions_init(LIVE_DB, BACKUP_ROOT)
             elif args.construction_action == "pages":
@@ -642,6 +667,8 @@ def main(argv=None):
                 else:
                     parser.error("Unknown command")
         print(json.dumps(result, indent=2, ensure_ascii=False))
+    except KeyboardInterrupt:
+        parser.exit(130, "Stopped. Saved batches are retained; rerun the same command to resume.\n")
     except (ValueError, RuntimeError, FileNotFoundError, FileExistsError) as exc:
         parser.exit(1, f"ERROR: {exc}\n")
 

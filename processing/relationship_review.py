@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS relationship_review_items (
     source_lexeme_id INTEGER NOT NULL REFERENCES lexemes(id),
     target_lexeme_id INTEGER NOT NULL REFERENCES lexemes(id),
     relation_type TEXT NOT NULL CHECK(relation_type IN
-        ('aspect_pair','synonym','antonym','derivation','related')),
+        ('aspect_pair','paronym','synonym','antonym','derivation','related')),
     source_sense_id INTEGER REFERENCES senses(id),
     target_sense_id INTEGER REFERENCES senses(id),
     reason TEXT NOT NULL DEFAULT '',
@@ -59,7 +59,7 @@ def _canonical(item: dict) -> tuple:
     source, target = item["source_id"], item["target_id"]
     s1, s2 = item.get("source_sense_id"), item.get("target_sense_id")
     relation = item["type"]
-    if relation in {"aspect_pair", "synonym", "antonym", "related"} and target < source:
+    if relation in {"aspect_pair", "paronym", "synonym", "antonym", "related"} and target < source:
         source, target, s1, s2 = target, source, s2, s1
     return source, target, relation, s1, s2
 
@@ -76,7 +76,7 @@ def _valid(db, row: dict, book_id: int) -> bool:
         return False
     if (type(source) is not int or type(target) is not int or
             source < 1 or target < 1 or source == target or
-            kind not in {"aspect_pair", "synonym", "antonym", "derivation", "related"}):
+            kind not in {"aspect_pair", "paronym", "synonym", "antonym", "derivation", "related"}):
         return False
     for lid, sid in ((source, sid1), (target, sid2)):
         word = db.execute(
@@ -118,7 +118,7 @@ def _live_relation(db, key: tuple) -> bool:
         (a, b, kind, sid1, sid2),
     ).fetchone():
         return True
-    if kind in {"aspect_pair", "synonym", "antonym", "related"}:
+    if kind in {"aspect_pair", "paronym", "synonym", "antonym", "related"}:
         return bool(db.execute(
             """SELECT 1 FROM lexeme_relations
                WHERE source_lexeme_id=? AND target_lexeme_id=? AND relation_type=?

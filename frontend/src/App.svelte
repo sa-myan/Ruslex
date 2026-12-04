@@ -197,6 +197,8 @@
         <ConstructionReview />
       {:else if path === '/review-inbox' && ($reviewMode || $editMode)}
         <ReviewInbox />
+      {:else if path === '/paronym-review' && $editMode}
+        <RelationshipReview paronyms />
       {:else if path === '/relationship-review' && $editMode}
         <RelationshipReview />
       {:else if path === '/review' && $reviewMode}

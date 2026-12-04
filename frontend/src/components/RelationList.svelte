@@ -19,7 +19,7 @@
 
   let { entry, scope = null, refresh, onSaved, onSaveStart, aspectPairs, showArchived = false }: Props = $props();
 
-  const relationshipTypes = ['aspect_pair', 'synonym', 'antonym', 'derivation', 'related'];
+  const relationshipTypes = ['aspect_pair', 'paronym', 'synonym', 'antonym', 'derivation', 'related'];
 
   let editing = $state(false);
   let editingId = $state<number | null>(null);

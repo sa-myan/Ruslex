@@ -103,6 +103,14 @@ def summary(*, can_review: bool, can_edit: bool) -> dict:
             "pending": counts.get("pending", 0), "deferred": counts.get("deferred", 0),
             "available": _has("relationship_review_items"),
         })
+        counts = {row["review_status"]: row["n"] for row in legacy_rows(
+            "SELECT review_status,COUNT(*) n FROM paronym_review_items GROUP BY review_status"
+        )} if _has("paronym_review_items") else {}
+        categories.append({
+            "id": "paronyms", "label": "Paronyms",
+            "pending": counts.get("pending", 0), "deferred": counts.get("deferred", 0),
+            "available": _has("paronym_review_items"),
+        })
     return {
         "categories": categories,
         "pending": sum(row["pending"] for row in categories),

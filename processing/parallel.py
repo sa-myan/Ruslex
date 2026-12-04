@@ -9,6 +9,9 @@ from __future__ import annotations
 
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from typing import Callable, Iterable, TypeVar
+import threading
+
+from .provider import cancellation_scope
 
 T = TypeVar("T")
 R = TypeVar("R")
@@ -33,53 +36,65 @@ def process_batches(tasks: Iterable[T], *, workers: int,
     failed: Exception | None = None
     # OCR lexeme identity IDs must not depend on which API request finishes first.
     # Other AI stages may save disjoint batch files in completion order.
+    cancelled = threading.Event()
+
+    def produce_one(task):
+        with cancellation_scope(cancelled):
+            return produce(task)
+
     next_submit = 0
     next_save = 0
     ready: dict[int, tuple[T, R]] = {}
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ruslex-ai") as pool:
         pending = {}
 
-        def submit_one() -> bool:
-            try:
-                task = next(todo)
-            except StopIteration:
-                return False
-            nonlocal next_submit
-            pending[pool.submit(produce, task)] = (next_submit, task)
-            next_submit += 1
-            return True
-
-        for _ in range(workers):
-            if not submit_one():
-                break
-        while pending:
-            done, _ = wait(pending, return_when=FIRST_COMPLETED)
-            for future in done:
-                seq, task = pending.pop(future)
+        try:
+            def submit_one() -> bool:
                 try:
-                    result = future.result()
-                    if ordered_saves:
-                        ready[seq] = (task, result)
-                    else:
-                        save(task, result)
-                        count += 1
-                except Exception as exc:
-                    if failed is None:
-                        failed = exc
-            if ordered_saves:
-                while next_save in ready:
-                    task, result = ready.pop(next_save)
+                    task = next(todo)
+                except StopIteration:
+                    return False
+                nonlocal next_submit
+                pending[pool.submit(produce_one, task)] = (next_submit, task)
+                next_submit += 1
+                return True
+
+            for _ in range(workers):
+                if not submit_one():
+                    break
+            while pending:
+                done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                for future in done:
+                    seq, task = pending.pop(future)
                     try:
-                        save(task, result)
-                        count += 1
+                        result = future.result()
+                        if ordered_saves:
+                            ready[seq] = (task, result)
+                        else:
+                            save(task, result)
+                            count += 1
                     except Exception as exc:
                         if failed is None:
                             failed = exc
-                        break
-                    next_save += 1
-            if failed is None:
-                while len(pending) + (len(ready) if ordered_saves else 0) < workers and submit_one():
-                    pass
+                        cancelled.set()
+                if ordered_saves:
+                    while next_save in ready:
+                        task, result = ready.pop(next_save)
+                        try:
+                            save(task, result)
+                            count += 1
+                        except Exception as exc:
+                            if failed is None:
+                                failed = exc
+                            cancelled.set()
+                            break
+                        next_save += 1
+                if failed is None:
+                    while len(pending) + (len(ready) if ordered_saves else 0) < workers and submit_one():
+                        pass
+        except BaseException:
+            cancelled.set()
+            raise
     if failed is not None:
         raise failed
     return count

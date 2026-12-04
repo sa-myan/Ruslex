@@ -66,6 +66,28 @@ class ParallelSchedulerTests(unittest.TestCase):
                             ordered_saves=True)
         self.assertEqual(saved, [1])
 
+    def test_failure_cancels_other_workers_waiting_on_a_quota(self):
+        from unittest.mock import patch
+        from processing import provider
+        barrier = threading.Barrier(2, timeout=5)
+        provider._deadlines.pop("cancel-test", None)
+
+        def produce(task):
+            if task == 1:
+                barrier.wait()
+                raise RuntimeError("permanent failure")
+            provider._pause("cancel-test", 3600)
+            barrier.wait()
+            return provider.opencode("prompt", "cancel-test/model", "opencode", 30)
+
+        try:
+            with patch.dict("os.environ", {"RUSLEX_AI_STATE_DIR": ""}), patch("processing.provider._opencode_once") as api:
+                with self.assertRaisesRegex(RuntimeError, "permanent failure"):
+                    process_batches([1, 2], workers=2, produce=produce, save=lambda *args: None)
+                api.assert_not_called()
+        finally:
+            provider._deadlines.pop("cancel-test", None)
+
     def test_failed_request_keeps_successful_checkpoints(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

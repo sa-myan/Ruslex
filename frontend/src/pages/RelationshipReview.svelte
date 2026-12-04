@@ -3,6 +3,9 @@
   import { request, mutate } from '../lib/http';
   import { errorMessage } from '../lib/errors';
   import ReviewActions from '../components/ReviewActions.svelte';
+  interface Props { paronyms?: boolean }
+  let { paronyms = false }: Props = $props();
+  let endpoint = $derived(paronyms ? '/api/paronym-review' : '/api/relationship-review');
   type Relation = {
     id: number; source_lexeme_id: number; target_lexeme_id: number;
     source_lemma: string; target_lemma: string; source_meaning: string | null;
@@ -10,6 +13,8 @@
     reason: string; notes: string; review_status: string;
     book_title: string; book_edition: string;
     source_pages: {page_id: number; pdf_page: number; printed_page: number; title: string; lexeme_id: number; lemma: string; context: string}[];
+    synonym_links?: { id: number; source_sense_id: number | null; target_sense_id: number | null; notes: string }[];
+    stale?: boolean;
   };
   type Result = {
     installed: boolean; item: Relation | null; counts: Record<string, number>; total: number;
@@ -29,7 +34,7 @@
     error = '';
     try {
       const res = await request<Result>(
-        `/api/relationship-review/next?queue=${queue}&after=${after}`);
+        `${endpoint}/next?queue=${queue}&after=${after}`);
       if (seq === now) {
         result = res;
         note = res.item?.notes ?? '';
@@ -37,18 +42,20 @@
     } catch (err) { if (now === seq) error = errorMessage(err); }
     finally { if (now === seq) busy = false; }
   }
-  async function decide(action: 'approve' | 'reject' | 'defer'): Promise<void> {
+  async function decide(action: 'approve' | 'reject' | 'defer' | 'undo'): Promise<void> {
     const id = result?.item?.id;
     if (!id || busy) return;
     busy = true;
     error = '';
     try {
-      await mutate(`/api/relationship-review/${id}/decision`, 'PATCH', {
+      await mutate(`${endpoint}/${id}/decision`, 'PATCH', {
         action, notes: note,
       });
-      notice = action === 'approve' ? 'Relationship added.' :
+      notice = action === 'undo' ? 'Decision undone.' :
+        action === 'approve' ? 'Relationship added.' :
         action === 'reject' ? 'Proposal rejected.' : 'Deferred for later.';
-      after = id;
+      if (action === 'undo') queue = 'all';
+      after = action === 'undo' ? id - 1 : id;
       busy = false;
       await load();
     } catch (err) { error = errorMessage(err); busy = false; }
@@ -64,14 +71,19 @@
   }
 </script>
 
-<svelte:head><title>{result?.item ? `${result.item.source_lemma} → ${result.item.target_lemma} · Relationship review | Ruslex` : 'Relationship review | Ruslex'}</title></svelte:head>
+<svelte:head><title>{result?.item ? `${result.item.source_lemma} → ${result.item.target_lemma} · ${paronyms ? 'Paronym' : 'Relationship'} review | Ruslex` : `${paronyms ? 'Paronym' : 'Relationship'} review | Ruslex`}</title></svelte:head>
 
 <div class="mb-6">
   <p class="kicker">Uncertain proposals only</p>
-  <h2 class="text-2xl font-bold">Relationship review</h2>
+  <h2 class="text-2xl font-bold">{paronyms ? 'Paronym review' : 'Relationship review'}</h2>
   <p class="text-sm opacity-70 mt-2">
-    Proposed links are not added until you approve them. AI decisions are suggestions,
-    not independently verified facts.
+    {#if paronyms}
+      Check the meaning and usage of these similar words. Approval adds a paronym link
+      and replaces the listed synonym links. Reviewed decisions can be undone.
+    {:else}
+      Proposed links are not added until you approve them. AI decisions are suggestions,
+      not independently verified facts.
+    {/if}
   </p>
 </div>
 <section class="surface p-4 sm:p-5">
@@ -91,7 +103,7 @@
   {#if notice}<p class="text-success my-3" role="status">{notice}</p>{/if}
   {#if busy}<span class="loading loading-spinner" aria-label="Loading"></span>{/if}
   {#if result && !result.installed}
-    <p class="mt-4">No relationship proposals have been staged yet.</p>
+    <p class="mt-4">No {paronyms ? 'paronym' : 'relationship'} proposals have been staged yet.</p>
   {:else if result?.item}
     {@const item = result.item}
     <div class="mt-5 space-y-4">
@@ -107,14 +119,30 @@
       <p class="text-sm">{item.reason}</p>
       {#if item.review_status === 'pending' || item.review_status === 'deferred'}
         <ReviewActions subject={`${item.source_lemma} → ${item.target_lemma}`} {busy} actions={[
-          { label: 'Approve', key: 'a', variant: 'btn-success', run: () => decide('approve') },
+          { label: 'Approve', key: 'a', variant: 'btn-success', disabled: item.stale, run: () => decide('approve') },
           { label: 'Reject', key: 'r', variant: 'btn-error', run: () => decide('reject') },
           { label: 'Defer', key: 'd', run: () => decide('defer') },
           { label: 'Skip', key: 's', variant: 'btn-ghost', run: skip },
         ]} />
       {:else}
         <ReviewActions subject={`Decision recorded · ${item.review_status}`} {busy}
-          actions={[{ label: 'Next', key: 's', run: skip }]} />
+          actions={[
+            ...(paronyms ? [{ label: 'Undo decision', key: 'u', run: () => decide('undo') }] : []),
+            { label: 'Next', key: 's', run: skip },
+          ]} />
+      {/if}
+      {#if paronyms && item.stale && (item.review_status === 'pending' || item.review_status === 'deferred')}
+        <p class="text-warning text-sm" role="status">Words, meanings or synonym links changed since this audit. Run a fresh audit to approve a current proposal.</p>
+      {/if}
+      {#if paronyms && item.synonym_links?.length}
+        <div class="border border-base-300 rounded-lg p-3 text-sm">
+          <h4 class="font-semibold">Synonym links replaced on approval ({item.synonym_links.length})</h4>
+          {#each item.synonym_links as link (link.id)}
+            <p class="mt-2">#{link.id} · {link.source_sense_id === null && link.target_sense_id === null
+              ? 'Whole entries' : `Meaning IDs ${link.source_sense_id ?? 'any'} ↔ ${link.target_sense_id ?? 'any'}`}
+              {#if link.notes}<span class="opacity-65"> · {link.notes}</span>{/if}</p>
+          {/each}
+        </div>
       {/if}
       <label class="field w-full">
         <span>Review note (optional)</span>

@@ -42,7 +42,7 @@ def csv_write(path, records, fields):
 def ident(relationship):
     a, b = relationship['source_lexeme_id'], relationship['target_lexeme_id']
     t = relationship['relation_type']
-    if t in {'aspect_pair', 'synonym', 'antonym', 'related'}:
+    if t in {'aspect_pair', 'paronym', 'synonym', 'antonym', 'related'}:
         a, b = min(a, b), max(a, b)
     return (t, a, b)
 

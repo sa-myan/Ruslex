@@ -130,6 +130,93 @@ def check_book_reader(anonymous, reviewer, editor, connections) -> None:
             cursor.execute("DELETE FROM books WHERE id IN (%s,%s)", [book_id, empty_id])
 
 
+def check_paronym_review(anonymous, reviewer, editor, connections) -> None:
+    from dictionary.paronym_data import evidence
+    from dictionary.query_helpers import legacy_rows
+    from dictionary.paronym_review import installed
+
+    if not installed():
+        print("SKIP paronym review: run ./process.sh paronyms init --confirm first")
+        return
+    with connections["lexicon"].cursor() as cur:
+        cur.execute("INSERT INTO lexemes(lemma,pos,entry_type,human_status,notes) VALUES('дымныйтест','ADJF','word','kept','Human note')")
+        a = cur.lastrowid
+        cur.execute("INSERT INTO lexemes(lemma,pos,entry_type,human_status) VALUES('дымовойтест','ADJF','word','kept')")
+        b = cur.lastrowid
+        cur.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(%s,'smoky fixture')", [a])
+        sid_a = cur.lastrowid
+        cur.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(%s,'smoke-related fixture')", [b])
+        sid_b = cur.lastrowid
+        cur.execute("INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type,notes) VALUES(%s,%s,'synonym','Original whole-entry note')", [a,b])
+        first_synonym = cur.lastrowid
+        cur.execute("INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type,source_sense_id,target_sense_id,notes) VALUES(%s,%s,'synonym',%s,%s,'Original scoped note')", [b,a,sid_b,sid_a])
+        second_synonym = cur.lastrowid
+        cur.execute("INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type,notes) VALUES(%s,%s,'antonym','Separate relation')", [a,b])
+        preserved_relation = cur.lastrowid
+        original = evidence(legacy_rows,a,b)
+        cur.execute(
+            """INSERT INTO paronym_review_items(proposal_key,source_lexeme_id,target_lexeme_id,
+               source_sense_id,target_sense_id,source_snapshot,reason,model,created_at)
+               VALUES(%s,%s,%s,%s,%s,%s,'Different meanings in the fixture','test',datetime('now'))""",
+            [f"smoke-paronym-{a}-{b}",a,b,sid_a,sid_b,json.dumps(original,sort_keys=True)])
+        item_id = cur.lastrowid
+    path = f"/api/paronym-review/{item_id}/decision"
+    next_path = f"/api/paronym-review/next?after={item_id - 1}"
+    try:
+        check(anonymous.get(next_path).status_code == 403 and reviewer.get(next_path).status_code == 403,
+              "Only editors can review paronym proposals")
+        pending = editor.get(next_path)
+        check(pending.status_code == 200 and pending.json()["item"]["id"] == item_id
+              and len(pending.json()["item"]["synonym_links"]) == 2,
+              "Paronym review shows both existing synonym scopes without requiring textbook evidence")
+        check(json_request(editor,"patch",path,{"action":[]}).status_code == 400,
+              "Malformed paronym actions return a client error")
+        before = evidence(legacy_rows,a,b)
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("UPDATE lexeme_relations SET notes='Concurrent human edit' WHERE id=%s",[first_synonym])
+        check(json_request(editor,"patch",path,{"action":"approve"}).status_code == 400,
+              "Concurrent synonym edits block stale AI approval")
+        check(len(evidence(legacy_rows,a,b)["synonyms"]) == 2,
+              "Stale approval does not remove any synonym")
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("UPDATE lexeme_relations SET notes='Original whole-entry note' WHERE id=%s",[first_synonym])
+        response = json_request(editor,"patch",path,{"action":"approve","notes":"Checked meanings"})
+        check(response.status_code == 200 and response.json()["synonyms_replaced"] == 2,
+              "Paronym approval atomically replaces both synonym links")
+        check(not evidence(legacy_rows,a,b)["synonyms"], "Approved paronym has no leftover synonym link")
+        links = legacy_rows("SELECT * FROM lexeme_relations WHERE relation_type='paronym' AND source_lexeme_id=%s AND target_lexeme_id=%s",[a,b])
+        check(len(links) == 1 and links[0]["source_sense_id"] == sid_a and links[0]["target_sense_id"] == sid_b,
+              "Paronym approval preserves meaning assignments")
+        check(bool(legacy_rows("SELECT id FROM lexeme_relations WHERE id=%s",[preserved_relation])),
+              "Paronym conversion preserves other relationship types")
+        check(json_request(editor,"patch",path,{"action":"approve"}).status_code == 400,
+              "Repeated approval cannot duplicate a paronym link")
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("UPDATE lexeme_relations SET notes='Human changed approved link' WHERE id=%s",[links[0]["id"]])
+        check(json_request(editor,"patch",path,{"action":"undo"}).status_code == 400,
+              "Undo refuses to overwrite an edited paronym link")
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("UPDATE lexeme_relations SET notes=%s WHERE id=%s",[links[0]["notes"],links[0]["id"]])
+        check(json_request(editor,"patch",path,{"action":"undo"}).status_code == 200,
+              "Editor can undo a paronym approval")
+        check(evidence(legacy_rows,a,b) == before,
+              "Undo restores exact synonym IDs, directions, meaning scopes and notes")
+        check(not legacy_rows("SELECT id FROM lexeme_relations WHERE relation_type='paronym' AND source_lexeme_id=%s AND target_lexeme_id=%s",[a,b]),
+              "Undo removes the paronym created by that decision")
+        check(json_request(editor,"patch",path,{"action":"defer","notes":"Later"}).status_code == 200,
+              "Editor can defer a paronym proposal")
+        check(evidence(legacy_rows,a,b) == before, "Deferring preserves existing synonym links")
+        check(json_request(editor,"patch",path,{"action":"reject"}).status_code == 200,
+              "Editor can reject a paronym proposal")
+        check(evidence(legacy_rows,a,b) == before, "Rejecting preserves existing synonym links")
+    finally:
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("DELETE FROM paronym_review_items WHERE id=%s",[item_id])
+            cur.execute("DELETE FROM lexeme_relations WHERE source_lexeme_id IN (%s,%s) OR target_lexeme_id IN (%s,%s)",[a,b,a,b])
+            cur.execute("DELETE FROM senses WHERE lexeme_id IN (%s,%s)",[a,b])
+            cur.execute("DELETE FROM lexemes WHERE id IN (%s,%s)",[a,b])
+
+
 def check_public_search(anonymous, queries, connections) -> None:
     from django.http import QueryDict
 
@@ -1028,6 +1115,7 @@ def main() -> None:
 
         check_textbook_page_permissions(anonymous, reviewer, editor, connections)
         check_book_reader(anonymous, reviewer, editor, connections)
+        check_paronym_review(anonymous, reviewer, editor, connections)
         check_permissions(anonymous, reviewer, editor)
         check_bad_input(editor)
         check_existing_tag_reuse(anonymous, editor, connections)

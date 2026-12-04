@@ -67,6 +67,8 @@
       <PronunciationReview />
     {:else if selected === 'meanings' && $editMode}
       <SenseCleanup />
+    {:else if selected === 'paronyms' && $editMode}
+      <RelationshipReview paronyms />
     {:else if selected === 'relationships' && $editMode}
       <RelationshipReview />
     {:else}

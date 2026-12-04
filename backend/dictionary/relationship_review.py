@@ -125,7 +125,7 @@ def decide(item_id: int, action: object, notes: object = "") -> dict:
                 {w[1] for w in words} != {"perfective", "imperfective"}
             ):
                 raise BadRequest("Aspect partners must be opposite-aspect verbs")
-            symmetric = kind in {"aspect_pair", "synonym", "antonym", "related"}
+            symmetric = kind in {"aspect_pair", "paronym", "synonym", "antonym", "related"}
             if symmetric:
                 cur.execute(
                     """SELECT 1 FROM lexeme_relations WHERE

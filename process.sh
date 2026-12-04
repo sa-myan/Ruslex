@@ -92,6 +92,43 @@ case "$command" in
       *) echo "Use ./process.sh pos-repair {plan|apply}" >&2; exit 2 ;;
     esac
     ;;
+  background)
+    name=${1:-}
+    case "$name" in
+      ''|*[!a-zA-Z0-9_-]*) echo 'Provide a background job name (letters, digits, _ or -).' >&2; exit 2 ;;
+    esac
+    shift
+    case "${1:-}:${2:-}" in
+      book-run:*|book-stress-run:*|enrich-run:*|run:*|resolve:*|paronyms:run|stress:ai-run|constructions:scan|sense-cleanup:suggest) ;;
+      *) echo 'Background jobs support AI analysis commands only.' >&2; exit 2 ;;
+    esac
+    ensure_state
+    compose run --rm --no-deps -d --name "ruslex-ai-$name" worker python -m processing.cli "$@"
+    echo "AI job running. Follow it with docker logs -f ruslex-ai-$name"
+    ;;
+  paronyms)
+    case "${1:-}" in
+      init|stage) compose run --rm --no-deps promoter python -m processing.cli paronyms "$@" ;;
+      plan) compose run --rm --no-deps rehearsal python -m processing.cli paronyms "$@" ;;
+      run) ensure_state; compose run --rm --no-deps worker python -m processing.cli paronyms "$@" ;;
+      start|logs)
+        operation=$1
+        shift
+        name=${1:-}
+        case "$name" in
+          ''|*[!a-zA-Z0-9_-]*) echo 'Provide an audit name (letters, digits, _ or -).' >&2; exit 2 ;;
+        esac
+        if [ "$operation" = logs ]; then
+          docker logs -f "ruslex-paronyms-$name"
+        else
+          ensure_state
+          compose run --rm --no-deps -d --name "ruslex-paronyms-$name" worker python -m processing.cli paronyms run "$@"
+          echo "Audit running. Check progress with ./process.sh paronyms plan $name"
+        fi
+        ;;
+      *) echo 'Use ./process.sh paronyms {init|run|start|logs|plan|stage}' >&2; exit 2 ;;
+    esac
+    ;;
   sense-cleanup)
     case "${1:-}" in
       plan) compose run --rm --no-deps rehearsal python -m processing.cli sense-cleanup "$@" ;;

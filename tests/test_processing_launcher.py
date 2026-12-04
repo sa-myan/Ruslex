@@ -150,6 +150,23 @@ class ProcessingLauncherTest(unittest.TestCase):
         self.assertIn("promoter python -m processing.cli book-stress-apply test_book --confirm",
                       calls[3])
 
+    def test_paronym_stage_is_offline_and_audit_can_run_detached(self):
+        result = self.run_command("paronyms", "stage", "paronym_audit", "--confirm")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("promoter python -m processing.cli paronyms stage paronym_audit --confirm", self.log_lines()[-1])
+        result = self.run_command("paronyms", "start", "paronym_audit", "--model", "test/model")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("run --rm --no-deps -d --name ruslex-paronyms-paronym_audit worker python -m processing.cli paronyms run paronym_audit --model test/model", self.log_lines()[-1])
+
+    def test_background_accepts_ai_commands_and_rejects_live_writes(self):
+        accepted = self.run_command("background", "book_ai", "book-run", "book2", "--model", "test/model")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertIn("--name ruslex-ai-book_ai worker python -m processing.cli book-run book2 --model test/model", self.log_lines()[-1])
+        before = self.log_lines()
+        rejected = self.run_command("background", "unsafe", "promote", "book2", "--confirm")
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertEqual(self.log_lines(), before)
+
     def test_bad_uid_does_not_launch_docker(self):
         (self.project / ".env").write_text(
             f"DATA_ROOT={self.data}\nPUID=0\nPGID=1234\n"

@@ -1,0 +1,189 @@
+"""Rate/quota recovery uses a fake clock and never calls a real AI service."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from processing import provider
+
+
+class ProviderLimitTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.env = patch.dict(os.environ, {"RUSLEX_AI_STATE_DIR": self.temp.name})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        provider._deadlines.clear()
+        self.clock = 1000.0
+        self.sleeps = []
+
+        def sleep(seconds):
+            self.sleeps.append(seconds)
+            self.clock += seconds
+
+        self.now = patch(
+            "processing.provider.time.time", side_effect=lambda: self.clock
+        )
+        self.sleep = patch("processing.provider.time.sleep", side_effect=sleep)
+        self.now.start()
+        self.sleep.start()
+        self.addCleanup(self.now.stop)
+        self.addCleanup(self.sleep.stop)
+
+    def test_structured_retry_after_and_recovery_reuse_same_request(self):
+        error = json.dumps(
+            {
+                "type": "error",
+                "error": {
+                    "statusCode": 429,
+                    "message": "Rate limit exceeded",
+                    "responseHeaders": {"Retry-After": "75"},
+                },
+            }
+        )
+        success = json.dumps({"type": "text", "part": {"text": '{"results":[]}'}})
+        outputs = [
+            SimpleNamespace(returncode=1, stdout=error, stderr=""),
+            SimpleNamespace(returncode=0, stdout=success, stderr=""),
+        ]
+        with patch("processing.provider.subprocess.run", side_effect=outputs) as calls:
+            result = provider.opencode("unchanged prompt", "test/model", "opencode", 30)
+        self.assertEqual(result, {"results": []})
+        self.assertEqual(sum(self.sleeps), 75)
+        self.assertTrue(all(delay <= 30 for delay in self.sleeps))
+        self.assertEqual(calls.call_args_list[0].args, calls.call_args_list[1].args)
+        self.assertEqual(list(Path(self.temp.name).glob("*.json")), [])
+
+    def test_zero_exit_error_events_and_daily_quota_wait(self):
+        limited = json.dumps(
+            {
+                "type": "error",
+                "error": {
+                    "message": "Daily token limit exceeded. Try again in 2h 3m 4s"
+                },
+            }
+        )
+        recovered = json.dumps({"type": "text", "part": {"text": '{"ok":true}'}})
+        with patch(
+            "processing.provider.subprocess.run",
+            side_effect=[
+                SimpleNamespace(returncode=0, stdout=limited, stderr=""),
+                SimpleNamespace(returncode=0, stdout=recovered, stderr=""),
+            ],
+        ):
+            self.assertEqual(
+                provider.opencode("prompt", "test/model", "opencode", 30), {"ok": True}
+            )
+        self.assertGreaterEqual(sum(self.sleeps), 7384)
+
+    def test_quota_state_survives_process_restart_and_is_shared_by_models(self):
+        provider._pause("test", 120)
+        provider._deadlines.clear()  # Simulate another process using the saved cooldown.
+        with patch(
+            "processing.provider._opencode_once", return_value={"ok": True}
+        ) as call:
+            self.assertEqual(
+                provider.opencode("prompt", "test/another-model", "opencode", 30),
+                {"ok": True},
+            )
+        self.assertEqual(sum(self.sleeps), 120)
+        self.assertEqual(call.call_count, 1)
+        self.assertFalse(list(Path(self.temp.name).glob("*.json")))
+
+    def test_new_limit_never_shortens_a_persisted_reset(self):
+        provider._pause("test", 3600)
+        provider._deadlines.clear()
+        provider._pause("test", 30)
+        self.assertEqual(provider._deadline("test"), 4600)
+
+    def test_auth_and_context_errors_fail_without_waiting(self):
+        for message in (
+            "Invalid API key: 401",
+            "Context length exceeded: maximum context 128000 tokens",
+        ):
+            with self.subTest(message=message), patch(
+                "processing.provider.subprocess.run",
+                return_value=SimpleNamespace(returncode=1, stdout="", stderr=message),
+            ) as call:
+                with self.assertRaises(RuntimeError):
+                    provider.opencode("prompt", "test/model", "opencode", 30)
+                self.assertEqual(call.call_count, 1)
+        self.assertEqual(self.sleeps, [])
+
+    def test_timeout_during_provider_retry_keeps_limit_information(self):
+        first = subprocess.TimeoutExpired(
+            "opencode", 30, output=b"", stderr=b"429 resource_exhausted; retry in 45s"
+        )
+        with patch(
+            "processing.provider.subprocess.run",
+            side_effect=[
+                first,
+                SimpleNamespace(returncode=0, stdout='{"ok":true}', stderr=""),
+            ],
+        ):
+            self.assertEqual(
+                provider.opencode("prompt", "test/model", "opencode", 30), {"ok": True}
+            )
+        self.assertEqual(sum(self.sleeps), 45)
+
+    def test_nested_retry_metadata_and_token_rate_limits(self):
+        problem = provider._error(
+            {
+                "statusCode": 429,
+                "responseBody": json.dumps(
+                    {
+                        "error": {
+                            "message": "Maximum tokens per minute rate limit exceeded",
+                            "details": [{"retryDelay": "125s"}],
+                        }
+                    }
+                ),
+            }
+        )
+        self.assertIsInstance(problem, provider.ProviderLimit)
+        self.assertEqual(problem.retry_after, 125)
+        direct = json.dumps(
+            {
+                "error": {
+                    "code": "RESOURCE_EXHAUSTED",
+                    "message": "Quota exceeded",
+                    "retry_after": 20,
+                }
+            }
+        )
+        with self.assertRaises(provider.ProviderLimit):
+            provider.model_response(direct)
+
+    def test_invalid_model_text_is_not_treated_as_a_provider_quota(self):
+        output = json.dumps(
+            {
+                "type": "text",
+                "part": {
+                    "text": "The entry says quota exceeded, and this is invalid JSON"
+                },
+            }
+        )
+        with self.assertRaises(ValueError):
+            provider.model_response(output)
+
+    def test_user_interrupt_can_stop_a_quota_wait(self):
+        provider._pause("test", 3600)
+        with patch(
+            "processing.provider.time.sleep", side_effect=KeyboardInterrupt
+        ), patch("processing.provider._opencode_once") as call:
+            with self.assertRaises(KeyboardInterrupt):
+                provider.opencode("prompt", "test/model", "opencode", 30)
+        call.assert_not_called()
+        self.assertTrue(list(Path(self.temp.name).glob("*.json")))
+
+
+if __name__ == "__main__":
+    unittest.main()

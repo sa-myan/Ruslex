@@ -16,7 +16,7 @@ from django.views.decorators.http import require_http_methods
 
 from accounts.api import has_edit, has_review
 
-from . import queries, services, pronunciation, pronunciation_review, constructions, sense_cleanup, relationship_review, review_hub, ocr_review, source_pages
+from . import queries, services, pronunciation, pronunciation_review, constructions, sense_cleanup, relationship_review, review_hub, ocr_review, source_pages, paronym_review
 from .catalog import ANIMACIES, ASPECTS, PARTS_OF_SPEECH, RELATIONS
 
 
@@ -463,7 +463,7 @@ def review_inbox(request):
 
 @api_errors
 @require_http_methods(["GET"])
-def relationship_review_next(request):
+def relationship_review_next(request, paronyms=False):
     denied = require(request, "edit")
     if denied is not None:
         return denied
@@ -471,13 +471,13 @@ def relationship_review_next(request):
         after = int(request.GET.get("after", "0"))
     except (TypeError, ValueError) as exc:
         raise services.BadRequest("Invalid relationship review cursor") from exc
-    return respond(relationship_review.next_review(
-        request.GET.get("queue", "pending"), after))
+    review = paronym_review if paronyms else relationship_review
+    return respond(review.next_review(request.GET.get("queue", "pending"), after))
 
 
 @api_errors
 @require_http_methods(["PATCH"])
-def relationship_review_decide(request, review_id: int):
+def relationship_review_decide(request, review_id: int, paronyms=False):
     denied = require(request, "edit")
     if denied is not None:
         return denied
@@ -485,7 +485,8 @@ def relationship_review_decide(request, review_id: int):
     services.fields(payload, {"action", "notes"})
     if "action" not in payload:
         raise services.BadRequest("Action required")
-    return respond(relationship_review.decide(
+    review = paronym_review if paronyms else relationship_review
+    return respond(review.decide(
         review_id, payload["action"], payload.get("notes", "")))
 
 

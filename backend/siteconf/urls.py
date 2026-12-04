@@ -47,6 +47,8 @@ urlpatterns = [
     path("api/ocr-review/next", dictionary.ocr_review_next),
     path("api/ocr-review/<int:review_id>/decision", dictionary.ocr_review_decide),
     path("api/relationship-review/next", dictionary.relationship_review_next),
+    path("api/paronym-review/next", dictionary.relationship_review_next, {"paronyms": True}),
+    path("api/paronym-review/<int:review_id>/decision", dictionary.relationship_review_decide, {"paronyms": True}),
     path("api/relationship-review/<int:review_id>/decision", dictionary.relationship_review_decide),
     path("api/pronunciation-review/next", dictionary.pronunciation_review_next),
     path("api/pronunciation-review/<int:word_id>/defer", dictionary.pronunciation_review_defer),
