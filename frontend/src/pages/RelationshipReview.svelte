@@ -64,6 +64,8 @@
   }
 </script>
 
+<svelte:head><title>{result?.item ? `${result.item.source_lemma} → ${result.item.target_lemma} · Relationship review | Ruslex` : 'Relationship review | Ruslex'}</title></svelte:head>
+
 <div class="mb-6">
   <p class="kicker">Uncertain proposals only</p>
   <h2 class="text-2xl font-bold">Relationship review</h2>

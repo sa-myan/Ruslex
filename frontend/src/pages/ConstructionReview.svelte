@@ -68,6 +68,8 @@
   }
 </script>
 
+<svelte:head><title>{result?.item ? `${result.item.pattern} · Construction review | Ruslex` : 'Construction review | Ruslex'}</title></svelte:head>
+
 <div class="mb-5">
   <p class="kicker">Review workflow</p>
   <h2 class="text-3xl font-bold">Construction review</h2>

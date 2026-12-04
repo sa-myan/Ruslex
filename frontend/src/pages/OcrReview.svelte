@@ -90,6 +90,8 @@
   }
 </script>
 
+<svelte:head><title>{result?.item ? `${result.item.surface} · OCR review | Ruslex` : 'OCR review | Ruslex'}</title></svelte:head>
+
 <div class="mb-6">
   <p class="kicker">Ambiguous textbook forms</p>
   <h2 class="text-2xl font-bold">OCR exceptions</h2>

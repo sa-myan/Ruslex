@@ -144,6 +144,8 @@
 
 </script>
 
+<svelte:head><title>{item ? `${item.lemma} · Semantic review | Ruslex` : 'Semantic review | Ruslex'}</title></svelte:head>
+
 {#snippet evidence(sense: Sense)}
   {#if sense.description}
     <p class="text-sm opacity-75 mt-1">{sense.description}</p>

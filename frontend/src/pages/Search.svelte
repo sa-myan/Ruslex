@@ -136,6 +136,8 @@
   }
 </script>
 
+<svelte:head><title>{query.trim() ? `Search · ${query.trim()} | Ruslex` : 'Dictionary | Ruslex'}</title></svelte:head>
+
 <div class="mb-7">
   <p class="kicker">Dictionary</p>
   <h2 class="text-3xl md:text-4xl font-bold mt-2">

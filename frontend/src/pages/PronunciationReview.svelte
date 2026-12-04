@@ -141,6 +141,8 @@
   }
 </script>
 
+<svelte:head><title>{result?.entry ? `${result.entry.stressed_lemma ?? result.entry.lemma} · Stress and ё review | Ruslex` : 'Stress and ё review | Ruslex'}</title></svelte:head>
+
 <div class="mb-5">
   <p class="kicker">Pronunciation workflow</p>
   <h2 class="text-3xl font-bold">Stress and ё review</h2>

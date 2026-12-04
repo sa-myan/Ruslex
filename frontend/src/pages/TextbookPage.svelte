@@ -42,7 +42,7 @@
 </script>
 
 <svelte:head>
-  <title>{page ? `${page.title} · PDF ${page.pdf_page} | Ruslex` : 'Book reader | Ruslex'}</title>
+  <title>{page ? `${page.title} · PDF ${page.pdf_page} | Ruslex` : book ? `${book.title} | Ruslex` : 'Book reader | Ruslex'}</title>
 </svelte:head>
 
 <div class="mb-5">

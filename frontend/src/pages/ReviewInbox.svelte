@@ -40,6 +40,8 @@
   }
 </script>
 
+<svelte:head><title>{selected ? `${report?.categories.find(c => c.id === selected)?.label ?? selected} · Review inbox | Ruslex` : 'Review inbox | Ruslex'}</title></svelte:head>
+
 <div class="mb-6">
   <p class="kicker">Human exceptions only</p>
   <h2 class="text-3xl font-bold">Review inbox</h2>

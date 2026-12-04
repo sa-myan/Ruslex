@@ -69,6 +69,8 @@
   }
 </script>
 
+<svelte:head><title>{entry ? `${entry.stressed_lemma ?? entry.lemma} · References | Ruslex` : 'References | Ruslex'}</title></svelte:head>
+
 <button class="btn btn-ghost btn-sm mb-5" onclick={() => navigate(`/word/${wordId}`)}>← Entry</button>
 <p class="kicker">Source evidence</p>
 <h2 class="text-3xl font-bold mt-2 mb-2">References</h2>

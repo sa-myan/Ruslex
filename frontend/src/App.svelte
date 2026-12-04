@@ -22,6 +22,7 @@
   import ConstructionReview from './pages/ConstructionReview.svelte';
   import SenseCleanup from './pages/SenseCleanup.svelte';
   import Login from './pages/Login.svelte';
+  import NotFound from './pages/NotFound.svelte';
 
   let ready = $state(false);
   let menuOpen = $state(false);
@@ -133,7 +134,6 @@
 </script>
 
 <svelte:head>
-  <title>Russian Lexicon</title>
   <meta name="description" content="A learner-friendly Russian vocabulary library" />
 </svelte:head>
 
@@ -210,7 +210,7 @@
       {:else if path === '/login'}
         <Login />
       {:else}
-        <div class="surface p-8">Page not found. <button class="link" onclick={() => goTo('/')}>Return to dictionary</button></div>
+        <NotFound />
       {/if}
     </main>
   </div>

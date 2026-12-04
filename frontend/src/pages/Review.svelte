@@ -61,6 +61,8 @@
   }
 </script>
 
+<svelte:head><title>{batch?.word ? `${batch.word.lemma} · Fast review | Ruslex` : 'Fast review | Ruslex'}</title></svelte:head>
+
 {#if $reviewMode}
   <div class="mb-6">
     <p class="kicker">Review workflow</p>

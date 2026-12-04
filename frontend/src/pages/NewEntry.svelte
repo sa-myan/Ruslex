@@ -41,6 +41,8 @@
   }
 </script>
 
+<svelte:head><title>{lemma.trim() ? `Add entry · ${lemma.trim()} | Ruslex` : 'Add entry | Ruslex'}</title></svelte:head>
+
 <p class="kicker">Editor</p>
 <h2 class="text-3xl font-bold mt-2 mb-6">Add a dictionary entry</h2>
 <section class="surface p-6 max-w-2xl">

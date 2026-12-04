@@ -40,6 +40,8 @@
   }
 </script>
 
+<svelte:head><title>{q.trim() ? `Constructions · ${q.trim()} | Ruslex` : 'Constructions | Ruslex'}</title></svelte:head>
+
 <div class="mb-6">
   <p class="kicker">Language reference</p>
   <h2 class="text-3xl font-bold">Constructions</h2>
