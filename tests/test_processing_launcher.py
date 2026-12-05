@@ -175,6 +175,15 @@ class ProcessingLauncherTest(unittest.TestCase):
             "rehearsal python -m processing.cli paronyms status paronyms_all_v1 --json"
         ])
 
+    def test_jobs_runs_on_host_without_starting_any_container(self):
+        python = self.root / "bin" / "python3"
+        python.write_text('#!/bin/sh\nprintf "%s\\n" "$*"\n')
+        python.chmod(0o755)
+        result = self.run_command("jobs", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "scripts/processing_jobs.py --json")
+        self.assertEqual(self.log_lines(), [])
+
     def test_bad_uid_does_not_launch_docker(self):
         (self.project / ".env").write_text(
             f"DATA_ROOT={self.data}\nPUID=0\nPGID=1234\n"

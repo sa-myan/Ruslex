@@ -23,6 +23,36 @@ Use [VPS_FOUNDATIONS.md](VPS_FOUNDATIONS.md) for the underlying server layout.
 command. `./manage.sh update` remains as an alias for the old workflow but
 should not be used in scripts with ambiguous meaning.
 
+## Active AI jobs
+
+`./process.sh jobs` lists active Ruslex AI processing containers, including jobs
+launched with `background`, paronym `start`, and ordinary foreground commands
+that are still running. Each summary identifies the task, workspace, book/model
+when available, container state, current stage and latest batch counts from logs.
+Provider cooldowns are shown with the retry time. Jobs from before this command
+was introduced are discovered automatically.
+
+```sh
+./process.sh jobs
+watch -n 10 './process.sh jobs'
+./process.sh jobs --json
+docker logs -f CONTAINER_NAME
+```
+
+This command runs on the host using Python 3 and read-only Docker queries.
+Updating the checkout is sufficient; no image rebuild or job restart is needed.
+It never launches workers or changes their state. A Docker access failure is
+reported as an error, rather than as an empty job list. With no active jobs, it
+prints `No active Ruslex AI processing jobs.`
+
+This is an inventory of the processing worker containers, not a history of
+completed jobs or an inventory of unrelated AI programs on the host. Auto-removed
+containers disappear on completion. Progress is the latest logged stage count;
+stages without batch logging show only the task/state. A shared provider cooldown
+can affect the next request while an existing request is still finishing. If host
+permissions prevent reading saved settings or cooldowns, available container/log
+information is still shown. Use `--project NAME` for a custom Compose project name.
+
 ## Backups
 
 `./manage.sh backup` uses SQLite's online backup API so an active WAL database

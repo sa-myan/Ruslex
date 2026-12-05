@@ -33,6 +33,7 @@ cd /srv/apps/ruslex
 ./manage.sh deploy      # controlled website release; Caddy untouched
 ./process.sh help       # OCR/AI staging and promotion, no always-on worker
 ./process.sh doctor     # check processing state directory permissions
+./process.sh jobs       # active AI jobs, task, workspace/model and stage progress
 ```
 
 Public route: `https://ruslex.2-29-159-213.sslip.io` (when published and DNS

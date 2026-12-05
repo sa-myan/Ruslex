@@ -54,6 +54,9 @@ setup_state() {
 command=${1:-help}
 shift || true
 case "$command" in
+  jobs)
+    python3 scripts/processing_jobs.py "$@"
+    ;;
   build)
     compose build worker
     ensure_state
