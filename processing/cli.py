@@ -83,6 +83,9 @@ def main(argv=None):
     paronym_run.add_argument("--max-batches", type=int)
     paronym_run.add_argument("--timeout", type=int, default=300)
     paronym_actions.add_parser("plan", help="Show saved audit coverage and proposals").add_argument("name")
+    paronym_status = paronym_actions.add_parser("status", help="Compact progress and current running/quota state")
+    paronym_status.add_argument("name")
+    paronym_status.add_argument("--json", action="store_true", help="Return compact structured status")
     paronym_stage = paronym_actions.add_parser("stage", help="Stage proposals for the review inbox")
     paronym_stage.add_argument("name")
     paronym_stage.add_argument("--confirm", action="store_true", required=True)
@@ -360,6 +363,11 @@ def main(argv=None):
                     batch_size=args.batch_size, max_batches=args.max_batches, timeout=args.timeout)
             elif args.paronym_action == "plan":
                 result = paronyms.plan(LIVE_DB, workspace_dir(args.name))
+            elif args.paronym_action == "status":
+                result = paronyms.status(workspace_dir(args.name), provider_state=WORK_ROOT / "state/data/ruslex-ai")
+                if not args.json:
+                    print(paronyms.format_status(result))
+                    return
             else:
                 result = paronyms.stage(LIVE_DB, workspace_dir(args.name), BACKUP_ROOT, confirmed=args.confirm)
         elif args.command == "constructions":

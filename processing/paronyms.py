@@ -8,14 +8,16 @@ from difflib import SequenceMatcher
 import fcntl
 import hashlib
 import json
+import math
 from pathlib import Path
 import sqlite3
+import time
 import unicodedata
 
 from backend.dictionary.paronym_data import SCHEMA, digest, evidence, word
 from .pronunciations import _backup, _check
 from .progress import AIProgress
-from .provider import opencode
+from .provider import cooldown_deadline, opencode
 from .relation_schema import rebuild, needs_upgrade
 from .relationship_review import _live_relation
 from .storage import atomic_json, read_database, write_database, snapshot
@@ -328,6 +330,118 @@ def scan(
             raise
         progress.finish()
     return plan(live, work)
+
+
+def status(work: Path, *, provider_state: Path | None = None) -> dict:
+    """Read checkpoint coverage and the actual scanner lock, without loading proposals."""
+    running = False
+    try:
+        with (work / ".scan.lock").open("r") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                running = True
+    except FileNotFoundError:
+        pass
+    result = {
+        "audit": work.name,
+        "state": "starting" if running else "not_started",
+        "running": running,
+        "model": None,
+        "total_words": None,
+        "reviewed_words": 0,
+        "remaining_words": None,
+        "percent": 0,
+        "last_saved_at": None,
+        "provider_retry_at": None,
+        "provider_wait_seconds": 0,
+    }
+    try:
+        record = json.loads((work / "manifest.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return result
+    if record.get("policy") != POLICY:
+        raise ValueError("Unrecognized paronym audit manifest")
+    with read_database(work / "source.db") as db:
+        ids = {
+            r[0] for r in db.execute("SELECT id FROM lexemes WHERE entry_type='word'")
+        }
+    completed = set()
+    last_saved = None
+    for path in (work / "results").glob("*.json"):
+        row = json.loads(path.read_text(encoding="utf-8"))
+        wid = row.get("id")
+        if (
+            type(wid) is not int
+            or wid not in ids
+            or path.stem != f"{wid:08d}"
+            or not isinstance(row.get("relations"), list)
+        ):
+            raise ValueError("Invalid paronym checkpoint; inspect the audit plan")
+        completed.add(wid)
+        last_saved = max(last_saved or 0, path.stat().st_mtime)
+    deadline = cooldown_deadline(record["model"], provider_state)
+    wait = max(0, math.ceil(deadline - time.time()))
+    complete = len(completed) == len(ids)
+    state = (
+        "complete"
+        if complete
+        else (
+            "waiting_for_provider"
+            if running and wait
+            else "running" if running else "stopped"
+        )
+    )
+    result.update(
+        state=state,
+        model=record["model"],
+        total_words=len(ids),
+        reviewed_words=len(completed),
+        remaining_words=len(ids) - len(completed),
+        percent=round(100 * len(completed) / len(ids), 1) if ids else 100,
+        last_saved_at=(
+            datetime.fromtimestamp(last_saved, timezone.utc).isoformat(
+                timespec="seconds"
+            )
+            if last_saved is not None
+            else None
+        ),
+        provider_retry_at=(
+            datetime.fromtimestamp(deadline, timezone.utc).isoformat(timespec="seconds")
+            if wait
+            else None
+        ),
+        provider_wait_seconds=wait,
+    )
+    return result
+
+
+def format_status(report: dict) -> str:
+    labels = {
+        "starting": "Starting",
+        "not_started": "Not started",
+        "running": "Running",
+        "waiting_for_provider": "Waiting for provider limits (automatic retry)",
+        "stopped": "Stopped with unfinished work (resume the same audit)",
+        "complete": "Complete",
+    }
+    lines = [
+        f"Audit: {report['audit']}",
+        f"State: {labels[report['state']]}",
+        f"Running now: {'yes' if report['running'] else 'no'}",
+    ]
+    if report["model"]:
+        lines.append(f"Model: {report['model']}")
+    if report["total_words"] is not None:
+        lines.append(
+            f"Progress: {report['reviewed_words']:,}/{report['total_words']:,} words ({report['percent']:.1f}%) | {report['remaining_words']:,} remaining"
+        )
+    lines.append(f"Last checkpoint (UTC): {report['last_saved_at'] or 'none yet'}")
+    if report["provider_retry_at"]:
+        lines.append(
+            f"Provider cooldown until (UTC): {report['provider_retry_at']} ({report['provider_wait_seconds']:,}s)"
+        )
+    return "\n".join(lines)
 
 
 def plan(live: Path, work: Path) -> dict:

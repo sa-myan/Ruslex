@@ -167,6 +167,14 @@ class ProcessingLauncherTest(unittest.TestCase):
         self.assertNotEqual(rejected.returncode, 0)
         self.assertEqual(self.log_lines(), before)
 
+    def test_paronym_status_is_offline_noninteractive_and_never_initializes_state(self):
+        result = self.run_command("paronyms", "status", "paronyms_all_v1", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log_lines(), [
+            "compose -f docker-compose.processing.yml run --rm --no-deps -T "
+            "rehearsal python -m processing.cli paronyms status paronyms_all_v1 --json"
+        ])
+
     def test_bad_uid_does_not_launch_docker(self):
         (self.project / ".env").write_text(
             f"DATA_ROOT={self.data}\nPUID=0\nPGID=1234\n"

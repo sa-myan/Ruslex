@@ -23,13 +23,28 @@ cd /srv/apps/ruslex
 ./process.sh build
 ./process.sh paronyms init --confirm
 ./process.sh paronyms start paronyms_all_v1 --model provider/model
-./process.sh paronyms plan paronyms_all_v1
+./process.sh paronyms status paronyms_all_v1
 ```
 
 Replace `provider/model` with the model you use for the other AI jobs. `start`
 launches a detached container, so the job continues when the SSH session closes.
 Use `./process.sh paronyms logs paronyms_all_v1` while it is running. The container
 is removed on completion and the audit results stay under the processing directory.
+
+`status` prints only the current state, whether the scanner is running, the model,
+completed/total words, percentage, remaining words, last checkpoint and any shared
+provider cooldown. It reads the scanner's OS lock, so a leftover lock file cannot
+be mistaken for a running audit. It works with foreground and detached jobs,
+including audits started before this command was added. An incomplete audit with
+no active scanner is reported as stopped; use `logs` to investigate a failure.
+It does not start jobs, change checkpoints or load the full proposal report.
+
+For automatic refresh, or machine-readable output, use
+
+```sh
+watch -n 10 './process.sh paronyms status paronyms_all_v1'
+./process.sh paronyms status paronyms_all_v1 --json
+```
 
 `plan` reports the number of reviewed words, remaining words, completion state,
 new words added since the snapshot, and proposed pairs. Once results are ready,

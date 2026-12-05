@@ -3,12 +3,29 @@
 from __future__ import annotations
 
 import json
+import fcntl
+import io
+from contextlib import redirect_stdout
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
+from unittest.mock import patch
 
-from processing.paronyms import initialize, scan, plan, stage, _validate, _inputs
+from processing.paronyms import (
+    initialize,
+    scan,
+    plan,
+    stage,
+    status,
+    format_status,
+    _validate,
+    _inputs,
+)
+from processing.provider import _pause
 from processing.promotion import create_workspace, plan as promotion_plan
 from processing.relationship_review import initialize as relationship_init
 from processing.storage import read_database
@@ -128,6 +145,104 @@ class ParonymTests(unittest.TestCase):
         )
         self.assertTrue(result["complete"])
         self.assertEqual(self.seen, [1, 2, 3, 4])
+
+    def test_status_reports_not_started_without_creating_a_workspace(self):
+        report = status(self.work)
+        self.assertEqual(report["state"], "not_started")
+        self.assertFalse(report["running"])
+        self.assertIsNone(report["total_words"])
+        self.assertFalse(self.work.exists())
+
+    def test_status_reports_saved_progress_and_completion_without_proposals(self):
+        scan(
+            self.live,
+            self.work,
+            model="test/model",
+            batch_size=2,
+            max_batches=1,
+            provider=self.provider,
+        )
+        before = {p: p.read_bytes() for p in self.work.rglob("*") if p.is_file()}
+        report = status(self.work, provider_state=self.root / "no_provider_state")
+        self.assertEqual(report["state"], "stopped")
+        self.assertFalse(report["running"])
+        self.assertEqual(
+            (report["reviewed_words"], report["remaining_words"], report["percent"]),
+            (2, 2, 50),
+        )
+        self.assertIsNotNone(report["last_saved_at"])
+        self.assertNotIn("proposals", report)
+        self.assertIn("2/4 words (50.0%)", format_status(report))
+        self.assertEqual(
+            before, {p: p.read_bytes() for p in self.work.rglob("*") if p.is_file()}
+        )
+        scan(self.live, self.work, model="test/model", provider=self.provider)
+        done = status(self.work, provider_state=self.root / "no_provider_state")
+        self.assertEqual(
+            (done["state"], done["percent"], done["remaining_words"]),
+            ("complete", 100, 0),
+        )
+
+    def test_status_detects_another_process_and_shared_provider_wait(self):
+        scan(
+            self.live,
+            self.work,
+            model="test/model",
+            batch_size=2,
+            max_batches=1,
+            provider=self.provider,
+        )
+        lock_script = "import fcntl,sys; f=open(sys.argv[1]); fcntl.flock(f,fcntl.LOCK_EX); print('ready',flush=True); sys.stdin.readline()"
+        state_root = self.root / "provider_state"
+        with subprocess.Popen(
+            [sys.executable, "-c", lock_script, str(self.work / ".scan.lock")],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        ) as child:
+            try:
+                self.assertEqual(child.stdout.readline().strip(), "ready")
+                self.assertEqual(
+                    status(self.work, provider_state=state_root)["state"], "running"
+                )
+                with patch.dict("os.environ", {"RUSLEX_AI_STATE_DIR": str(state_root)}):
+                    _pause("test", 120)
+                waiting = status(self.work, provider_state=state_root)
+                self.assertTrue(waiting["running"])
+                self.assertEqual(waiting["state"], "waiting_for_provider")
+                self.assertGreater(waiting["provider_wait_seconds"], 0)
+                self.assertIsNotNone(waiting["provider_retry_at"])
+                self.assertIn("automatic retry", format_status(waiting))
+                with patch(
+                    "processing.paronyms.time.time", return_value=time.time() + 1000
+                ):
+                    recovered = status(self.work, provider_state=state_root)
+                self.assertEqual(recovered["state"], "running")
+                self.assertIsNone(recovered["provider_retry_at"])
+            finally:
+                child.communicate("\n", timeout=5)
+        self.assertEqual(
+            status(self.work, provider_state=state_root)["state"], "stopped"
+        )
+        # A leftover lock file or a provider cooldown alone never implies a live job.
+        self.assertFalse(status(self.work, provider_state=state_root)["running"])
+
+    def test_status_reports_initialization_and_supports_text_and_json_cli(self):
+        self.work.mkdir()
+        with (self.work / ".scan.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(status(self.work)["state"], "starting")
+        from processing.cli import main
+
+        with patch("processing.cli.WORK_ROOT", self.root):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                main(["paronyms", "status", self.work.name])
+            self.assertIn("Running now: no", output.getvalue())
+            output = io.StringIO()
+            with redirect_stdout(output):
+                main(["paronyms", "status", self.work.name, "--json"])
+            self.assertEqual(json.loads(output.getvalue())["state"], "not_started")
 
     def test_failure_keeps_completed_word_checkpoints(self):
         calls = 0

@@ -184,6 +184,21 @@ def _cooldown_file(scope: str) -> Path | None:
     return Path(root) / (hashlib.sha256(scope.encode()).hexdigest()[:24] + ".json")
 
 
+def cooldown_deadline(model: str, state_dir: Path | None = None) -> float:
+    """Read a saved provider cooldown without creating or changing any state."""
+    path = (
+        state_dir / (hashlib.sha256(_scope(model).encode()).hexdigest()[:24] + ".json")
+        if state_dir is not None
+        else _cooldown_file(_scope(model))
+    )
+    if path is None:
+        return 0
+    try:
+        return float(json.loads(path.read_text(encoding="utf-8"))["retry_at"])
+    except FileNotFoundError:
+        return 0  # Successful recovery can remove the file while it is being read.
+
+
 @contextmanager
 def _state_lock(scope: str):
     with _guard:
