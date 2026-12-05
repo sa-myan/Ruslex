@@ -53,6 +53,37 @@ can affect the next request while an existing request is still finishing. If hos
 permissions prevent reading saved settings or cooldowns, available container/log
 information is still shown. Use `--project NAME` for a custom Compose project name.
 
+## Persistent AI logs
+
+AI CLI runs started with the updated processing image write private logs and exit
+metadata to `${DATA_ROOT}/processing/logs`. This applies to foreground commands,
+`background`, and paronym `start`. Reading logs runs on the host and does not
+require a container or image rebuild. Recording new runs requires rebuilding the
+processing image once. Removed old containers' unsaved output cannot be recovered.
+
+```sh
+./process.sh logs                                  # recent runs/outcomes
+./process.sh logs book2_workspace --task book-run
+./process.sh logs book2_workspace --task book-run --follow
+./process.sh paronyms logs paronyms_all_v1
+./process.sh paronyms logs paronyms_all_v1 --runs
+./process.sh paronyms logs paronyms_all_v1 --run RUN_ID --tail 200
+```
+
+`logs` shows the most recent matching run; `--runs` lists IDs for earlier runs.
+`--follow` stops when that run ends. Ctrl+C stops following and leaves processing
+running. The log contains stdout/stderr; structured command stdout remains valid
+JSON. Run metadata records start/end times and the exit status. A forcibly killed
+process can leave its status unwritten; an OS lock distinguishes a live run from
+`terminated_without_exit_status` without claiming an exit code.
+
+Logs are owner-only, with three rotating segments of about 1 MiB per run and the
+ten most recent runs per task/workspace. Active runs are never pruned. Large
+outputs may discard earlier lines within a run, retaining the latest diagnostics.
+Logs can contain private dictionary results; they are outside Git and are not
+served by the public website. Permission/configuration commands do not write AI
+logs. Keep your existing manual `tee` log for runs predating this update.
+
 ## Backups
 
 `./manage.sh backup` uses SQLite's online backup API so an active WAL database

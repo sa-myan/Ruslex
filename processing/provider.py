@@ -26,6 +26,14 @@ class ProviderLimit(RuntimeError):
         self.retry_after = retry_after
 
 
+class ModelResponseError(ValueError):
+    """The model response is malformed, rather than a provider/config failure."""
+
+
+class ContextLimit(RuntimeError):
+    """This input needs a smaller batch, rather than a provider cooldown."""
+
+
 def _error(value) -> RuntimeError:
     """Recognize structured and textual limits without retrying invalid credentials."""
     text = (
@@ -37,7 +45,7 @@ def _error(value) -> RuntimeError:
         r"context.{0,25}(?:length|window|limit)|maximum.{0,15}context|prompt.{0,15}too (?:long|large)",
         lower,
     ):
-        return RuntimeError(
+        return ContextLimit(
             "AI context/token-size limit reached. Saved batches are retained; reduce the input batch size or use a model with a larger context."
         )
     limited = bool(
@@ -140,8 +148,8 @@ def model_response(stdout: str):
             problem = _error(raw)
             if isinstance(problem, ProviderLimit):
                 raise problem from exc
-        raise ValueError(
-            "OpenCode did not return parseable JSON: " + raw[:250]
+        raise ModelResponseError(
+            f"OpenCode returned incomplete or invalid JSON ({len(raw)} characters; {exc.msg} at line {exc.lineno}, column {exc.colno})."
         ) from exc
 
 
@@ -335,6 +343,8 @@ def opencode(prompt: str, model: str, executable: str, timeout: int):
     with _guard:
         probe_lock = _probe_locks.setdefault(scope, threading.Lock())
     attempts = 0
+    invalid_responses = 0
+    request_prompt = prompt
     while True:
         prior = _deadline(scope)
         # While recovering, one request probes the provider before parallel work resumes.
@@ -342,11 +352,29 @@ def opencode(prompt: str, model: str, executable: str, timeout: int):
             _wait(scope)
             observed = _deadline(scope)
             try:
-                response = _opencode_once(prompt, model, executable, timeout)
+                response = _opencode_once(request_prompt, model, executable, timeout)
             except ProviderLimit as exc:
                 attempts += 1
                 _pause(
                     scope, exc.retry_after or min(900, 60 * 2 ** min(attempts - 1, 4))
+                )
+                continue
+            except ModelResponseError as exc:
+                if observed:
+                    _clear(scope, observed)
+                invalid_responses += 1
+                if invalid_responses >= 3:
+                    raise ModelResponseError(
+                        f"OpenCode returned incomplete or invalid JSON after 3 attempts ({exc}); saved batches are retained."
+                    ) from exc
+                print(
+                    f"[AI provider] {exc} Retry {invalid_responses}/2 with a complete, concise response.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                request_prompt = prompt + (
+                    "\nThe previous response was incomplete or invalid JSON. Return ONLY one complete JSON object "
+                    "matching the requested schema. Keep explanations concise. Include every requested input ID."
                 )
                 continue
             if observed:

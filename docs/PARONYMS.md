@@ -28,8 +28,10 @@ cd /srv/apps/ruslex
 
 Replace `provider/model` with the model you use for the other AI jobs. `start`
 launches a detached container, so the job continues when the SSH session closes.
-Use `./process.sh paronyms logs paronyms_all_v1` while it is running. The container
-is removed on completion and the audit results stay under the processing directory.
+Use `./process.sh paronyms logs paronyms_all_v1` for the latest run's saved output,
+including after failure or container removal. Add `--follow` to watch it live.
+The container is removed on completion; audit results and private logs stay under
+the processing directory. The status summary includes the last recorded exit code.
 
 `status` prints only the current state, whether the scanner is running, the model,
 completed/total words, percentage, remaining words, last checkpoint and any shared
@@ -44,6 +46,9 @@ For automatic refresh, or machine-readable output, use
 ```sh
 watch -n 10 './process.sh paronyms status paronyms_all_v1'
 ./process.sh paronyms status paronyms_all_v1 --json
+./process.sh paronyms logs paronyms_all_v1 --follow
+./process.sh paronyms logs paronyms_all_v1 --runs
+./process.sh paronyms logs paronyms_all_v1 --run RUN_ID --tail 200
 ```
 
 `plan` reports the number of reviewed words, remaining words, completion state,
@@ -96,6 +101,13 @@ For a small foreground trial or a scheduled slice of the audit, use
 
 ## Provider limits across all AI stages
 
+Incomplete or malformed JSON is retried twice by the shared provider caller.
+The paronym audit also repairs schema errors and splits persistently failing
+batches into smaller groups, down to a single word. Successful parts are saved
+immediately. A still-invalid single-word response stops with its ID and leaves
+that word pending for investigation. Authentication and configuration failures
+stop promptly. Existing audit snapshots and completed-word checkpoints remain valid.
+
 The common OpenCode request runner handles reported rate limits, quota exhaustion
 and retry delays for all AI commands, including book processing, OCR, constructions,
 pronunciation and semantic review. It waits for the provider's Retry-After/reset
@@ -115,7 +127,7 @@ Any supported AI analysis command can also run detached through the common wrapp
 ```sh
 ./process.sh background book2_ai book-run book2_workspace --model provider/model
 # Follow the running job
-# docker logs -f ruslex-ai-book2_ai
+# ./process.sh logs book2_workspace --task book-run --follow
 ```
 
 ## Schema and existing imports

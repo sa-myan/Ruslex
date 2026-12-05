@@ -57,6 +57,9 @@ case "$command" in
   jobs)
     python3 scripts/processing_jobs.py "$@"
     ;;
+  logs)
+    python3 scripts/processing_logs.py "$@"
+    ;;
   build)
     compose build worker
     ensure_state
@@ -107,7 +110,7 @@ case "$command" in
     esac
     ensure_state
     compose run --rm --no-deps -d --name "ruslex-ai-$name" worker python -m processing.cli "$@"
-    echo "AI job running. Follow it with docker logs -f ruslex-ai-$name"
+    echo "AI job running. Logs survive container removal: ./process.sh logs (list runs), then ./process.sh logs WORKSPACE --follow"
     ;;
   paronyms)
     case "${1:-}" in
@@ -124,7 +127,8 @@ case "$command" in
           ''|*[!a-zA-Z0-9_-]*) echo 'Provide an audit name (letters, digits, _ or -).' >&2; exit 2 ;;
         esac
         if [ "$operation" = logs ]; then
-          docker logs -f "ruslex-paronyms-$name"
+          shift
+          python3 scripts/processing_logs.py "$name" --task paronyms "$@"
         else
           ensure_state
           compose run --rm --no-deps -d --name "ruslex-paronyms-$name" worker python -m processing.cli paronyms run "$@"

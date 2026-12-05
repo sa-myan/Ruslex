@@ -26,7 +26,7 @@ from processing.paronyms import (
     _validate,
     _inputs,
 )
-from processing.provider import _pause
+from processing.provider import _pause, ModelResponseError, ContextLimit
 from processing.promotion import create_workspace, plan as promotion_plan
 from processing.relationship_review import initialize as relationship_init
 from processing.storage import read_database
@@ -298,6 +298,63 @@ class ParonymTests(unittest.TestCase):
             main(["paronyms", "stats", self.work.name])
         self.assertEqual(json.loads(output.getvalue())["proposals"], 1)
         self.assertNotIn("Distinct meanings", output.getvalue())
+
+    def test_truncated_batches_split_and_resume_successful_words_without_skipping_failures(
+        self,
+    ):
+        calls = []
+
+        def small_only(prompt, *args):
+            batch = json.loads(
+                prompt.split("INPUT:\n", 1)[1].split("\nCorrect the previous", 1)[0]
+            )
+            calls.append([row["id"] for row in batch])
+            if len(batch) > 1:
+                raise ModelResponseError("truncated after bounded provider retries")
+            if batch[0]["id"] == 3:
+                raise ModelResponseError("single-word output remains invalid")
+            return self.provider(prompt, *args)
+
+        with self.assertRaisesRegex(RuntimeError, "word ID 3"):
+            scan(
+                self.live,
+                self.work,
+                model="test/model",
+                batch_size=4,
+                provider=small_only,
+            )
+        self.assertEqual(plan(self.live, self.work)["reviewed_words"], 2)
+        self.assertFalse((self.work / "results/00000003.json").exists())
+        self.assertFalse((self.work / "results/00000004.json").exists())
+        self.seen.clear()
+        completed = scan(
+            self.live, self.work, model="test/model", provider=self.provider
+        )
+        self.assertTrue(completed["complete"])
+        self.assertEqual(self.seen, [3, 4])
+        self.assertEqual(calls[:4], [[1, 2, 3, 4], [1, 2], [1], [2]])
+
+    def test_context_limits_and_validation_failures_also_reduce_batches(self):
+        for error in (ContextLimit("input too large"), ValueError("invalid response")):
+            work = self.root / type(error).__name__
+
+            def small_only(prompt, *args):
+                batch = json.loads(
+                    prompt.split("INPUT:\n", 1)[1].split("\nCorrect the previous", 1)[0]
+                )
+                if len(batch) > 1:
+                    raise error
+                return self.provider(prompt, *args)
+
+            self.assertTrue(
+                scan(
+                    self.live,
+                    work,
+                    model="test/model",
+                    batch_size=4,
+                    provider=small_only,
+                )["complete"]
+            )
 
     def test_failure_keeps_completed_word_checkpoints(self):
         calls = 0

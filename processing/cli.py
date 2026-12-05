@@ -685,4 +685,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    from .job_logs import run_logged
+    raise SystemExit(run_logged(main))

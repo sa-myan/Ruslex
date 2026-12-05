@@ -18,16 +18,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from processing.provider import cooldown_deadline
 
-TASKS = {
-    ("book-run",): "Book processing",
-    ("book-stress-run",): "Book stress / yo review",
-    ("enrich-run",): "Lexical enrichment",
-    ("resolve",): "OCR word review",
-    ("paronyms", "run"): "Paronym audit",
-    ("stress", "ai-run"): "Stress / yo review",
-    ("constructions", "scan"): "Construction extraction",
-    ("sense-cleanup", "suggest"): "Meaning review",
-}
+from processing.job_logs import TASKS, task, option
+
 INSPECT = (
     '{"id":{{json .Id}},"name":{{json .Name}},"command":{{json .Config.Cmd}},'
     '"state":{{json .State.Status}},"started_at":{{json .State.StartedAt}},'
@@ -44,39 +36,6 @@ def docker(*args):
         timeout=15,
         check=False,
     )
-
-
-def option(args, name):
-    for index, value in enumerate(args):
-        if value.startswith(name + "="):
-            return value.split("=", 1)[1]
-        if value == name and index + 1 < len(args):
-            return args[index + 1]
-    return None
-
-
-def task(command):
-    """Recognize analysis commands, excluding auth, plans and offline promotion."""
-    if not isinstance(command, list):
-        return None
-    for index in range(len(command) - 1):
-        if command[index : index + 2] == ["-m", "processing.cli"]:
-            args = command[index + 2 :]
-            for prefix, label in TASKS.items():
-                if args[: len(prefix)] == list(prefix):
-                    tail = args[len(prefix) :]
-                    workspace = (
-                        tail[0] if tail and not tail[0].startswith("-") else None
-                    )
-                    return {
-                        "processing": label,
-                        "workspace": workspace,
-                        "book": option(tail, "--book"),
-                        "model": option(tail, "--model"),
-                        "verify_model": option(tail, "--verify-model"),
-                        "dry_run": "--dry-run" in tail,
-                    }
-    return None
 
 
 def log_progress(output):

@@ -192,6 +192,17 @@ class ProcessingLauncherTest(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "scripts/processing_jobs.py --json")
         self.assertEqual(self.log_lines(), [])
 
+    def test_persistent_logs_are_read_on_host_even_after_the_container_is_gone(self):
+        python = self.root / "bin" / "python3"
+        python.write_text('#!/bin/sh\nprintf "%s\\n" "$*"\n')
+        python.chmod(0o755)
+        result = self.run_command("paronyms", "logs", "audit", "--tail", "20")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "scripts/processing_logs.py audit --task paronyms --tail 20")
+        result = self.run_command("logs", "audit", "--runs")
+        self.assertEqual(result.stdout.strip(), "scripts/processing_logs.py audit --runs")
+        self.assertEqual(self.log_lines(), [])
+
     def test_bad_uid_does_not_launch_docker(self):
         (self.project / ".env").write_text(
             f"DATA_ROOT={self.data}\nPUID=0\nPGID=1234\n"

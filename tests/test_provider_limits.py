@@ -174,6 +174,45 @@ class ProviderLimitTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             provider.model_response(output)
 
+    def test_truncated_json_is_retried_without_creating_quota_cooldowns(self):
+        invalid = json.dumps(
+            {
+                "type": "text",
+                "part": {
+                    "text": '{"results":[{"id":3276,"relations":[{"target_lemma":"горючий","confidence":'
+                },
+            }
+        )
+        valid = json.dumps({"type": "text", "part": {"text": '{"results":[]}'}})
+        with patch(
+            "processing.provider.subprocess.run",
+            side_effect=[
+                SimpleNamespace(returncode=0, stdout=invalid, stderr=""),
+                SimpleNamespace(returncode=0, stdout=valid, stderr=""),
+            ],
+        ) as calls:
+            self.assertEqual(
+                provider.opencode("original", "test/model", "opencode", 30),
+                {"results": []},
+            )
+        self.assertEqual(calls.call_count, 2)
+        self.assertIn("complete JSON", calls.call_args_list[1].args[0][-1])
+        self.assertEqual(self.sleeps, [])
+        self.assertEqual(list(Path(self.temp.name).glob("*.json")), [])
+
+    def test_invalid_json_retries_are_bounded_and_do_not_log_model_payloads(self):
+        invalid = json.dumps(
+            {"type": "text", "part": {"text": "PRIVATE OUTPUT INCOMPLETE {"}}
+        )
+        with patch(
+            "processing.provider.subprocess.run",
+            return_value=SimpleNamespace(returncode=0, stdout=invalid, stderr=""),
+        ) as calls:
+            with self.assertRaises(provider.ModelResponseError) as error:
+                provider.opencode("prompt", "test/model", "opencode", 30)
+        self.assertEqual(calls.call_count, 3)
+        self.assertNotIn("PRIVATE", str(error.exception))
+
     def test_user_interrupt_can_stop_a_quota_wait(self):
         provider._pause("test", 3600)
         with patch(
