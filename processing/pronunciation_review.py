@@ -58,7 +58,7 @@ def plan(live: Path) -> dict:
                  AND l.human_status!='hidden'
                  AND NOT EXISTS(
                      SELECT 1 FROM lexeme_pronunciations p
-                     WHERE p.lexeme_id=l.id AND p.verification='verified'
+                     WHERE p.lexeme_id=l.id AND p.verification IN ('verified','source_backed')
                  )"""
         ).fetchone()[0]
         ready = installed(db)
@@ -68,7 +68,7 @@ def plan(live: Path) -> dict:
                WHERE l.entry_type IN ('word','abbreviation') AND l.human_status!='hidden'
                  AND NOT EXISTS(
                      SELECT 1 FROM lexeme_pronunciations p
-                     WHERE p.lexeme_id=l.id AND p.verification='verified'
+                     WHERE p.lexeme_id=l.id AND p.verification IN ('verified','source_backed')
                  )"""
         ).fetchone()[0] if ready else 0
     return {"schema_ready": ready, "unresolved": pending,

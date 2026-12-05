@@ -6,13 +6,14 @@ from accounts.models import SiteOptions
 
 
 class Command(BaseCommand):
-    help = "Create default reviewer and editor groups"
+    help = "Create default reviewer, editor and query groups"
 
     def handle(self, *args, **options):
         content_type = ContentType.objects.get_for_model(SiteOptions)
         mapping = {
             "Reviewer": ["review_lexicon"],
             "Editor": ["review_lexicon", "edit_lexicon"],
+            "Query user": ["query_lexicon"],
         }
         for name, codenames in mapping.items():
             group, _ = Group.objects.get_or_create(name=name)

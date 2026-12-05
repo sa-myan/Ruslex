@@ -21,6 +21,7 @@ from processing.paradigms import initialize as init_forms
 from processing.pronunciation_review import initialize as init_review
 from processing.pronunciations import initialize as init_pronunciations
 from processing.constructions import initialize as init_constructions
+from processing.paronyms import initialize as init_paronyms
 
 
 def create_fixture(db_path: Path, backups: Path) -> None:
@@ -39,6 +40,13 @@ def create_fixture(db_path: Path, backups: Path) -> None:
             "INSERT INTO senses(id,lexeme_id,meaning) VALUES(?,?,?)",
             [(1, 1, "to read"), (2, 2, "secret"), (3, 3, "book")],
         )
+        # Provide a real, self-contained textbook page for the protected
+        # full-page reviewer API tests.
+        db.execute("INSERT INTO books(id,title,edition) VALUES(1,'Fixture Textbook','')")
+        db.execute(
+            "INSERT INTO pages(id,book_id,pdf_page,printed_page,markdown,source) "
+            "VALUES(1,1,3,2,'Читать книгу.\\nВторая строка.','fixture')"
+        )
         db.execute("INSERT INTO tags(name,category) VALUES('vocabulary','semantic')")
         db.commit()
 
@@ -48,6 +56,7 @@ def create_fixture(db_path: Path, backups: Path) -> None:
     init_forms(db_path, backups)
     init_review(db_path, backups)
     init_constructions(db_path, backups)
+    init_paronyms(db_path, backups)
     with sqlite3.connect(db_path) as db:
         db.execute(
             """INSERT INTO lexeme_forms(

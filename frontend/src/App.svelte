@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { currentPath, navigate } from './lib/navigation';
-  import { editMode, reviewMode, refreshUser } from './lib/session';
+  import { editMode, reviewMode, refreshUser, user } from './lib/session';
   import { mutate } from './lib/http';
   import { errorMessage } from './lib/errors';
   import { theme, toggleTheme } from './lib/theme';
@@ -10,14 +10,20 @@
   import Search from './pages/Search.svelte';
   import Entry from './pages/Entry.svelte';
   import References from './pages/References.svelte';
+  import TextbookPage from './pages/TextbookPage.svelte';
+  import Books from './pages/Books.svelte';
   import Stats from './pages/Stats.svelte';
   import Review from './pages/Review.svelte';
+  import ReviewInbox from './pages/ReviewInbox.svelte';
+  import RelationshipReview from './pages/RelationshipReview.svelte';
   import PronunciationReview from './pages/PronunciationReview.svelte';
   import NewEntry from './pages/NewEntry.svelte';
   import Constructions from './pages/Constructions.svelte';
   import ConstructionReview from './pages/ConstructionReview.svelte';
   import SenseCleanup from './pages/SenseCleanup.svelte';
   import Login from './pages/Login.svelte';
+  import NotFound from './pages/NotFound.svelte';
+  import QueryConsole from './pages/QueryConsole.svelte';
 
   let ready = $state(false);
   let menuOpen = $state(false);
@@ -28,6 +34,8 @@
 
   let path = $derived($currentPath);
   let wordMatch = $derived(path.match(/^\/word\/(\d+)(\/references)?$/));
+  let textbookPageMatch = $derived(path.match(/^\/textbook-page\/(\d+)$/));
+  let bookMatch = $derived(path.match(/^\/books\/(\d+)$/));
   $effect(() => {
     document.body.classList.toggle('ruslex-drawer-open', menuOpen && !desktopSidebar);
   });
@@ -127,7 +135,6 @@
 </script>
 
 <svelte:head>
-  <title>Russian Lexicon</title>
   <meta name="description" content="A learner-friendly Russian vocabulary library" />
 </svelte:head>
 
@@ -173,6 +180,12 @@
         <div class="loading loading-spinner"></div>
       {:else if path === '/'}
         <Search />
+      {:else if textbookPageMatch}
+        {#key textbookPageMatch[1]}<TextbookPage pageId={Number(textbookPageMatch[1])} />{/key}
+      {:else if path === '/books'}
+        <Books />
+      {:else if bookMatch}
+        {#key bookMatch[1]}<TextbookPage bookId={Number(bookMatch[1])} />{/key}
       {:else if wordMatch && wordMatch[2]}
         {#key wordMatch[1]}<References wordId={Number(wordMatch[1])} />{/key}
       {:else if wordMatch}
@@ -181,8 +194,16 @@
         <Stats />
       {:else if path === '/constructions'}
         <Constructions />
+      {:else if path === '/query' && $user?.can_query}
+        <QueryConsole />
       {:else if path === '/construction-review' && $reviewMode}
         <ConstructionReview />
+      {:else if path === '/review-inbox' && ($reviewMode || $editMode)}
+        <ReviewInbox />
+      {:else if path === '/paronym-review' && $editMode}
+        <RelationshipReview paronyms />
+      {:else if path === '/relationship-review' && $editMode}
+        <RelationshipReview />
       {:else if path === '/review' && $reviewMode}
         <Review />
       {:else if path === '/sense-cleanup' && $editMode}
@@ -194,7 +215,7 @@
       {:else if path === '/login'}
         <Login />
       {:else}
-        <div class="surface p-8">Page not found. <button class="link" onclick={() => goTo('/')}>Return to dictionary</button></div>
+        <NotFound />
       {/if}
     </main>
   </div>

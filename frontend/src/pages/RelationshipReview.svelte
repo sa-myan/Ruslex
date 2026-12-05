@@ -1,0 +1,167 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { request, mutate } from '../lib/http';
+  import { errorMessage } from '../lib/errors';
+  import ReviewActions from '../components/ReviewActions.svelte';
+  interface Props { paronyms?: boolean }
+  let { paronyms = false }: Props = $props();
+  let endpoint = $derived(paronyms ? '/api/paronym-review' : '/api/relationship-review');
+  type Relation = {
+    id: number; source_lexeme_id: number; target_lexeme_id: number;
+    source_lemma: string; target_lemma: string; source_meaning: string | null;
+    target_meaning: string | null; relation_type: string;
+    reason: string; notes: string; review_status: string;
+    book_title: string; book_edition: string;
+    source_pages: {page_id: number; pdf_page: number; printed_page: number; title: string; lexeme_id: number; lemma: string; context: string}[];
+    synonym_links?: { id: number; source_sense_id: number | null; target_sense_id: number | null; notes: string }[];
+    stale?: boolean;
+  };
+  type Result = {
+    installed: boolean; item: Relation | null; counts: Record<string, number>; total: number;
+  };
+  let queue = $state<'pending' | 'deferred' | 'all' | 'done'>('pending');
+  let result = $state<Result | null>(null);
+  let after = $state(0);
+  let note = $state('');
+  let error = $state('');
+  let notice = $state('');
+  let busy = $state(false);
+  let seq = 0;
+  onMount(() => { void load(); });
+  async function load(): Promise<void> {
+    const now = ++seq;
+    busy = true;
+    error = '';
+    try {
+      const res = await request<Result>(
+        `${endpoint}/next?queue=${queue}&after=${after}`);
+      if (seq === now) {
+        result = res;
+        note = res.item?.notes ?? '';
+      }
+    } catch (err) { if (now === seq) error = errorMessage(err); }
+    finally { if (now === seq) busy = false; }
+  }
+  async function decide(action: 'approve' | 'reject' | 'defer' | 'undo'): Promise<void> {
+    const id = result?.item?.id;
+    if (!id || busy) return;
+    busy = true;
+    error = '';
+    try {
+      await mutate(`${endpoint}/${id}/decision`, 'PATCH', {
+        action, notes: note,
+      });
+      notice = action === 'undo' ? 'Decision undone.' :
+        action === 'approve' ? 'Relationship added.' :
+        action === 'reject' ? 'Proposal rejected.' : 'Deferred for later.';
+      if (action === 'undo') queue = 'all';
+      after = action === 'undo' ? id - 1 : id;
+      busy = false;
+      await load();
+    } catch (err) { error = errorMessage(err); busy = false; }
+  }
+  function skip(): void {
+    if (!result?.item || busy) return;
+    after = result.item.id;
+    void load();
+  }
+  function changeQueue(): void {
+    after = 0; result = null; notice = '';
+    void load();
+  }
+</script>
+
+<svelte:head><title>{result?.item ? `${result.item.source_lemma} → ${result.item.target_lemma} · ${paronyms ? 'Paronym' : 'Relationship'} review | Ruslex` : `${paronyms ? 'Paronym' : 'Relationship'} review | Ruslex`}</title></svelte:head>
+
+<div class="mb-6">
+  <p class="kicker">Uncertain proposals only</p>
+  <h2 class="text-2xl font-bold">{paronyms ? 'Paronym review' : 'Relationship review'}</h2>
+  <p class="text-sm opacity-70 mt-2">
+    {#if paronyms}
+      Check the meaning and usage of these similar words. Approval adds a paronym link
+      and replaces the listed synonym links. Reviewed decisions can be undone.
+    {:else}
+      Proposed links are not added until you approve them. AI decisions are suggestions,
+      not independently verified facts.
+    {/if}
+  </p>
+</div>
+<section class="surface p-4 sm:p-5">
+  <div class="flex justify-between items-center gap-3 flex-wrap">
+    <label class="field">
+      <span>Queue</span>
+      <select bind:value={queue} onchange={changeQueue}>
+        <option value="pending">Pending</option>
+        <option value="deferred">Deferred</option>
+        <option value="all">All unresolved</option>
+        <option value="done">Previously decided</option>
+      </select>
+    </label>
+    <span class="badge badge-outline">{result?.total ?? '—'} items</span>
+  </div>
+  {#if error}<p class="text-error my-3" role="alert">{error}</p>{/if}
+  {#if notice}<p class="text-success my-3" role="status">{notice}</p>{/if}
+  {#if busy}<span class="loading loading-spinner" aria-label="Loading"></span>{/if}
+  {#if result && !result.installed}
+    <p class="mt-4">No {paronyms ? 'paronym' : 'relationship'} proposals have been staged yet.</p>
+  {:else if result?.item}
+    {@const item = result.item}
+    <div class="mt-5 space-y-4">
+      <div class="text-xs opacity-60">{item.book_title} · {item.relation_type}</div>
+      <div class="flex gap-3 items-center flex-wrap">
+        <a class="link link-primary russian text-xl" href={`/word/${item.source_lexeme_id}`} target="_blank" rel="noopener noreferrer">{item.source_lemma} ↗</a>
+        <span class="opacity-60">→</span>
+        <a class="link link-primary russian text-xl" href={`/word/${item.target_lexeme_id}`} target="_blank" rel="noopener noreferrer">{item.target_lemma} ↗</a>
+      </div>
+      {#if item.source_meaning || item.target_meaning}
+        <p class="text-sm opacity-80">{item.source_meaning ?? 'Any meaning'} ↔ {item.target_meaning ?? 'Any meaning'}</p>
+      {/if}
+      <p class="text-sm">{item.reason}</p>
+      {#if item.review_status === 'pending' || item.review_status === 'deferred'}
+        <ReviewActions subject={`${item.source_lemma} → ${item.target_lemma}`} {busy} actions={[
+          { label: 'Approve', key: 'a', variant: 'btn-success', disabled: item.stale, run: () => decide('approve') },
+          { label: 'Reject', key: 'r', variant: 'btn-error', run: () => decide('reject') },
+          { label: 'Defer', key: 'd', run: () => decide('defer') },
+          { label: 'Skip', key: 's', variant: 'btn-ghost', run: skip },
+        ]} />
+      {:else}
+        <ReviewActions subject={`Decision recorded · ${item.review_status}`} {busy}
+          actions={[
+            ...(paronyms ? [{ label: 'Undo decision', key: 'u', run: () => decide('undo') }] : []),
+            { label: 'Next', key: 's', run: skip },
+          ]} />
+      {/if}
+      {#if paronyms && item.stale && (item.review_status === 'pending' || item.review_status === 'deferred')}
+        <p class="text-warning text-sm" role="status">Words, meanings or synonym links changed since this audit. Run a fresh audit to approve a current proposal.</p>
+      {/if}
+      {#if paronyms && item.synonym_links?.length}
+        <div class="border border-base-300 rounded-lg p-3 text-sm">
+          <h4 class="font-semibold">Synonym links replaced on approval ({item.synonym_links.length})</h4>
+          {#each item.synonym_links as link (link.id)}
+            <p class="mt-2">#{link.id} · {link.source_sense_id === null && link.target_sense_id === null
+              ? 'Whole entries' : `Meaning IDs ${link.source_sense_id ?? 'any'} ↔ ${link.target_sense_id ?? 'any'}`}
+              {#if link.notes}<span class="opacity-65"> · {link.notes}</span>{/if}</p>
+          {/each}
+        </div>
+      {/if}
+      <label class="field w-full">
+        <span>Review note (optional)</span>
+        <textarea class="textarea textarea-bordered w-full" rows="2" bind:value={note} maxlength="1000"></textarea>
+      </label>
+      {#if item.source_pages.length}
+        <div>
+          <h4 class="font-semibold mb-2">Textbook evidence</h4>
+          {#each item.source_pages as page (page.page_id + ':' + page.lexeme_id)}
+            <div class="border-t border-base-300 py-2">
+              <small class="opacity-65">{page.lemma} · {page.title} · PDF {page.pdf_page} · printed {page.printed_page}</small>
+              <a class="link link-primary text-xs ml-2" href={`/textbook-page/${page.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>
+              <p class="russian text-sm mt-1">{page.context}</p>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {:else if result}
+    <p class="mt-5 opacity-70">No proposals remain in this queue.</p>
+  {/if}
+</section>

@@ -13,11 +13,13 @@
     refresh: () => Promise<boolean>;
     onSaved: () => void;
     onSaveStart: () => void;
+    aspectPairs?: 'only' | 'exclude';
+    showArchived?: boolean;
   }
 
-  let { entry, scope = null, refresh, onSaved, onSaveStart }: Props = $props();
+  let { entry, scope = null, refresh, onSaved, onSaveStart, aspectPairs, showArchived = false }: Props = $props();
 
-  const relationshipTypes = ['aspect_pair', 'synonym', 'antonym', 'derivation', 'related'];
+  const relationshipTypes = ['aspect_pair', 'paronym', 'synonym', 'antonym', 'derivation', 'related'];
 
   let editing = $state(false);
   let editingId = $state<number | null>(null);
@@ -36,6 +38,11 @@
     const senseId = relation.direction === 'outgoing'
       ? relation.source_sense_id
       : relation.target_sense_id;
+    if (aspectPairs === 'only') {
+      return relation.relation_type === 'aspect_pair' && (senseId === null
+        || entry.senses.some((sense) => sense.id === senseId && (sense.active || showArchived)));
+    }
+    if (aspectPairs === 'exclude' && relation.relation_type === 'aspect_pair') return false;
     return senseId === scope;
   }));
 
@@ -62,8 +69,10 @@
   async function start(relation?: Relation): Promise<void> {
     editing = true;
     editingId = relation?.id ?? null;
-    relationType = relation?.relation_type ?? 'related';
-    ownSense = scope;
+    relationType = relation?.relation_type ?? (aspectPairs === 'only' ? 'aspect_pair' : 'related');
+    ownSense = relation
+      ? (relation.direction === 'outgoing' ? relation.source_sense_id : relation.target_sense_id)
+      : scope;
     notes = relation?.notes ?? '';
     error = '';
 
@@ -121,7 +130,7 @@
   <div class="mt-4 rounded-xl p-3 bg-base-200/50 border border-base-300">
     <div class="flex justify-between items-center mb-2">
       <h4 class="text-sm font-semibold">
-        {scope === null ? 'Entry-wide relationships' : 'Related to this meaning'}
+        {aspectPairs === 'only' ? 'Aspect pairs' : scope === null ? 'Entry-wide relationships' : 'Related to this meaning'}
       </h4>
       {#if $editMode}
         <button class="btn btn-xs btn-outline" onclick={() => { editing ? editing = false : void start(); }}>
@@ -132,12 +141,12 @@
 
     {#each scoped as relation (relation.id)}
       <div class="border-t border-base-300 py-2 flex flex-wrap items-center gap-2 text-sm">
-        <span class="badge badge-sm">
+        {#if aspectPairs !== 'only'}<span class="badge badge-sm">
           {relation.relation_type.replace('_', ' ')}
           {#if relation.relation_type === 'derivation'}
             {relation.direction === 'outgoing' ? ' →' : ' ←'}
           {/if}
-        </span>
+        </span>{/if}
         <a
           class="link link-primary russian font-semibold"
           href={`/word/${relation.other_id}`}
@@ -146,6 +155,14 @@
             navigate(`/word/${relation.other_id}`);
           }}
         >{relation.other_lemma}</a>
+        {#if aspectPairs === 'only' && relation.other_aspect}
+          <span class="text-xs opacity-65">{relation.other_aspect}</span>
+        {/if}
+        {#if aspectPairs === 'only'}
+          {@const ownSenseId = relation.direction === 'outgoing' ? relation.source_sense_id : relation.target_sense_id}
+          {@const meaning = entry.senses.find((sense) => sense.id === ownSenseId)?.meaning}
+          {#if meaning}<small class="opacity-65">For “{meaning}”</small>{/if}
+        {/if}
         {#if relation.other_sense_meaning}
           <small class="opacity-65">— {relation.other_sense_meaning}</small>
         {/if}

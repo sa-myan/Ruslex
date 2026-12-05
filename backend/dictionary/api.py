@@ -14,10 +14,12 @@ from django.db import IntegrityError, connections
 from django.http import HttpResponse, JsonResponse
 from django.views.decorators.http import require_http_methods
 
-from accounts.api import has_edit, has_review
+from accounts.api import has_edit, has_review, has_query
+from django.conf import settings
 
-from . import queries, services, pronunciation, pronunciation_review, constructions, sense_cleanup
+from . import queries, services, pronunciation, pronunciation_review, constructions, sense_cleanup, relationship_review, review_hub, ocr_review, source_pages, paronym_review
 from .catalog import ANIMACIES, ASPECTS, PARTS_OF_SPEECH, RELATIONS
+from . import query_console
 
 
 logger = logging.getLogger(__name__)
@@ -165,6 +167,20 @@ def stats(request):
 
 
 @api_errors
+@require_http_methods(["GET", "POST"])
+def database_query(request):
+    if not has_query(request.user):
+        return respond({"detail": "Query permission is required"}, 403)
+    if request.method == "GET":
+        return respond(query_console.schema(settings.LEXICON_DB))
+    body = data(request)
+    result = query_console.execute(settings.LEXICON_DB, body.get("sql"), body.get("limit", query_console.DEFAULT_ROWS))
+    response = JsonResponse(result, json_dumps_params={"ensure_ascii": False, "allow_nan": False})
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@api_errors
 @require_http_methods(["GET"])
 def next_review(request):
     denied = require(request, "review")
@@ -185,6 +201,24 @@ def _public_entry_allowed(request, word_id: int) -> bool:
     if has_review(request.user):
         return True
     return queries.detail(word_id)["human_status"] != "hidden"
+
+
+@api_errors
+@require_http_methods(["GET"])
+def book_pages(request, book_id: int):
+    denied = require(request, "review")
+    if denied is not None:
+        return denied
+    return respond(source_pages.book(book_id))
+
+
+@api_errors
+@require_http_methods(["GET"])
+def textbook_page(request, page_id: int):
+    denied = require(request, "review")
+    if denied is not None:
+        return denied
+    return respond(source_pages.get(page_id))
 
 
 @api_errors
@@ -431,3 +465,70 @@ def sense_cleanup_decision(request, sense_id: int):
         sense_id, payload["action"],
         payload.get("target_sense_id"), payload.get("notes", "")
     ))
+
+
+@api_errors
+@require_http_methods(["GET"])
+def review_inbox(request):
+    from accounts.api import has_review, has_edit
+    can_review, can_edit = has_review(request.user), has_edit(request.user)
+    if not (can_review or can_edit):
+        return require(request, "review")
+    return respond(review_hub.summary(can_review=can_review, can_edit=can_edit))
+
+
+@api_errors
+@require_http_methods(["GET"])
+def relationship_review_next(request, paronyms=False):
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    try:
+        after = int(request.GET.get("after", "0"))
+    except (TypeError, ValueError) as exc:
+        raise services.BadRequest("Invalid relationship review cursor") from exc
+    review = paronym_review if paronyms else relationship_review
+    return respond(review.next_review(request.GET.get("queue", "pending"), after))
+
+
+@api_errors
+@require_http_methods(["PATCH"])
+def relationship_review_decide(request, review_id: int, paronyms=False):
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    payload = data(request)
+    services.fields(payload, {"action", "notes"})
+    if "action" not in payload:
+        raise services.BadRequest("Action required")
+    review = paronym_review if paronyms else relationship_review
+    return respond(review.decide(
+        review_id, payload["action"], payload.get("notes", "")))
+
+
+@api_errors
+@require_http_methods(["GET"])
+def ocr_review_next(request):
+    denied = require(request, "review")
+    if denied is not None:
+        return denied
+    try:
+        after = int(request.GET.get("after", "0"))
+    except (ValueError, TypeError) as exc:
+        raise services.BadRequest("Invalid OCR review cursor") from exc
+    return respond(ocr_review.next_review(request.GET.get("queue", "pending"), after))
+
+
+@api_errors
+@require_http_methods(["PATCH"])
+def ocr_review_decide(request, review_id: int):
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    payload = data(request)
+    services.fields(payload, {"action", "analysis_index", "note", "manual_identity"})
+    if "action" not in payload:
+        raise services.BadRequest("Review action required")
+    return respond(ocr_review.decide(review_id, payload["action"],
+                                    payload.get("analysis_index"), payload.get("note", ""),
+                                    payload.get("manual_identity")))

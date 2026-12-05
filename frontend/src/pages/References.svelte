@@ -69,6 +69,8 @@
   }
 </script>
 
+<svelte:head><title>{entry ? `${entry.stressed_lemma ?? entry.lemma} · References | Ruslex` : 'References | Ruslex'}</title></svelte:head>
+
 <button class="btn btn-ghost btn-sm mb-5" onclick={() => navigate(`/word/${wordId}`)}>← Entry</button>
 <p class="kicker">Source evidence</p>
 <h2 class="text-3xl font-bold mt-2 mb-2">References</h2>
@@ -93,6 +95,7 @@
       >
         <strong class="block">{page.title}</strong>
         <small>PDF {page.pdf_page} · printed {page.printed_page}</small>
+
         <small class="block opacity-50">{page.occurrence_count} occurrences</small>
       </button>
     {/each}
@@ -111,6 +114,10 @@
         <small class="opacity-60">
           {item.title} · PDF {item.pdf_page} · printed {item.printed_page} · {item.surface} × {item.count}
         </small>
+        {#if item.page_id}<a class="link link-primary text-xs" href={`/textbook-page/${item.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>{/if}
+        {#if item.page_id}
+          <a class="link link-primary text-xs" href={`/textbook-page/${item.page_id}`} target="_blank" rel="noopener noreferrer">Open complete OCR page ↗</a>
+        {/if}
         <p class="russian mt-2">{item.context}</p>
       </div>
     {/each}

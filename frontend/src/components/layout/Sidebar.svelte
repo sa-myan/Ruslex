@@ -42,15 +42,18 @@
 
   <nav class="p-3 space-y-1" aria-label="Dictionary pages">
     <NavLink href="/" title="Dictionary" symbol="⌕" onNavigate={onClose} />
+    {#if $user?.can_review}
+      <NavLink href="/books" title="Books" symbol="▥" onNavigate={onClose} />
+    {/if}
     <NavLink href="/stats" title="Statistics" symbol="▤" onNavigate={onClose} />
     <NavLink href="/constructions" title="Constructions" symbol="◇" onNavigate={onClose} />
-    {#if $reviewMode}
-      <NavLink href="/review" title="Fast review" symbol="◈" onNavigate={onClose} />
-      <NavLink href="/construction-review" title="Construction review" symbol="◇" onNavigate={onClose} />
+    {#if $user?.can_query}
+      <NavLink href="/query" title="Query console" symbol="⌘" onNavigate={onClose} />
+    {/if}
+    {#if $reviewMode || $editMode}
+      <NavLink href="/review-inbox" title="Review inbox" symbol="◈" onNavigate={onClose} />
     {/if}
     {#if $editMode}
-      <NavLink href="/pronunciation-review" title="Pronunciation review" symbol="◉" onNavigate={onClose} />
-      <NavLink href="/sense-cleanup" title="Semantic review" symbol="≋" onNavigate={onClose} />
       <NavLink href="/new" title="Add entry" symbol="＋" onNavigate={onClose} />
     {/if}
   </nav>

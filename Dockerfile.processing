@@ -7,7 +7,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HOME=/state \
     XDG_CONFIG_HOME=/state/config \
     XDG_DATA_HOME=/state/data \
-    XDG_CACHE_HOME=/state/cache
+    XDG_CACHE_HOME=/state/cache \
+    RUSLEX_AI_STATE_DIR=/state/data/ruslex-ai \
+    RUSLEX_JOB_LOG_DIR=/work/logs
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 python3-venv ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
@@ -18,4 +20,5 @@ RUN pip install --no-cache-dir -r /tmp/processing-requirements.txt
 RUN npm install --global --no-audit --no-fund @opencode/cli@2.4.0
 WORKDIR /app
 COPY processing/ /app/processing/
+COPY backend/dictionary/paronym_data.py /app/backend/dictionary/paronym_data.py
 CMD ["python", "-m", "processing.cli", "--help"]

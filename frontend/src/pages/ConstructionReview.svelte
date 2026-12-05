@@ -4,6 +4,7 @@
   import { errorMessage } from '../lib/errors';
   import { navigate } from '../lib/navigation';
   import type { ConstructionReviewNext, Status } from '../lib/types';
+  import ReviewActions from '../components/ReviewActions.svelte';
 
   type Queue = 'pending' | 'deferred' | 'all';
   let queue = $state<Queue>('pending');
@@ -61,11 +62,13 @@
 
   function skip(): void {
     const id = result?.item?.id;
-    if (!id) return;
+    if (!id || busy) return;
     after = id;
     void load();
   }
 </script>
+
+<svelte:head><title>{result?.item ? `${result.item.pattern} · Construction review | Ruslex` : 'Construction review | Ruslex'}</title></svelte:head>
 
 <div class="mb-5">
   <p class="kicker">Review workflow</p>
@@ -99,6 +102,12 @@
     <div class="space-y-4">
       <h3 class="russian text-2xl font-bold">{item.pattern}</h3>
       <p>{item.meaning}</p>
+      <ReviewActions subject={item.pattern} {busy} actions={[
+        { label: 'Approve', key: 'a', variant: 'btn-success', run: () => decide('kept') },
+        { label: 'Reject', key: 'r', variant: 'btn-error', run: () => decide('hidden') },
+        { label: 'Defer', key: 'd', run: () => decide('followup') },
+        { label: 'Skip', key: 's', variant: 'btn-ghost', run: skip },
+      ]} />
       {#if item.grammar}
         <div>
           <h4 class="font-semibold mb-1">Grammar and restrictions</h4>
@@ -116,39 +125,27 @@
           {/each}
         </div>
       {/if}
-      {#if item.sources.length || item.expressions.length}
-        <div>
-          <h4 class="font-semibold mb-2">Original evidence</h4>
-          {#each item.sources as source}
-            <div class="border-t border-base-300 py-2">
-              <small class="opacity-65">{source.title} · PDF {source.pdf_page} · printed {source.printed_page}</small>
-              <p class="russian">{source.surface}</p>
-            </div>
-          {/each}
-          {#each item.expressions as expression}
-            <button class="link link-primary block text-sm my-2"
-              onclick={() => navigate(`/word/${expression.id}`)}>
-              Related expression: {expression.lemma}
-            </button>
-          {/each}
-        </div>
-      {/if}
       <label class="field">
         <span>Review note (optional)</span>
         <textarea class="textarea textarea-bordered w-full" rows="2"
           maxlength="1000" bind:value={note}
           placeholder="e.g. ordinary expression, check the full page, duplicate pattern"></textarea>
       </label>
-      <div class="flex flex-wrap gap-2 pt-2">
-        <button class="btn btn-success btn-sm" disabled={busy}
-          onclick={() => decide('kept')}>Keep</button>
-        <button class="btn btn-error btn-outline btn-sm" disabled={busy}
-          onclick={() => decide('hidden')}>Reject</button>
-        <button class="btn btn-outline btn-sm" disabled={busy}
-          onclick={() => decide('followup')}>Defer</button>
-        <button class="btn btn-ghost btn-sm" disabled={busy}
-          onclick={skip}>Skip / next →</button>
-      </div>
+      {#if item.sources.length || item.expressions.length}
+        <div>
+          <h4 class="font-semibold mb-2">Original evidence</h4>
+          {#each item.sources as source}
+            <div class="border-t border-base-300 py-2">
+              <small class="opacity-65">{source.title} · PDF {source.pdf_page} · printed {source.printed_page}</small>
+              <a class="link link-primary text-xs ml-2" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>
+              <p class="russian">{source.surface}</p>
+            </div>
+          {/each}
+          {#each item.expressions as expression}
+            <a class="link link-primary block text-sm my-2" href={`/word/${expression.id}`} target="_blank" rel="noopener noreferrer">Related expression: {expression.lemma} ↗</a>
+          {/each}
+        </div>
+      {/if}
     </div>
   {:else if result && !busy}
     <p class="py-8 text-center opacity-70">No constructions remain in this queue.</p>

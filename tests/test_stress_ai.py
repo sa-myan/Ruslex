@@ -120,6 +120,10 @@ class StressAITests(unittest.TestCase):
         self.assertEqual(model.call_count, 2)
         self.assertEqual(outcome["completed"], 1)
         self.assertEqual(outcome["auto_eligible"], 0)
+        review = plan(self.live, self.reference, self.work, "repair")["review_preview"]
+        self.assertEqual(len(review), 1)
+        self.assertEqual(review[0]["evidence_hash"], evidence(
+            self.live, self.reference, self.work)[0][0]["evidence_hash"])
         rejected = list((self.work / "stress_ai" / "repair" / "rejected").glob("*.json"))
         self.assertEqual(len(rejected), 1)
         self.assertEqual(apply(self.live, self.reference, self.work,

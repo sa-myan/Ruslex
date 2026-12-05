@@ -54,6 +54,12 @@ setup_state() {
 command=${1:-help}
 shift || true
 case "$command" in
+  jobs)
+    python3 scripts/processing_jobs.py "$@"
+    ;;
+  logs)
+    python3 scripts/processing_logs.py "$@"
+    ;;
   build)
     compose build worker
     ensure_state
@@ -90,6 +96,46 @@ case "$command" in
       plan) compose run --rm --no-deps rehearsal python -m processing.cli pos-repair "$@" ;;
       apply) compose run --rm --no-deps promoter python -m processing.cli pos-repair "$@" ;;
       *) echo "Use ./process.sh pos-repair {plan|apply}" >&2; exit 2 ;;
+    esac
+    ;;
+  background)
+    name=${1:-}
+    case "$name" in
+      ''|*[!a-zA-Z0-9_-]*) echo 'Provide a background job name (letters, digits, _ or -).' >&2; exit 2 ;;
+    esac
+    shift
+    case "${1:-}:${2:-}" in
+      book-run:*|book-stress-run:*|enrich-run:*|run:*|resolve:*|paronyms:run|stress:ai-run|constructions:scan|sense-cleanup:suggest) ;;
+      *) echo 'Background jobs support AI analysis commands only.' >&2; exit 2 ;;
+    esac
+    ensure_state
+    compose run --rm --no-deps -d --name "ruslex-ai-$name" worker python -m processing.cli "$@"
+    echo "AI job running. Logs survive container removal: ./process.sh logs (list runs), then ./process.sh logs WORKSPACE --follow"
+    ;;
+  paronyms)
+    case "${1:-}" in
+      init|stage) compose run --rm --no-deps promoter python -m processing.cli paronyms "$@" ;;
+      plan) compose run --rm --no-deps rehearsal python -m processing.cli paronyms "$@" ;;
+      stats) compose run --rm --no-deps -T rehearsal python -m processing.cli paronyms "$@" ;;
+      status) compose run --rm --no-deps -T rehearsal python -m processing.cli paronyms "$@" ;;
+      run) ensure_state; compose run --rm --no-deps worker python -m processing.cli paronyms "$@" ;;
+      start|logs)
+        operation=$1
+        shift
+        name=${1:-}
+        case "$name" in
+          ''|*[!a-zA-Z0-9_-]*) echo 'Provide an audit name (letters, digits, _ or -).' >&2; exit 2 ;;
+        esac
+        if [ "$operation" = logs ]; then
+          shift
+          python3 scripts/processing_logs.py "$name" --task paronyms "$@"
+        else
+          ensure_state
+          compose run --rm --no-deps -d --name "ruslex-paronyms-$name" worker python -m processing.cli paronyms run "$@"
+          echo "Audit running. Check progress with ./process.sh paronyms status $name"
+        fi
+        ;;
+      *) echo 'Use ./process.sh paronyms {init|run|start|logs|status|stats|plan|stage}' >&2; exit 2 ;;
     esac
     ;;
   sense-cleanup)
@@ -144,8 +190,49 @@ case "$command" in
       *) echo "Use ./process.sh forms {plan|rehearse|init|backfill|stress-plan|stress-rehearse|stress-init|stress-apply}" >&2; exit 2 ;;
     esac
     ;;
-  book-promote)
-    compose run --rm --no-deps promoter python -m processing.cli book-promote "$@"
+  book-relations-triage)
+    # Read or reclassify saved proposals only; this route has no network
+    # access or live DB write permissions.
+    compose run --rm --no-deps rehearsal python -m processing.cli "$command" "$@"
+    ;;
+  book-stress-run)
+    ensure_state
+    compose run --rm --no-deps worker python -m processing.cli "$command" "$@"
+    ;;
+  book-stress-suggestions)
+    case "${2:-}" in
+      --confirm) compose run --rm --no-deps promoter python -m processing.cli "$command" "$@" ;;
+      '') compose run --rm --no-deps rehearsal python -m processing.cli "$command" "$@" ;;
+      *) echo 'Usage: ./process.sh book-stress-suggestions NAME [--confirm]' >&2; exit 2 ;;
+    esac
+    ;;
+  book-stress-plan)
+    compose run --rm --no-deps rehearsal python -m processing.cli "$command" "$@"
+    ;;
+  book-stress-apply)
+    compose run --rm --no-deps promoter python -m processing.cli "$command" "$@"
+    ;;
+  book-finish)
+    # The user must already have checked ./process.sh plan NAME.
+    # Each stage is resumable; worker has no live DB write permission.
+    name=${1:-}
+    confirm=${2:-}
+    case "$name" in
+      ''|*[!a-zA-Z0-9_-]*) echo 'Provide a workspace name (letters, digits, _ or -).' >&2; exit 2 ;;
+    esac
+    if [ "$confirm" != "--confirm" ] || [ "$#" -ne 2 ]; then
+      echo 'Usage: ./process.sh book-finish NAME --confirm' >&2
+      echo 'Review ./process.sh plan NAME first.' >&2
+      exit 2
+    fi
+    compose run --rm --no-deps promoter python -m processing.cli book-promote "$name" --confirm
+    ensure_state
+    compose run --rm --no-deps worker python -m processing.cli book-stress-run "$name"
+    compose run --rm --no-deps promoter python -m processing.cli book-stress-apply "$name" --confirm
+    echo 'Book finish succeeded. Review remaining human exceptions in the website.'
+    ;;
+  book-promote|book-aftercare)
+    compose run --rm --no-deps promoter python -m processing.cli "$command" "$@"
     ;;
   promote)
     compose run --rm --no-deps promoter python -m processing.cli promote "$@"

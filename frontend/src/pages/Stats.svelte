@@ -14,6 +14,8 @@
   });
 </script>
 
+<svelte:head><title>Statistics | Ruslex</title></svelte:head>
+
 <p class="kicker">Overview</p>
 <h2 class="text-3xl font-bold mt-2 mb-6">Statistics</h2>
 {#if error}<div class="alert alert-error" role="alert">{error}</div>{/if}

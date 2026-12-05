@@ -19,6 +19,7 @@ from pathlib import Path
 from .storage import read_database, write_database, snapshot, atomic_json
 from .pronunciations import _backup, _check
 from .provider import opencode
+from .parallel import process_batches, MAX_WORKERS
 
 # Version the linguistic decision rules so a revised scan never silently
 # resumes batches classified with the previous prompt.
@@ -427,7 +428,7 @@ def scan(live: Path, work: Path, *, book: str | None, model: str,
          max_batches: int | None = None, dry_run: bool = False,
          timeout: int = 300, executable: str = "opencode",
          kind: str = "all", first_page: int | None = None,
-         last_page: int | None = None) -> dict:
+         last_page: int | None = None, workers: int = 1) -> dict:
     if kind not in {"all", "pages", "expressions"}:
         raise ValueError("Source kind must be all, pages or expressions")
     _check_page_range(kind, book, first_page, last_page)
@@ -459,11 +460,12 @@ def scan(live: Path, work: Path, *, book: str | None, model: str,
         inputs = sources(db, book=book, kind=kind,
                          first_page=first_page, last_page=last_page)
     batches = [inputs[i:i + 2] for i in range(0, len(inputs), 2)]
-    newly_processed = 0
+    if type(workers) is not int or not 1 <= workers <= MAX_WORKERS:
+        raise ValueError(f"workers must be between 1 and {MAX_WORKERS}")
+    pending = []
     for index, batch in enumerate(batches, 1):
         target = _batch_path(work, index)
         if target.exists():
-            # Recheck saved results, including source-specific evidence.
             validate(json.loads(target.read_text(encoding="utf-8")), batch)
             continue
         if dry_run:
@@ -474,19 +476,28 @@ def scan(live: Path, work: Path, *, book: str | None, model: str,
                     "first_batch_sources": [x["id"] for x in batch],
                     "prompt_preview": (PROMPT + json.dumps(preview, ensure_ascii=False))[:1800],
                     "data_mutation": "none"}
-        if max_batches is not None and newly_processed >= max_batches:
+        if max_batches is not None and len(pending) >= max_batches:
             break
+        pending.append((index, batch, target))
+
+    def produce(task):
+        index, batch, target = task
         print(f"[AI constructions] {index}/{len(batches)}: " +
               ", ".join(x["id"] for x in batch), flush=True)
         payload = [{k: x[k] for k in ("id", "kind", "text")} for x in batch]
         prompt = PROMPT + json.dumps(payload, ensure_ascii=False)
         response = opencode(prompt, model, executable, timeout)
-        accepted = validated_batch(
+        return validated_batch(
             response, batch=batch, prompt=prompt, model=model,
             executable=executable, timeout=timeout, work=work, index=index,
         )
-        atomic_json(target, accepted)
-        newly_processed += 1
+
+    def save(task, result):
+        index, batch, target = task
+        atomic_json(target, result)
+
+    newly_processed = process_batches(pending, workers=workers,
+                                      produce=produce, save=save)
     done = sum(_batch_path(work, i).exists() for i in range(1, len(batches) + 1))
     return {"source_count": len(inputs), "batch_count": len(batches),
             "source_kind": kind,

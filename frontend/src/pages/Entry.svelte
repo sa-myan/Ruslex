@@ -49,6 +49,7 @@
   let visibleSenses = $derived(entry?.senses.filter(
     (sense) => sense.active || ($editMode && showArchived),
   ) ?? []);
+  let isVerb = $derived(entry?.pos === 'VERB' || entry?.pos === 'INFN');
 
   onMount(() => {
     void refresh();
@@ -132,6 +133,10 @@
   }
 </script>
 
+<svelte:head>
+  <title>{entry ? `${entry.stressed_lemma ?? entry.lemma} | Ruslex` : 'Dictionary entry | Ruslex'}</title>
+</svelte:head>
+
 <button class="btn btn-ghost btn-sm mb-4" onclick={() => navigate('/')}>
   ← Dictionary
 </button>
@@ -175,6 +180,13 @@
       {/if}
     </div>
   </div>
+
+  {#if isVerb}
+    <div class="mb-5">
+      <RelationList {entry} aspectPairs="only" showArchived={$editMode && showArchived}
+        {refresh} onSaved={showSaved} onSaveStart={clearNotice} />
+    </div>
+  {/if}
 
   {#if $editMode && (entry.entry_type === 'word' || entry.entry_type === 'abbreviation')}
     <PronunciationEditor {entry} {refresh} />
@@ -294,6 +306,7 @@
   <RelationList
     {entry}
     scope={null}
+    aspectPairs={isVerb ? 'exclude' : undefined}
     {refresh}
     onSaved={showSaved}
     onSaveStart={clearNotice}
@@ -333,6 +346,9 @@
         <div class="py-2 border-b border-base-300">
           <div class="text-xs opacity-60">
             {source.title} · PDF {source.pdf_page} · printed {source.printed_page} · {source.surface}
+            {#if source.page_id}
+              · <a class="link link-primary" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>
+            {/if}
           </div>
           <p class="russian text-sm mt-1">{source.context}</p>
         </div>

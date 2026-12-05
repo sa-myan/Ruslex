@@ -37,6 +37,8 @@
   }
 </script>
 
+<svelte:head><title>{register ? 'Create account | Ruslex' : 'Sign in | Ruslex'}</title></svelte:head>
+
 <section class="surface p-6 max-w-md mx-auto">
   <p class="kicker">Account</p>
   <h2 class="text-2xl font-bold my-3">{register ? 'Create an account' : 'Sign in'}</h2>

@@ -134,6 +134,75 @@ class ProcessingLauncherTest(unittest.TestCase):
             "stress43_trial2 --confirm --approve 21,93"
         ])
 
+    def test_book_finish_requires_confirmation_and_uses_separate_workers(self):
+        missing = self.run_command("book-finish", "test_book")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertEqual(self.log_lines(), [])
+        result = self.run_command("book-finish", "test_book", "--confirm")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.log_lines()
+        self.assertEqual(len(calls), 4)
+        self.assertIn("promoter python -m processing.cli book-promote test_book --confirm",
+                      calls[0])
+        self.assertIn("state-init", calls[1])
+        self.assertIn("worker python -m processing.cli book-stress-run test_book",
+                      calls[2])
+        self.assertIn("promoter python -m processing.cli book-stress-apply test_book --confirm",
+                      calls[3])
+
+    def test_paronym_stage_is_offline_and_audit_can_run_detached(self):
+        result = self.run_command("paronyms", "stage", "paronym_audit", "--confirm")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("promoter python -m processing.cli paronyms stage paronym_audit --confirm", self.log_lines()[-1])
+        result = self.run_command("paronyms", "start", "paronym_audit", "--model", "test/model")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("run --rm --no-deps -d --name ruslex-paronyms-paronym_audit worker python -m processing.cli paronyms run paronym_audit --model test/model", self.log_lines()[-1])
+
+    def test_background_accepts_ai_commands_and_rejects_live_writes(self):
+        accepted = self.run_command("background", "book_ai", "book-run", "book2", "--model", "test/model")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertIn("--name ruslex-ai-book_ai worker python -m processing.cli book-run book2 --model test/model", self.log_lines()[-1])
+        before = self.log_lines()
+        rejected = self.run_command("background", "unsafe", "promote", "book2", "--confirm")
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertEqual(self.log_lines(), before)
+
+    def test_paronym_status_is_offline_noninteractive_and_never_initializes_state(self):
+        result = self.run_command("paronyms", "status", "paronyms_all_v1", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log_lines(), [
+            "compose -f docker-compose.processing.yml run --rm --no-deps -T "
+            "rehearsal python -m processing.cli paronyms status paronyms_all_v1 --json"
+        ])
+
+    def test_paronym_stats_is_offline_and_only_reads_audit_results(self):
+        result = self.run_command("paronyms", "stats", "paronyms_all_v1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log_lines(), [
+            "compose -f docker-compose.processing.yml run --rm --no-deps -T "
+            "rehearsal python -m processing.cli paronyms stats paronyms_all_v1"
+        ])
+
+    def test_jobs_runs_on_host_without_starting_any_container(self):
+        python = self.root / "bin" / "python3"
+        python.write_text('#!/bin/sh\nprintf "%s\\n" "$*"\n')
+        python.chmod(0o755)
+        result = self.run_command("jobs", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "scripts/processing_jobs.py --json")
+        self.assertEqual(self.log_lines(), [])
+
+    def test_persistent_logs_are_read_on_host_even_after_the_container_is_gone(self):
+        python = self.root / "bin" / "python3"
+        python.write_text('#!/bin/sh\nprintf "%s\\n" "$*"\n')
+        python.chmod(0o755)
+        result = self.run_command("paronyms", "logs", "audit", "--tail", "20")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "scripts/processing_logs.py audit --task paronyms --tail 20")
+        result = self.run_command("logs", "audit", "--runs")
+        self.assertEqual(result.stdout.strip(), "scripts/processing_logs.py audit --runs")
+        self.assertEqual(self.log_lines(), [])
+
     def test_bad_uid_does_not_launch_docker(self):
         (self.project / ".env").write_text(
             f"DATA_ROOT={self.data}\nPUID=0\nPGID=1234\n"

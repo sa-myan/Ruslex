@@ -23,6 +23,67 @@ Use [VPS_FOUNDATIONS.md](VPS_FOUNDATIONS.md) for the underlying server layout.
 command. `./manage.sh update` remains as an alias for the old workflow but
 should not be used in scripts with ambiguous meaning.
 
+## Active AI jobs
+
+`./process.sh jobs` lists active Ruslex AI processing containers, including jobs
+launched with `background`, paronym `start`, and ordinary foreground commands
+that are still running. Each summary identifies the task, workspace, book/model
+when available, container state, current stage and latest batch counts from logs.
+Provider cooldowns are shown with the retry time. Jobs from before this command
+was introduced are discovered automatically.
+
+```sh
+./process.sh jobs
+watch -n 10 './process.sh jobs'
+./process.sh jobs --json
+docker logs -f CONTAINER_NAME
+```
+
+This command runs on the host using Python 3 and read-only Docker queries.
+Updating the checkout is sufficient; no image rebuild or job restart is needed.
+It never launches workers or changes their state. A Docker access failure is
+reported as an error, rather than as an empty job list. With no active jobs, it
+prints `No active Ruslex AI processing jobs.`
+
+This is an inventory of the processing worker containers, not a history of
+completed jobs or an inventory of unrelated AI programs on the host. Auto-removed
+containers disappear on completion. Progress is the latest logged stage count;
+stages without batch logging show only the task/state. A shared provider cooldown
+can affect the next request while an existing request is still finishing. If host
+permissions prevent reading saved settings or cooldowns, available container/log
+information is still shown. Use `--project NAME` for a custom Compose project name.
+
+## Persistent AI logs
+
+AI CLI runs started with the updated processing image write private logs and exit
+metadata to `${DATA_ROOT}/processing/logs`. This applies to foreground commands,
+`background`, and paronym `start`. Reading logs runs on the host and does not
+require a container or image rebuild. Recording new runs requires rebuilding the
+processing image once. Removed old containers' unsaved output cannot be recovered.
+
+```sh
+./process.sh logs                                  # recent runs/outcomes
+./process.sh logs book2_workspace --task book-run
+./process.sh logs book2_workspace --task book-run --follow
+./process.sh paronyms logs paronyms_all_v1
+./process.sh paronyms logs paronyms_all_v1 --runs
+./process.sh paronyms logs paronyms_all_v1 --run RUN_ID --tail 200
+```
+
+`logs` shows the most recent matching run; `--runs` lists IDs for earlier runs.
+`--follow` stops when that run ends. Ctrl+C stops following and leaves processing
+running. The log contains stdout/stderr; structured command stdout remains valid
+JSON. Run metadata records start/end times and the exit status. A forcibly killed
+process can leave its status unwritten; an OS lock distinguishes a live run from
+`terminated_without_exit_status` without claiming an exit code.
+
+Logs are owner-only, with three rotating segments of about 1 MiB per run and the
+ten most recent runs per task/workspace. Active runs are never pruned. Large
+outputs may discard earlier lines within a run, retaining the latest diagnostics.
+Logs can contain private dictionary results; they are outside Git and are not
+served by the public website. Permission/configuration commands do not write AI
+logs. Keep your existing manual `tee` log for runs predating this update.
+
 ## Backups
 
 `./manage.sh backup` uses SQLite's online backup API so an active WAL database

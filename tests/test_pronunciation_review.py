@@ -69,7 +69,7 @@ class PronunciationReviewTests(unittest.TestCase):
         self.assertEqual(plan(self.live)["pending"], 1)
 
 
-    def test_source_backed_and_disputed_readings_stay_pending(self):
+    def test_source_backed_readings_skip_redundant_review_but_disputed_remain(self):
         initialize(self.live, self.backups)
         with sqlite3.connect(self.live) as db:
             db.execute(
@@ -82,7 +82,7 @@ class PronunciationReviewTests(unittest.TestCase):
                 """INSERT INTO pronunciation_review_queue(lexeme_id,note)
                    VALUES(1,'check source meaning')"""
             )
-        self.assertEqual(plan(self.live)["deferred"], 1)
+        self.assertEqual(plan(self.live)["deferred"], 0)
         with sqlite3.connect(self.live) as db:
             db.execute(
                 "UPDATE lexeme_pronunciations SET verification='disputed' WHERE lexeme_id=1"

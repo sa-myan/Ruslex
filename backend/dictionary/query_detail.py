@@ -120,7 +120,7 @@ def _relation_rows(word_id: int, private_notes: bool) -> list[dict]:
         )
     rows.sort(
         key=lambda row: (
-            row["relation_type"] != "aspect_pair",
+            {"aspect_pair": 0, "paronym": 1}.get(row["relation_type"], 2),
             row["relation_type"],
             row["other_lemma"],
             row["id"],
@@ -175,7 +175,7 @@ def _component_rows(word_id: int, private_notes: bool) -> tuple[list[dict], list
 
 def _entry_source_sample(word_id: int) -> tuple[list[dict], dict]:
     sample = legacy_rows(
-        """SELECT b.id book_id, b.title, b.edition, p.pdf_page, p.printed_page,
+        """SELECT b.id book_id, b.title, b.edition, p.id AS page_id, p.pdf_page, p.printed_page,
                   lp.surface, lp.context, lp.count
            FROM lexeme_pages lp
            JOIN pages p ON p.id = lp.page_id

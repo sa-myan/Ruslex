@@ -16,6 +16,7 @@ from pathlib import Path
 from .storage import atomic_json, read_database, snapshot, write_database
 from .pronunciations import backfill_new_lexemes
 from .paradigms import for_new_lexemes
+from .relation_schema import canonical_sql
 
 # Parent rows before children; SQLite FK checks remain ON during insertion.
 TABLE_ORDER = (
@@ -37,11 +38,11 @@ def _integrity(db):
 
 
 def _schema(db) -> dict:
-    return {
-        name: db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
-                         (name,)).fetchone()[0]
-        for name in TABLE_ORDER
-    }
+    result = {}
+    for name in TABLE_ORDER:
+        sql = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()[0]
+        result[name] = canonical_sql(sql) if name == 'lexeme_relations' else sql
+    return result
 
 
 def _table(db, name: str):

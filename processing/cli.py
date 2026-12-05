@@ -13,6 +13,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .audit import connect_read_only, make_audit
+from . import paronyms
 from .constructions import (initialize as constructions_init, scan as constructions_scan,
                             proposals as constructions_plan, apply as constructions_apply,
                             stage as constructions_stage,
@@ -71,6 +72,24 @@ def add_workspace(command):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+
+    paronym_cmd = commands.add_parser("paronyms", help="Whole-dictionary paronym audit and review")
+    paronym_actions = paronym_cmd.add_subparsers(dest="paronym_action", required=True)
+    paronym_actions.add_parser("init").add_argument("--confirm", action="store_true", required=True)
+    paronym_run = paronym_actions.add_parser("run", help="Resume an AI check of every stored word")
+    paronym_run.add_argument("name")
+    paronym_run.add_argument("--model", required=True)
+    paronym_run.add_argument("--batch-size", type=int, default=8)
+    paronym_run.add_argument("--max-batches", type=int)
+    paronym_run.add_argument("--timeout", type=int, default=300)
+    paronym_actions.add_parser("plan", help="Show saved audit coverage and proposals").add_argument("name")
+    paronym_actions.add_parser("stats", help="Compact audit findings, confidence and review statistics").add_argument("name")
+    paronym_status = paronym_actions.add_parser("status", help="Compact progress and current running/quota state")
+    paronym_status.add_argument("name")
+    paronym_status.add_argument("--json", action="store_true", help="Return compact structured status")
+    paronym_stage = paronym_actions.add_parser("stage", help="Stage proposals for the review inbox")
+    paronym_stage.add_argument("name")
+    paronym_stage.add_argument("--confirm", action="store_true", required=True)
 
     commands.add_parser("inventory", help="Read-only statistics on the live dictionary")
     pos_review = commands.add_parser(
@@ -223,15 +242,51 @@ def main(argv=None):
     book_init.add_argument("--last", type=int, help="Defaults to last page detected in OCR")
     book_init.add_argument("--offset", type=int, default=0)
     book_init.add_argument("--page-shift", type=int, default=0)
+    retro = commands.add_parser("book-retro", help="Complete a stored book without OCR reimport")
+    add_workspace(retro)
+    retro.add_argument("--book", required=True)
+    relation_triage = commands.add_parser(
+        "book-relations-triage",
+        help="Reassess completed relationship batches without AI calls; preview by default")
+    add_workspace(relation_triage)
+    relation_triage.add_argument(
+        "--confirm", action="store_true",
+        help="Explicitly update only the candidate relationship report and completion")
     book_run = commands.add_parser("book-run", help="Resume OCR AI resolution and enrichment")
     add_workspace(book_run)
     book_run.add_argument("--book", help="Defaults to title recorded at book-start")
     book_run.add_argument("--model", help="Required on first run, then remembered")
     book_run.add_argument("--verify-model")
-    book_run.add_argument("--expressions", action="store_true", help="Also analyze pages for expressions")
+    book_run.add_argument("--expressions", action="store_true", help="Legacy compatibility; full book workflow always scans expressions")
     book_run.add_argument("--max-batches", type=int)
+    book_run.add_argument("--workers", type=int, default=1,
+                          help="Concurrent independent AI batches (1-3; default 1)")
     book_run.add_argument("--dry-run", action="store_true")
     book_run.add_argument("--timeout", type=int, default=300)
+    aftercare = commands.add_parser(
+        "book-aftercare", help="Resume backup-protected book morphology, stress and review staging")
+    add_workspace(aftercare)
+    aftercare.add_argument("--book", required=True)
+    aftercare.add_argument("--confirm", action="store_true", required=True)
+    saved_stress = commands.add_parser(
+        "book-stress-suggestions",
+        help="Preview or stage saved stress AI proposals as non-authoritative review hints")
+    add_workspace(saved_stress)
+    saved_stress.add_argument("--confirm", action="store_true",
+                              help="Stage evidence-checked suggestions after backup")
+    book_stress_run = commands.add_parser(
+        "book-stress-run", help="Resume two-model headword stress/yo AI for a promoted book")
+    add_workspace(book_stress_run)
+    book_stress_run.add_argument("--max-batches", type=int)
+    book_stress_run.add_argument("--timeout", type=int, default=240)
+    book_stress_run.add_argument("--dry-run", action="store_true")
+    book_stress_plan = commands.add_parser(
+        "book-stress-plan", help="Preview safe post-book stress decisions and exceptions")
+    add_workspace(book_stress_plan)
+    book_stress_apply = commands.add_parser(
+        "book-stress-apply", help="Offline approval of unanimously verified book stress")
+    add_workspace(book_stress_apply)
+    book_stress_apply.add_argument("--confirm", action="store_true", required=True)
     book_promote = commands.add_parser("book-promote", help="One final safe book promotion")
     add_workspace(book_promote)
     book_promote.add_argument("--confirm", action="store_true", required=True)
@@ -301,7 +356,24 @@ def main(argv=None):
 
     args = parser.parse_args(argv)
     try:
-        if args.command == "constructions":
+        if args.command == "paronyms":
+            if args.paronym_action == "init":
+                result = paronyms.initialize(LIVE_DB, BACKUP_ROOT)
+            elif args.paronym_action == "run":
+                result = paronyms.scan(LIVE_DB, workspace_dir(args.name), model=args.model,
+                    batch_size=args.batch_size, max_batches=args.max_batches, timeout=args.timeout)
+            elif args.paronym_action == "plan":
+                result = paronyms.plan(LIVE_DB, workspace_dir(args.name))
+            elif args.paronym_action == "stats":
+                result = paronyms.stats(LIVE_DB, workspace_dir(args.name))
+            elif args.paronym_action == "status":
+                result = paronyms.status(workspace_dir(args.name), provider_state=WORK_ROOT / "state/data/ruslex-ai")
+                if not args.json:
+                    print(paronyms.format_status(result))
+                    return
+            else:
+                result = paronyms.stage(LIVE_DB, workspace_dir(args.name), BACKUP_ROOT, confirmed=args.confirm)
+        elif args.command == "constructions":
             if args.construction_action == "init":
                 result = constructions_init(LIVE_DB, BACKUP_ROOT)
             elif args.construction_action == "pages":
@@ -487,10 +559,43 @@ def main(argv=None):
                 book=args.book, edition=args.edition, first=args.first,
                 last=args.last, offset=args.offset, page_shift=args.page_shift,
             )
+        elif args.command == "book-retro":
+            from .book_pipeline import retrospective
+            result = retrospective(LIVE_DB, workspace_dir(args.name), book=args.book)
+        elif args.command == "book-relations-triage":
+            from .book_relation_triage import preview as relation_preview, apply as relation_apply
+            result = (relation_apply(workspace_dir(args.name), REFERENCE_DB, confirmed=True)
+                      if args.confirm else relation_preview(workspace_dir(args.name), REFERENCE_DB))
+        elif args.command == "book-stress-suggestions":
+            from .book_stress_suggestions import preview as suggestions_preview, stage as suggestions_stage
+            result = (suggestions_stage(LIVE_DB, REFERENCE_DB, workspace_dir(args.name),
+                                        BACKUP_ROOT, confirmed=True)
+                      if args.confirm else suggestions_preview(
+                          LIVE_DB, REFERENCE_DB, workspace_dir(args.name)))
+        elif args.command == "book-stress-run":
+            from .book_stress import run as post_book_stress
+            result = post_book_stress(
+                LIVE_DB, REFERENCE_DB, workspace_dir(args.name),
+                max_batches=args.max_batches, timeout=args.timeout,
+                dry_run=args.dry_run)
+        elif args.command == "book-stress-plan":
+            from .book_stress import plan as post_book_stress_plan
+            result = post_book_stress_plan(
+                LIVE_DB, REFERENCE_DB, workspace_dir(args.name))
+        elif args.command == "book-stress-apply":
+            from .book_stress import apply as post_book_stress_apply
+            result = post_book_stress_apply(
+                LIVE_DB, REFERENCE_DB, workspace_dir(args.name),
+                BACKUP_ROOT, confirmed=args.confirm)
+        elif args.command == "book-aftercare":
+            from .book_aftercare import run as book_aftercare
+            result = book_aftercare(
+                LIVE_DB, workspace_dir(args.name), BACKUP_ROOT, REFERENCE_DB,
+                book=args.book, confirmed=args.confirm)
         elif args.command == "book-promote":
             from .book_pipeline import finalize
             result = finalize(LIVE_DB, workspace_dir(args.name), BACKUP_ROOT,
-                              confirmed=args.confirm)
+                              confirmed=args.confirm, complete=True)
         elif args.command == "inspect-ocr":
             source = args.input.resolve()
             if not source.is_relative_to(OCR_ROOT):
@@ -506,9 +611,9 @@ def main(argv=None):
                     from .book_pipeline import advance
                     result = advance(
                         LIVE_DB, workspace, book=args.book, model=args.model,
-                        verify_model=args.verify_model, expressions=args.expressions,
+                        verify_model=args.verify_model, expressions=True, complete=True,
                         max_batches=args.max_batches, timeout=args.timeout,
-                        dry_run=args.dry_run,
+                        dry_run=args.dry_run, workers=args.workers,
                     )
                 elif args.command == "book-status":
                     result = book_status(workspace, args.book)
@@ -573,9 +678,12 @@ def main(argv=None):
                 else:
                     parser.error("Unknown command")
         print(json.dumps(result, indent=2, ensure_ascii=False))
+    except KeyboardInterrupt:
+        parser.exit(130, "Stopped. Saved batches are retained; rerun the same command to resume.\n")
     except (ValueError, RuntimeError, FileNotFoundError, FileExistsError) as exc:
         parser.exit(1, f"ERROR: {exc}\n")
 
 
 if __name__ == "__main__":
-    main()
+    from .job_logs import run_logged
+    raise SystemExit(run_logged(main))

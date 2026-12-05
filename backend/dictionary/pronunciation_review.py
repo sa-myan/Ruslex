@@ -37,7 +37,7 @@ def _eligible_sql(queue: str) -> str:
         "LEFT JOIN pronunciation_review_queue q ON q.lexeme_id=l.id "
         "WHERE l.entry_type IN ('word','abbreviation') "
         "AND l.human_status!='hidden' "
-        "AND NOT EXISTS(SELECT 1 FROM lexeme_pronunciations p WHERE p.lexeme_id=l.id AND p.verification='verified')"
+        "AND NOT EXISTS(SELECT 1 FROM lexeme_pronunciations p WHERE p.lexeme_id=l.id AND p.verification IN ('verified','source_backed'))"
         + _queue_conditions(queue)
     )
 
@@ -62,6 +62,37 @@ def _reference_options(word_id: int) -> list[dict]:
         "reference_glosses": json.loads(row["reference_glosses"]),
         "source_warnings": json.loads(row["source_warnings"]),
     } for row in rows]
+
+
+
+def _ai_suggestion(word_id: int) -> dict | None:
+    """Non-authoritative saved-model hint, never a pronunciation record."""
+    with connections[LEXICON].cursor() as cursor:
+        cursor.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='pronunciation_ai_suggestions'"
+        )
+        if cursor.fetchone() is None:
+            return None
+    rows = legacy_rows(
+        """SELECT s.action,s.reading,s.reference_id,s.confidence,
+                  s.sense_ids_json,s.reason,s.model,b.title AS book
+           FROM pronunciation_ai_suggestions s
+           JOIN books b ON b.id=s.book_id
+           WHERE s.lexeme_id=%s ORDER BY s.staged_at DESC LIMIT 1""",
+        [word_id],
+    )
+    if not rows:
+        return None
+    row = rows[0]
+    return {
+        "action": row["action"], "reading": row["reading"],
+        "reference_id": row["reference_id"],
+        "confidence": row["confidence"],
+        "sense_ids": json.loads(row["sense_ids_json"]),
+        "reason": row["reason"], "model": row["model"], "book": row["book"],
+        "independently_verified": False,
+    }
 
 
 def next_entry(queue: str = "pending", after: int = 0, find: str | None = None) -> dict:
@@ -89,7 +120,7 @@ def next_entry(queue: str = "pending", after: int = 0, find: str | None = None) 
         if not rows:
             rows = legacy_rows(select + " ORDER BY l.id LIMIT 1")
     if not rows:
-        return {"entry": None, "total": total, "note": "", "deferred": False, "options": []}
+        return {"entry": None, "total": total, "note": "", "deferred": False, "options": [], "ai_suggestion": None}
     from .query_detail import detail
     return {
         "entry": detail(rows[0]["id"]),
@@ -97,6 +128,7 @@ def next_entry(queue: str = "pending", after: int = 0, find: str | None = None) 
         "note": rows[0]["note"] or "",
         "deferred": rows[0]["deferred_id"] is not None,
         "options": _reference_options(rows[0]["id"]),
+        "ai_suggestion": _ai_suggestion(rows[0]["id"]),
     }
 
 

@@ -151,7 +151,8 @@
 
   <RecordList wordId={entry.id} senseId={sense.id} kind="patterns" items={sense.patterns} {refresh} {onSaved} {onSaveStart} />
   <RecordList wordId={entry.id} senseId={sense.id} kind="examples" items={sense.examples} {refresh} {onSaved} {onSaveStart} />
-  <RelationList {entry} scope={sense.id} {refresh} {onSaved} {onSaveStart} />
+  <RelationList {entry} scope={sense.id} {refresh} {onSaved} {onSaveStart}
+    aspectPairs={entry.pos === 'VERB' || entry.pos === 'INFN' ? 'exclude' : undefined} />
 
   {#if error}<p class="text-error text-sm mt-2">{error}</p>{/if}
 </article>

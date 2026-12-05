@@ -61,6 +61,162 @@ def check_database_isolation(connections) -> None:
         check(not cursor.fetchone(), "Auth tables absent from lexicon database")
 
 
+def check_textbook_page_permissions(anonymous, reviewer, editor, connections) -> None:
+    """Full OCR pages must be available only to authenticated reviewers."""
+    with connections["lexicon"].cursor() as cursor:
+        cursor.execute("SELECT id,markdown,pdf_page,printed_page FROM pages ORDER BY id LIMIT 1")
+        item = cursor.fetchone()
+    if item is None:
+        print("SKIP full-page viewer checks: corpus contains no textbook pages")
+        return
+    page_id, markdown, pdf_page, printed_page = item
+    address = f"/api/textbook-pages/{page_id}"
+    check(anonymous.get(address).status_code == 403,
+          "Full textbook OCR cannot be read anonymously")
+    check(reviewer.get(address).status_code == 200,
+          "Reviewer can read full textbook page")
+    answer = editor.get(address)
+    check(answer.status_code == 200 and answer.json()["markdown"] == markdown
+          and answer.json()["pdf_page"] == pdf_page
+          and answer.json()["printed_page"] == printed_page,
+          "Editor sees exact stored OCR text and page labels")
+    check(editor.get("/api/textbook-pages/999999999").status_code == 404,
+          "Missing textbook page does not fall back to another page")
+
+
+def check_book_reader(anonymous, reviewer, editor, connections) -> None:
+    """Exercise sparse PDF numbering, book boundaries and protected page indexes."""
+    with connections["lexicon"].cursor() as cursor:
+        cursor.execute("INSERT INTO books(title,edition) VALUES('Reader smoke','test')")
+        book_id = cursor.lastrowid
+        cursor.execute("INSERT INTO books(title,edition) VALUES('Empty reader smoke','test')")
+        empty_id = cursor.lastrowid
+        for pdf_page in (9, 2, 5):
+            cursor.execute(
+                """INSERT INTO pages(book_id,pdf_page,printed_page,markdown,source)
+                   VALUES(%s,%s,%s,'Reader test','smoke')""",
+                [book_id, pdf_page, pdf_page - 2],
+            )
+        cursor.execute(
+            """SELECT id AS page_id,pdf_page,printed_page FROM pages
+               WHERE book_id=%s ORDER BY pdf_page,id""", [book_id],
+        )
+        expected = [dict(zip(("page_id", "pdf_page", "printed_page"), row))
+                    for row in cursor.fetchall()]
+    try:
+        path = f"/api/books/{book_id}/pages"
+        check(anonymous.get(path).status_code == 403,
+              "Anonymous visitors cannot browse full book page indexes")
+        result = reviewer.get(path)
+        check(result.status_code == 200 and result.json()["pages"] == expected,
+              "Book reader returns only this book's pages in PDF order, including gaps")
+        check([page["pdf_page"] for page in result.json()["pages"]] == [2, 5, 9],
+              "Book order follows PDF numbering rather than page IDs")
+        check(editor.get(path).json()["id"] == book_id,
+              "Editor can browse a book without changing its identity")
+        check(reviewer.get(f"/api/books/{empty_id}/pages").json()["pages"] == [],
+              "Existing empty books have an empty page list")
+        check(reviewer.get("/api/books/999999999/pages").status_code == 404,
+              "Missing books return 404")
+        check(reviewer.post(path).status_code in (403, 405),
+              "Book page indexes reject writes")
+        for page in expected:
+            detail = reviewer.get(f"/api/textbook-pages/{page['page_id']}").json()
+            check(detail["book_id"] == book_id and detail["pdf_page"] == page["pdf_page"],
+                  "Every book navigation target opens the matching stored page")
+    finally:
+        with connections["lexicon"].cursor() as cursor:
+            cursor.execute("DELETE FROM pages WHERE book_id=%s", [book_id])
+            cursor.execute("DELETE FROM books WHERE id IN (%s,%s)", [book_id, empty_id])
+
+
+def check_paronym_review(anonymous, reviewer, editor, connections) -> None:
+    from dictionary.paronym_data import evidence
+    from dictionary.query_helpers import legacy_rows
+    from dictionary.paronym_review import installed
+
+    if not installed():
+        print("SKIP paronym review: run ./process.sh paronyms init --confirm first")
+        return
+    with connections["lexicon"].cursor() as cur:
+        cur.execute("INSERT INTO lexemes(lemma,pos,entry_type,human_status,notes) VALUES('дымныйтест','ADJF','word','kept','Human note')")
+        a = cur.lastrowid
+        cur.execute("INSERT INTO lexemes(lemma,pos,entry_type,human_status) VALUES('дымовойтест','ADJF','word','kept')")
+        b = cur.lastrowid
+        cur.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(%s,'smoky fixture')", [a])
+        sid_a = cur.lastrowid
+        cur.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(%s,'smoke-related fixture')", [b])
+        sid_b = cur.lastrowid
+        cur.execute("INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type,notes) VALUES(%s,%s,'synonym','Original whole-entry note')", [a,b])
+        first_synonym = cur.lastrowid
+        cur.execute("INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type,source_sense_id,target_sense_id,notes) VALUES(%s,%s,'synonym',%s,%s,'Original scoped note')", [b,a,sid_b,sid_a])
+        second_synonym = cur.lastrowid
+        cur.execute("INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type,notes) VALUES(%s,%s,'antonym','Separate relation')", [a,b])
+        preserved_relation = cur.lastrowid
+        original = evidence(legacy_rows,a,b)
+        cur.execute(
+            """INSERT INTO paronym_review_items(proposal_key,source_lexeme_id,target_lexeme_id,
+               source_sense_id,target_sense_id,source_snapshot,reason,model,created_at)
+               VALUES(%s,%s,%s,%s,%s,%s,'Different meanings in the fixture','test',datetime('now'))""",
+            [f"smoke-paronym-{a}-{b}",a,b,sid_a,sid_b,json.dumps(original,sort_keys=True)])
+        item_id = cur.lastrowid
+    path = f"/api/paronym-review/{item_id}/decision"
+    next_path = f"/api/paronym-review/next?after={item_id - 1}"
+    try:
+        check(anonymous.get(next_path).status_code == 403 and reviewer.get(next_path).status_code == 403,
+              "Only editors can review paronym proposals")
+        pending = editor.get(next_path)
+        check(pending.status_code == 200 and pending.json()["item"]["id"] == item_id
+              and len(pending.json()["item"]["synonym_links"]) == 2,
+              "Paronym review shows both existing synonym scopes without requiring textbook evidence")
+        check(json_request(editor,"patch",path,{"action":[]}).status_code == 400,
+              "Malformed paronym actions return a client error")
+        before = evidence(legacy_rows,a,b)
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("UPDATE lexeme_relations SET notes='Concurrent human edit' WHERE id=%s",[first_synonym])
+        check(json_request(editor,"patch",path,{"action":"approve"}).status_code == 400,
+              "Concurrent synonym edits block stale AI approval")
+        check(len(evidence(legacy_rows,a,b)["synonyms"]) == 2,
+              "Stale approval does not remove any synonym")
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("UPDATE lexeme_relations SET notes='Original whole-entry note' WHERE id=%s",[first_synonym])
+        response = json_request(editor,"patch",path,{"action":"approve","notes":"Checked meanings"})
+        check(response.status_code == 200 and response.json()["synonyms_replaced"] == 2,
+              "Paronym approval atomically replaces both synonym links")
+        check(not evidence(legacy_rows,a,b)["synonyms"], "Approved paronym has no leftover synonym link")
+        links = legacy_rows("SELECT * FROM lexeme_relations WHERE relation_type='paronym' AND source_lexeme_id=%s AND target_lexeme_id=%s",[a,b])
+        check(len(links) == 1 and links[0]["source_sense_id"] == sid_a and links[0]["target_sense_id"] == sid_b,
+              "Paronym approval preserves meaning assignments")
+        check(bool(legacy_rows("SELECT id FROM lexeme_relations WHERE id=%s",[preserved_relation])),
+              "Paronym conversion preserves other relationship types")
+        check(json_request(editor,"patch",path,{"action":"approve"}).status_code == 400,
+              "Repeated approval cannot duplicate a paronym link")
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("UPDATE lexeme_relations SET notes='Human changed approved link' WHERE id=%s",[links[0]["id"]])
+        check(json_request(editor,"patch",path,{"action":"undo"}).status_code == 400,
+              "Undo refuses to overwrite an edited paronym link")
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("UPDATE lexeme_relations SET notes=%s WHERE id=%s",[links[0]["notes"],links[0]["id"]])
+        check(json_request(editor,"patch",path,{"action":"undo"}).status_code == 200,
+              "Editor can undo a paronym approval")
+        check(evidence(legacy_rows,a,b) == before,
+              "Undo restores exact synonym IDs, directions, meaning scopes and notes")
+        check(not legacy_rows("SELECT id FROM lexeme_relations WHERE relation_type='paronym' AND source_lexeme_id=%s AND target_lexeme_id=%s",[a,b]),
+              "Undo removes the paronym created by that decision")
+        check(json_request(editor,"patch",path,{"action":"defer","notes":"Later"}).status_code == 200,
+              "Editor can defer a paronym proposal")
+        check(evidence(legacy_rows,a,b) == before, "Deferring preserves existing synonym links")
+        check(json_request(editor,"patch",path,{"action":"reject"}).status_code == 200,
+              "Editor can reject a paronym proposal")
+        check(evidence(legacy_rows,a,b) == before, "Rejecting preserves existing synonym links")
+    finally:
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("DELETE FROM paronym_review_items WHERE id=%s",[item_id])
+            cur.execute("DELETE FROM lexeme_relations WHERE source_lexeme_id IN (%s,%s) OR target_lexeme_id IN (%s,%s)",[a,b,a,b])
+            cur.execute("DELETE FROM senses WHERE lexeme_id IN (%s,%s)",[a,b])
+            cur.execute("DELETE FROM lexemes WHERE id IN (%s,%s)",[a,b])
+
+
 def check_public_search(anonymous, queries, connections) -> None:
     from django.http import QueryDict
 
@@ -166,6 +322,53 @@ def check_word_forms(anonymous, connections) -> None:
     ids = [item["id"] for item in response.json()["items"]]
     check(response.status_code == 200 and lexeme_id in ids,
           "Search by inflected form finds its dictionary lemma")
+
+
+def check_query_console(anonymous, reviewer, editor, connections) -> None:
+    from django.contrib.auth.models import Group, User
+    from django.test import Client
+    for client, label in ((anonymous, "Anonymous"), (reviewer, "Reviewer"), (editor, "Editor")):
+        check(client.get("/api/query-console").status_code == 403, f"{label} cannot see query schema without query permission")
+        check(not client.get("/api/auth/me").json()["can_query"], f"{label} has no implicit query permission")
+        denied = json_request(client, "POST", "/api/query-console", {"sql": "SELECT 1"})
+        check(denied.status_code == 403, f"{label} cannot execute SQL without query permission")
+    user = User.objects.create_user("query_user", password="StrongPassword!49")
+    user.groups.add(Group.objects.get(name="Query user"))
+    client = Client(enforce_csrf_checks=True)
+    client.force_login(user)
+    handshake = client.get("/api/auth/me").json()
+    check(handshake["can_query"] and not handshake["can_edit"] and not handshake["can_review"], "Query permission is independent from editing and reviewing")
+    schema = client.get("/api/query-console")
+    check(schema.status_code == 200 and schema["Cache-Control"] == "no-store", "Query schema is private and available to query users")
+    table_names = [row["name"] for row in schema.json()["tables"]]
+    check("lexemes" in table_names and "auth_user" not in table_names, "Query schema exposes only the lexicon database")
+    missing_csrf = client.post("/api/query-console", data=json.dumps({"sql":"SELECT 1"}), content_type="application/json")
+    check(missing_csrf.status_code == 403, "SQL execution retains CSRF protection")
+    result = json_request(client, "POST", "/api/query-console", {"sql":"SELECT lemma AS word, id AS word_id FROM lexemes ORDER BY id LIMIT 2", "limit":100})
+    check(result.status_code == 200 and result["Cache-Control"] == "no-store" and result.json()["row_count"] == 2, "Query user receives structured columns, rows and timing")
+    preset = schema.json()["examples"][0]["sql"]
+    check(json_request(client, "POST", "/api/query-console", {"sql":preset}).status_code == 200, "Saved paronym-pair query runs against the actual lexicon schema")
+    for preset in schema.json()["examples"][1:]:
+        check(json_request(client, "POST", "/api/query-console", {"sql":preset["sql"]}).status_code == 200, "Paronym statistics/proposal presets run through the restricted SQL API")
+    with connections["lexicon"].cursor() as cursor:
+        cursor.execute("SELECT COUNT(*) FROM lexemes")
+        before = cursor.fetchone()[0]
+    for sql in ("DELETE FROM lexemes", "PRAGMA query_only=OFF", "ATTACH DATABASE ':memory:' AS other", "SELECT * FROM auth_user", "SELECT 1; SELECT 2"):
+        check(json_request(client, "POST", "/api/query-console", {"sql":sql}).status_code == 400, "Query API rejects writes, attachments and out-of-scope SQL")
+    with connections["lexicon"].cursor() as cursor:
+        cursor.execute("SELECT COUNT(*) FROM lexemes")
+        check(cursor.fetchone()[0] == before, "Rejected SQL leaves dictionary data unchanged")
+    check(json_request(client, "POST", "/api/query-console", {"sql":"SELECT 1", "limit":True}).status_code == 400, "Query API rejects malformed row limits")
+    check(json_request(client, "POST", "/api/query-console", []).status_code == 400, "Query API rejects non-object bodies")
+    user.groups.clear()
+    check(client.get("/api/query-console").status_code == 403, "Revoking query permission immediately blocks schema access")
+    check(json_request(client, "POST", "/api/query-console", {"sql":"SELECT 1"}).status_code == 403, "Revoking query permission immediately blocks execution")
+    staff_user = User.objects.create_user("query_staff", password="StrongPassword!49", is_staff=True)
+    client.force_login(staff_user)
+    check(client.get("/api/query-console").status_code == 403, "Staff status alone does not grant query access")
+    superuser = User.objects.create_superuser("query_admin", password="StrongPassword!49")
+    client.force_login(superuser)
+    check(client.get("/api/query-console").status_code == 200, "Active superusers retain standard Django permission access")
 
 
 def check_permissions(anonymous, reviewer, editor) -> None:
@@ -808,6 +1011,109 @@ def check_sense_cleanup(anonymous, reviewer, editor, connections) -> None:
         ).status_code == 200, f"Undo {action} restores pending state")
 
 
+
+def check_ocr_review(anonymous, reviewer, editor, connections) -> None:
+    """OCR exceptions are source-linked, permission-gated and idempotent."""
+    with connections["lexicon"].cursor() as cur:
+        cur.execute("INSERT INTO books(title,edition) VALUES('OCR Test Book','test')")
+        book_id = cur.lastrowid
+        cur.execute(
+            "INSERT INTO lexemes(lemma,pos,entry_type,human_status) "
+            "VALUES('пробалексема','NOUN','word','kept')"
+        )
+        existing_word_id = cur.lastrowid
+        cur.execute(
+            """INSERT INTO pages(book_id,pdf_page,printed_page,markdown,source)
+               VALUES(%s,17,15,'Вот пробалексему.','test')""", [book_id]
+        )
+        page_id = cur.lastrowid
+        cur.execute(
+            """INSERT INTO surface_pages(page_id,surface,count,context)
+               VALUES(%s,'пробалексему',1,'Вот пробалексему.')""", [page_id]
+        )
+        cur.execute(
+            """INSERT INTO reviews(book_id,surface,analyses_json,status,reason)
+               VALUES(%s,'пробалексему',%s,'needs_review','OCR ambiguous')""",
+            [book_id, json.dumps([{"lemma": "пробалексема", "pos": "NOUN",
+                                   "entry_type": "word"}]),],
+        )
+        review_id = cur.lastrowid
+    route = f"/api/ocr-review/{review_id}/decision"
+    reviewer_inbox = reviewer.get("/api/review/inbox")
+    check(reviewer_inbox.status_code == 200 and not any(
+        x["id"] == "ocr" for x in reviewer_inbox.json()["categories"]
+    ), "Reviewer inbox hides editor-only OCR actions")
+    inbox = editor.get("/api/review/inbox")
+    check(inbox.status_code == 200 and any(
+        x["id"] == "ocr" and x["pending"] >= 1
+        for x in inbox.json()["categories"]
+    ), "OCR exceptions appear in unified inbox")
+    check(anonymous.get("/api/ocr-review/next").status_code == 403,
+          "Anonymous users cannot read uncertain OCR evidence")
+    # Original dictionaries may have earlier unresolved OCR reviews. Move
+    # the cursor immediately before our newly inserted fixture rather than
+    # assuming it is the first pending item in the entire database.
+    next_item = reviewer.get(f"/api/ocr-review/next?after={review_id - 1}")
+    check(next_item.status_code == 200 and
+          next_item.json()["item"]["id"] == review_id and
+          next_item.json()["item"]["evidence"][0]["pdf_page"] == 17,
+          "Reviewer sees accurate book and PDF evidence")
+    check(json_request(reviewer, "patch", route, {
+        "action": "admit", "analysis_index": 0,
+    }).status_code == 403, "Review-only account cannot add OCR lexemes")
+    check(json_request(editor, "patch", route, {
+        "action": "admit", "analysis_index": 50,
+    }).status_code == 400, "Unrecorded morphological analysis is rejected")
+    accepted = json_request(editor, "patch", route, {
+        "action": "admit", "analysis_index": 0, "note": "Book context",
+    })
+    check(accepted.status_code == 200 and accepted.json()["status"] == "admitted",
+          "Editor admits only a documented OCR analysis")
+    check(json_request(editor, "patch", route, {
+        "action": "exclude",
+    }).status_code == 400, "OCR decision cannot silently be overwritten")
+    with connections["lexicon"].cursor() as cur:
+        cur.execute(
+            """SELECT COUNT(*) FROM lexeme_pages
+               WHERE lexeme_id=%s AND page_id=%s AND surface='пробалексему'""",
+            [existing_word_id, page_id],
+        )
+        check(cur.fetchone()[0] == 1, "OCR admission adds source attestation")
+        cur.execute("SELECT human_status FROM lexemes WHERE id=%s", [existing_word_id])
+        check(cur.fetchone()[0] != "hidden",
+              "OCR admission does not hide existing curated vocabulary")
+        cur.execute(
+            "INSERT INTO surface_pages(page_id,surface,count,context) "
+            "VALUES(%s,'радиотест',1,'Оператор проверил радиотест.')",
+            [page_id],
+        )
+        cur.execute(
+            """INSERT INTO reviews(book_id,surface,analyses_json,status,reason)
+               VALUES(%s,'радиотест','[]','needs_review','No analyzer option')""",
+            [book_id],
+        )
+        manual_id = cur.lastrowid
+    manual_path = f"/api/ocr-review/{manual_id}/decision"
+    wrong = json_request(editor, "patch", manual_path, {
+        "action": "admit", "manual_identity": {"lemma": "радиотест",
+                                               "pos": "PRTF", "entry_type": "word"},
+    })
+    check(wrong.status_code == 400, "Manual OCR identity rejects participle POS")
+    corrected = json_request(editor, "patch", manual_path, {
+        "action": "admit", "manual_identity": {"lemma": "радиотест",
+                                               "pos": "NOUN", "entry_type": "word"},
+    })
+    check(corrected.status_code == 200, "Editor corrects morphology absent from analyzer")
+    with connections["lexicon"].cursor() as cur:
+        cur.execute(
+            "SELECT human_status FROM lexemes WHERE id=%s",
+            [corrected.json()["lexeme_id"]],
+        )
+        check(cur.fetchone()[0] == "unreviewed",
+              "Manual OCR correction is not falsely marked fully reviewed")
+
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="ruslex-test-") as temporary:
         temp_root = Path(temporary)
@@ -854,6 +1160,10 @@ def main() -> None:
         editor.force_login(editor_user)
         editor.get("/api/auth/me")
 
+        check_textbook_page_permissions(anonymous, reviewer, editor, connections)
+        check_book_reader(anonymous, reviewer, editor, connections)
+        check_paronym_review(anonymous, reviewer, editor, connections)
+        check_query_console(anonymous, reviewer, editor, connections)
         check_permissions(anonymous, reviewer, editor)
         check_bad_input(editor)
         check_existing_tag_reuse(anonymous, editor, connections)
@@ -861,6 +1171,7 @@ def main() -> None:
         check_pronunciation(anonymous, reviewer, editor, connections)
         check_pronunciation_review_jump(anonymous, reviewer, editor, connections)
         check_abbreviations(anonymous, editor, connections)
+        check_ocr_review(anonymous, reviewer, editor, connections)
         check_constructions(anonymous, reviewer, editor, connections)
         check_sense_cleanup(anonymous, reviewer, editor, connections)
         check_signup(anonymous, User, SiteOptions)
