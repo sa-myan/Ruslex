@@ -47,6 +47,9 @@
     {/if}
     <NavLink href="/stats" title="Statistics" symbol="▤" onNavigate={onClose} />
     <NavLink href="/constructions" title="Constructions" symbol="◇" onNavigate={onClose} />
+    {#if $user?.can_query}
+      <NavLink href="/query" title="Query console" symbol="⌘" onNavigate={onClose} />
+    {/if}
     {#if $reviewMode || $editMode}
       <NavLink href="/review-inbox" title="Review inbox" symbol="◈" onNavigate={onClose} />
     {/if}

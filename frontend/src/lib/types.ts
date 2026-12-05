@@ -6,6 +6,7 @@ export interface User {
   username: string | null;
   can_review: boolean;
   can_edit: boolean;
+  can_query: boolean;
   is_staff: boolean;
   registration_open: boolean;
   csrf_token: string;

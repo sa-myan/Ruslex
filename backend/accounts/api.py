@@ -27,6 +27,10 @@ def has_edit(user) -> bool:
     return user.is_authenticated and user.has_perm("accounts.edit_lexicon")
 
 
+def has_query(user) -> bool:
+    return user.is_authenticated and user.has_perm("accounts.query_lexicon")
+
+
 def response_user(request) -> dict:
     user = request.user
     return {
@@ -34,6 +38,7 @@ def response_user(request) -> dict:
         "username": user.username if user.is_authenticated else None,
         "can_review": has_review(user),
         "can_edit": has_edit(user),
+        "can_query": has_query(user),
         "is_staff": bool(user.is_authenticated and user.is_staff),
         "registration_open": SiteOptions.current().registration_open,
         "csrf_token": get_token(request),

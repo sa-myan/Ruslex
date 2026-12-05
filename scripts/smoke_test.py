@@ -324,6 +324,51 @@ def check_word_forms(anonymous, connections) -> None:
           "Search by inflected form finds its dictionary lemma")
 
 
+def check_query_console(anonymous, reviewer, editor, connections) -> None:
+    from django.contrib.auth.models import Group, User
+    from django.test import Client
+    for client, label in ((anonymous, "Anonymous"), (reviewer, "Reviewer"), (editor, "Editor")):
+        check(client.get("/api/query-console").status_code == 403, f"{label} cannot see query schema without query permission")
+        check(not client.get("/api/auth/me").json()["can_query"], f"{label} has no implicit query permission")
+        denied = json_request(client, "POST", "/api/query-console", {"sql": "SELECT 1"})
+        check(denied.status_code == 403, f"{label} cannot execute SQL without query permission")
+    user = User.objects.create_user("query_user", password="StrongPassword!49")
+    user.groups.add(Group.objects.get(name="Query user"))
+    client = Client(enforce_csrf_checks=True)
+    client.force_login(user)
+    handshake = client.get("/api/auth/me").json()
+    check(handshake["can_query"] and not handshake["can_edit"] and not handshake["can_review"], "Query permission is independent from editing and reviewing")
+    schema = client.get("/api/query-console")
+    check(schema.status_code == 200 and schema["Cache-Control"] == "no-store", "Query schema is private and available to query users")
+    table_names = [row["name"] for row in schema.json()["tables"]]
+    check("lexemes" in table_names and "auth_user" not in table_names, "Query schema exposes only the lexicon database")
+    missing_csrf = client.post("/api/query-console", data=json.dumps({"sql":"SELECT 1"}), content_type="application/json")
+    check(missing_csrf.status_code == 403, "SQL execution retains CSRF protection")
+    result = json_request(client, "POST", "/api/query-console", {"sql":"SELECT lemma AS word, id AS word_id FROM lexemes ORDER BY id LIMIT 2", "limit":100})
+    check(result.status_code == 200 and result["Cache-Control"] == "no-store" and result.json()["row_count"] == 2, "Query user receives structured columns, rows and timing")
+    preset = schema.json()["examples"][0]["sql"]
+    check(json_request(client, "POST", "/api/query-console", {"sql":preset}).status_code == 200, "Saved paronym-pair query runs against the actual lexicon schema")
+    with connections["lexicon"].cursor() as cursor:
+        cursor.execute("SELECT COUNT(*) FROM lexemes")
+        before = cursor.fetchone()[0]
+    for sql in ("DELETE FROM lexemes", "PRAGMA query_only=OFF", "ATTACH DATABASE ':memory:' AS other", "SELECT * FROM auth_user", "SELECT 1; SELECT 2"):
+        check(json_request(client, "POST", "/api/query-console", {"sql":sql}).status_code == 400, "Query API rejects writes, attachments and out-of-scope SQL")
+    with connections["lexicon"].cursor() as cursor:
+        cursor.execute("SELECT COUNT(*) FROM lexemes")
+        check(cursor.fetchone()[0] == before, "Rejected SQL leaves dictionary data unchanged")
+    check(json_request(client, "POST", "/api/query-console", {"sql":"SELECT 1", "limit":True}).status_code == 400, "Query API rejects malformed row limits")
+    check(json_request(client, "POST", "/api/query-console", []).status_code == 400, "Query API rejects non-object bodies")
+    user.groups.clear()
+    check(client.get("/api/query-console").status_code == 403, "Revoking query permission immediately blocks schema access")
+    check(json_request(client, "POST", "/api/query-console", {"sql":"SELECT 1"}).status_code == 403, "Revoking query permission immediately blocks execution")
+    staff_user = User.objects.create_user("query_staff", password="StrongPassword!49", is_staff=True)
+    client.force_login(staff_user)
+    check(client.get("/api/query-console").status_code == 403, "Staff status alone does not grant query access")
+    superuser = User.objects.create_superuser("query_admin", password="StrongPassword!49")
+    client.force_login(superuser)
+    check(client.get("/api/query-console").status_code == 200, "Active superusers retain standard Django permission access")
+
+
 def check_permissions(anonymous, reviewer, editor) -> None:
     check(
         json_request(anonymous, "patch", "/api/lexemes/1", {"notes": "bad"}).status_code == 403,
@@ -1116,6 +1161,7 @@ def main() -> None:
         check_textbook_page_permissions(anonymous, reviewer, editor, connections)
         check_book_reader(anonymous, reviewer, editor, connections)
         check_paronym_review(anonymous, reviewer, editor, connections)
+        check_query_console(anonymous, reviewer, editor, connections)
         check_permissions(anonymous, reviewer, editor)
         check_bad_input(editor)
         check_existing_tag_reuse(anonymous, editor, connections)

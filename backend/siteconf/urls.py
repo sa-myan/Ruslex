@@ -62,5 +62,6 @@ urlpatterns = [
     path("api/sense-cleanup/<int:sense_id>/decision", dictionary.sense_cleanup_decision),
     path("api/tags", dictionary.tags),
     path("api/meta", dictionary.meta),
+    path("api/query-console", dictionary.database_query),
     re_path(r"^(?!api(?:/|$)|admin(?:/|$)|static(?:/|$)).*$", spa),
 ]

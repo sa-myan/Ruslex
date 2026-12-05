@@ -19,6 +19,7 @@ inside a web request.
 | Back up, restore, disable, troubleshoot | [Operations](docs/OPERATIONS.md) |
 | Understand code and data ownership | [Architecture](docs/ARCHITECTURE.md) |
 | Audit existing words for paronyms and resume AI jobs after quotas | [Paronym review](docs/PARONYMS.md) |
+| Run private read-only SQL queries and browse dictionary data | [Query console](docs/QUERY_CONSOLE.md) |
 | Review stress and ё migration | [Pronunciation](docs/PRONUNCIATION.md) |
 | Run verification and tests | [Tests](docs/TESTS.md) |
 | Understand general Ubuntu/Docker hosting beyond Ruslex | [Reusable VPS guide](docs/VPS_WORKFLOW.md) |

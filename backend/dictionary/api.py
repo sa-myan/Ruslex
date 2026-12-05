@@ -14,10 +14,12 @@ from django.db import IntegrityError, connections
 from django.http import HttpResponse, JsonResponse
 from django.views.decorators.http import require_http_methods
 
-from accounts.api import has_edit, has_review
+from accounts.api import has_edit, has_review, has_query
+from django.conf import settings
 
 from . import queries, services, pronunciation, pronunciation_review, constructions, sense_cleanup, relationship_review, review_hub, ocr_review, source_pages, paronym_review
 from .catalog import ANIMACIES, ASPECTS, PARTS_OF_SPEECH, RELATIONS
+from . import query_console
 
 
 logger = logging.getLogger(__name__)
@@ -162,6 +164,20 @@ def tags(request):
 @require_http_methods(["GET"])
 def stats(request):
     return respond(queries.stats())
+
+
+@api_errors
+@require_http_methods(["GET", "POST"])
+def database_query(request):
+    if not has_query(request.user):
+        return respond({"detail": "Query permission is required"}, 403)
+    if request.method == "GET":
+        return respond(query_console.schema(settings.LEXICON_DB))
+    body = data(request)
+    result = query_console.execute(settings.LEXICON_DB, body.get("sql"), body.get("limit", query_console.DEFAULT_ROWS))
+    response = JsonResponse(result, json_dumps_params={"ensure_ascii": False, "allow_nan": False})
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 @api_errors

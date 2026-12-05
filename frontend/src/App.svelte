@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { currentPath, navigate } from './lib/navigation';
-  import { editMode, reviewMode, refreshUser } from './lib/session';
+  import { editMode, reviewMode, refreshUser, user } from './lib/session';
   import { mutate } from './lib/http';
   import { errorMessage } from './lib/errors';
   import { theme, toggleTheme } from './lib/theme';
@@ -23,6 +23,7 @@
   import SenseCleanup from './pages/SenseCleanup.svelte';
   import Login from './pages/Login.svelte';
   import NotFound from './pages/NotFound.svelte';
+  import QueryConsole from './pages/QueryConsole.svelte';
 
   let ready = $state(false);
   let menuOpen = $state(false);
@@ -193,6 +194,8 @@
         <Stats />
       {:else if path === '/constructions'}
         <Constructions />
+      {:else if path === '/query' && $user?.can_query}
+        <QueryConsole />
       {:else if path === '/construction-review' && $reviewMode}
         <ConstructionReview />
       {:else if path === '/review-inbox' && ($reviewMode || $editMode)}
