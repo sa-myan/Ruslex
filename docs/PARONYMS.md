@@ -50,6 +50,28 @@ watch -n 10 './process.sh paronyms status paronyms_all_v1'
 new words added since the snapshot, and proposed pairs. Once results are ready,
 stage them for the website.
 
+For a compact result summary without printing every proposed pair, use
+
+```sh
+./process.sh paronyms stats paronyms_all_v1
+```
+
+This is read-only and works before staging. It reports coverage, unique word
+pairs, sense-scoped proposals, confidence counts, original synonym conflicts,
+matching live review decisions, saved paronym links and synonym links replaced
+by approved decisions. Decisions are matched to the audit's original evidence,
+so proposals from other audits are excluded. `not_staged` counts this audit's
+proposals with no matching live review record. It can include proposals skipped
+because of changed or hidden entries. This command needs the updated processing
+image; rebuilding it does not restart an existing job.
+
+The scan first saves findings under its processing workspace. Staging copies
+eligible findings to `paronym_review_items`. Approval writes `lexeme_relations`.
+Consequently, a scan may find many paronyms while the saved-relationship query
+returns zero. The query console's **Paronym audit statistics** and **Paronym
+proposals** presets show the staged database records; database totals can cover
+several audit runs.
+
 ```sh
 ./process.sh paronyms stage paronyms_all_v1 --confirm
 ```

@@ -18,15 +18,45 @@ PARONYMS_SQL = """SELECT
     b.lemma AS word_2,
     sa.meaning AS meaning_1,
     sb.meaning AS meaning_2,
-    a.id AS word_1_id,
-    b.id AS word_2_id
+    r.source_lexeme_id AS word_1_id,
+    r.target_lexeme_id AS word_2_id
 FROM lexeme_relations AS r
-JOIN lexemes AS a ON a.id = r.source_lexeme_id
-JOIN lexemes AS b ON b.id = r.target_lexeme_id
+LEFT JOIN lexemes AS a ON a.id = r.source_lexeme_id
+LEFT JOIN lexemes AS b ON b.id = r.target_lexeme_id
 LEFT JOIN senses AS sa ON sa.id = r.source_sense_id
 LEFT JOIN senses AS sb ON sb.id = r.target_sense_id
 WHERE r.relation_type = 'paronym'
 ORDER BY a.lemma, b.lemma;"""
+
+PARONYM_STATS_SQL = """SELECT 'Saved paronym links' AS statistic, COUNT(*) AS value
+FROM lexeme_relations WHERE relation_type = 'paronym'
+UNION ALL
+SELECT 'Staged AI proposals', COUNT(*) FROM paronym_review_items
+UNION ALL
+SELECT 'Pending review', COUNT(*) FROM paronym_review_items WHERE review_status = 'pending'
+UNION ALL
+SELECT 'Deferred', COUNT(*) FROM paronym_review_items WHERE review_status = 'deferred'
+UNION ALL
+SELECT 'Approved', COUNT(*) FROM paronym_review_items WHERE review_status = 'approved'
+UNION ALL
+SELECT 'Rejected', COUNT(*) FROM paronym_review_items WHERE review_status = 'rejected'
+UNION ALL
+SELECT 'Synonym links removed by approved decisions',
+       COALESCE(SUM(json_array_length(removed_synonyms)), 0)
+FROM paronym_review_items WHERE review_status = 'approved';"""
+
+PARONYM_PROPOSALS_SQL = """SELECT a.lemma AS word_1, b.lemma AS word_2,
+       p.review_status, p.reason, p.model,
+       EXISTS (
+           SELECT 1 FROM lexeme_relations AS r
+           WHERE r.relation_type = 'paronym'
+             AND ((r.source_lexeme_id = p.source_lexeme_id AND r.target_lexeme_id = p.target_lexeme_id)
+               OR (r.source_lexeme_id = p.target_lexeme_id AND r.target_lexeme_id = p.source_lexeme_id))
+       ) AS pair_has_saved_paronym
+FROM paronym_review_items AS p
+LEFT JOIN lexemes AS a ON a.id = p.source_lexeme_id
+LEFT JOIN lexemes AS b ON b.id = p.target_lexeme_id
+ORDER BY p.review_status, a.lemma, b.lemma;"""
 
 # A fresh connection has no application UDFs or loaded extensions. Default-deny
 # functions as well, so filesystem/extension helpers never become query features.
@@ -186,6 +216,14 @@ def schema(path: Path) -> dict:
                 for row in db.execute(f"PRAGMA table_info({quoted})")
             ]
             tables.append({"name": name, "columns": columns})
+    examples = [{"name": "Saved paronym pairs", "sql": PARONYMS_SQL}]
+    if any(table["name"] == "paronym_review_items" for table in tables):
+        examples.extend(
+            [
+                {"name": "Paronym audit statistics", "sql": PARONYM_STATS_SQL},
+                {"name": "Paronym proposals", "sql": PARONYM_PROPOSALS_SQL},
+            ]
+        )
     return {
         "tables": tables,
         "limits": {
@@ -194,5 +232,5 @@ def schema(path: Path) -> dict:
             "seconds": MAX_SECONDS,
             "result_bytes": MAX_RESULT_BYTES,
         },
-        "examples": [{"name": "Paronym pairs", "sql": PARONYMS_SQL}],
+        "examples": examples,
     }

@@ -10,7 +10,7 @@ to grant access, or assign **Run read-only lexicon SQL queries** directly.
 The normal deployment migrates administrative permission metadata and initializes
 the new group. This feature does not migrate or change dictionary records.
 
-The page includes a schema reference, a **Paronym pairs** preset and a SQL editor.
+The page includes a schema reference, a **Saved paronym pairs** preset and a SQL editor.
 Click **Run query** or press Ctrl/⌘+Enter. Results appear as a scrollable table with
 sortable columns, a local text filter, explicit NULL markers and CSV download.
 Duplicate column names remain separate. Large integers are returned as text to
@@ -37,17 +37,27 @@ hidden entries, private notes and review tables.
 The preset lists actual saved relationships, including manually entered ones.
 Unapproved AI proposals remain in the review inbox.
 
+When paronym review storage is initialized, two more presets are available.
+**Paronym audit statistics** counts saved links, staged proposals by decision and
+synonym links removed by approved decisions. These database totals cover all
+staged audits. **Paronym proposals** lists staged findings with their decision,
+reason and model; `pair_has_saved_paronym` means that pair has a saved link at
+some meaning scope. An empty saved-pair list can coexist with many pending proposals.
+Findings that have not been staged exist only in the processing workspace.
+Use `./process.sh paronyms stats AUDIT_NAME` for statistics specific to one audit,
+including unstaged findings and confidence counts.
+
 ```sql
 SELECT
     a.lemma AS word_1,
     b.lemma AS word_2,
     sa.meaning AS meaning_1,
     sb.meaning AS meaning_2,
-    a.id AS word_1_id,
-    b.id AS word_2_id
+    r.source_lexeme_id AS word_1_id,
+    r.target_lexeme_id AS word_2_id
 FROM lexeme_relations AS r
-JOIN lexemes AS a ON a.id = r.source_lexeme_id
-JOIN lexemes AS b ON b.id = r.target_lexeme_id
+LEFT JOIN lexemes AS a ON a.id = r.source_lexeme_id
+LEFT JOIN lexemes AS b ON b.id = r.target_lexeme_id
 LEFT JOIN senses AS sa ON sa.id = r.source_sense_id
 LEFT JOIN senses AS sb ON sb.id = r.target_sense_id
 WHERE r.relation_type = 'paronym'

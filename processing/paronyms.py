@@ -484,6 +484,85 @@ def plan(live: Path, work: Path) -> dict:
     }
 
 
+def stats(live: Path, work: Path) -> dict:
+    """Summarize this audit's findings and match its proposals to live decisions."""
+    report = plan(live, work)
+    proposals = report["proposals"]
+    confidence = Counter({level: 0 for level in ("high", "medium", "low")})
+    confidence.update(p["confidence"] for p in proposals)
+    decisions = Counter(
+        {
+            key: 0
+            for key in ("not_staged", "pending", "deferred", "approved", "rejected")
+        }
+    )
+    removed_synonyms = 0
+    saved = 0
+    with read_database(live) as db:
+        installed = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='paronym_review_items'"
+        ).fetchone()
+        staged = (
+            {
+                row["proposal_key"]: dict(row)
+                for row in db.execute(
+                    "SELECT proposal_key,review_status,removed_synonyms FROM paronym_review_items"
+                )
+            }
+            if installed
+            else {}
+        )
+        for item in proposals:
+            key = digest(
+                [
+                    item["source_id"],
+                    item["target_id"],
+                    item["source_sense_id"],
+                    item["target_sense_id"],
+                    item["snapshot"],
+                ]
+            )
+            decision = staged.get(key)
+            decisions[decision["review_status"] if decision else "not_staged"] += 1
+            if decision and decision["review_status"] == "approved":
+                removed_synonyms += len(json.loads(decision["removed_synonyms"]))
+            if _live_relation(
+                db,
+                (
+                    item["source_id"],
+                    item["target_id"],
+                    "paronym",
+                    item["source_sense_id"],
+                    item["target_sense_id"],
+                ),
+            ):
+                saved += 1
+    return {
+        "audit": work.name,
+        "model": json.loads((work / "manifest.json").read_text())["model"],
+        **{
+            k: report[k]
+            for k in (
+                "total_words",
+                "reviewed_words",
+                "remaining_words",
+                "complete",
+                "new_words_since_snapshot",
+            )
+        },
+        "unique_word_pairs": len({(p["source_id"], p["target_id"]) for p in proposals}),
+        "proposals": len(proposals),
+        "confidence": dict(confidence),
+        "proposals_with_original_synonym_links": sum(
+            bool(p["snapshot"]["synonyms"]) for p in proposals
+        ),
+        "review_decisions": dict(decisions),
+        "proposals_with_saved_paronym_link": saved,
+        "synonym_links_removed_by_approved_decisions": removed_synonyms,
+        "data_mutation": "none",
+    }
+
+
 def stage(live: Path, work: Path, backups: Path, *, confirmed: bool) -> dict:
     if not confirmed:
         raise ValueError("Explicit --confirm required")

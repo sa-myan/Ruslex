@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from dictionary import query_console as query
+from dictionary.paronym_data import SCHEMA as REVIEW_SCHEMA
 
 
 class QueryConsoleTests(unittest.TestCase):
@@ -86,6 +87,52 @@ class QueryConsoleTests(unittest.TestCase):
         self.assertEqual(
             query.execute(self.path, "SELECT count(*) FROM lexemes")["rows"], [[2]]
         )
+
+    def test_statistics_and_proposals_separate_pending_proposals_from_saved_links(self):
+        self.assertEqual(len(query.schema(self.path)["examples"]), 1)
+        with sqlite3.connect(self.path) as db:
+            db.executescript(REVIEW_SCHEMA)
+            db.execute("DELETE FROM lexeme_relations")
+            db.execute(
+                "INSERT INTO paronym_review_items(proposal_key,source_lexeme_id,target_lexeme_id,source_snapshot,reason,model,created_at) VALUES('test',1,2,'{}','Distinct meanings','test/model','2026-12-05')"
+            )
+        self.assertEqual(len(query.schema(self.path)["examples"]), 3)
+        self.assertEqual(query.execute(self.path, query.PARONYMS_SQL)["row_count"], 0)
+        metrics = dict(query.execute(self.path, query.PARONYM_STATS_SQL)["rows"])
+        self.assertEqual(metrics["Saved paronym links"], 0)
+        self.assertEqual(metrics["Staged AI proposals"], 1)
+        self.assertEqual(metrics["Pending review"], 1)
+        self.assertEqual(
+            query.execute(self.path, query.PARONYM_PROPOSALS_SQL)["rows"][0],
+            [
+                "эффектный",
+                "эффективный",
+                "pending",
+                "Distinct meanings",
+                "test/model",
+                0,
+            ],
+        )
+        with sqlite3.connect(self.path) as db:
+            db.execute(
+                "UPDATE paronym_review_items SET review_status='approved',removed_synonyms='[{\"id\":8},{\"id\":9}]'"
+            )
+            db.execute("INSERT INTO lexeme_relations VALUES(2,2,1,2,1,'paronym')")
+        metrics = dict(query.execute(self.path, query.PARONYM_STATS_SQL)["rows"])
+        self.assertEqual(metrics["Saved paronym links"], 1)
+        self.assertEqual(metrics["Approved"], 1)
+        self.assertEqual(metrics["Pending review"], 0)
+        self.assertEqual(metrics["Synonym links removed by approved decisions"], 2)
+        self.assertEqual(
+            query.execute(self.path, query.PARONYM_PROPOSALS_SQL)["rows"][0][-1], 1
+        )
+
+    def test_saved_pair_list_does_not_hide_relations_with_missing_headwords(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO lexeme_relations VALUES(2,99,1,NULL,NULL,'paronym')")
+        rows = query.execute(self.path, query.PARONYMS_SQL)["rows"]
+        self.assertEqual(len(rows), 2)
+        self.assertIn([None, "эффектный", None, None, 99, 1], rows)
 
     def test_authentication_database_is_never_connected(self):
         with sqlite3.connect(self.path.parent / "admin.sqlite3") as db:

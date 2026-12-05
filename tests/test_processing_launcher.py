@@ -175,6 +175,14 @@ class ProcessingLauncherTest(unittest.TestCase):
             "rehearsal python -m processing.cli paronyms status paronyms_all_v1 --json"
         ])
 
+    def test_paronym_stats_is_offline_and_only_reads_audit_results(self):
+        result = self.run_command("paronyms", "stats", "paronyms_all_v1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log_lines(), [
+            "compose -f docker-compose.processing.yml run --rm --no-deps -T "
+            "rehearsal python -m processing.cli paronyms stats paronyms_all_v1"
+        ])
+
     def test_jobs_runs_on_host_without_starting_any_container(self):
         python = self.root / "bin" / "python3"
         python.write_text('#!/bin/sh\nprintf "%s\\n" "$*"\n')

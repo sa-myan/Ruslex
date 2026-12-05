@@ -348,6 +348,8 @@ def check_query_console(anonymous, reviewer, editor, connections) -> None:
     check(result.status_code == 200 and result["Cache-Control"] == "no-store" and result.json()["row_count"] == 2, "Query user receives structured columns, rows and timing")
     preset = schema.json()["examples"][0]["sql"]
     check(json_request(client, "POST", "/api/query-console", {"sql":preset}).status_code == 200, "Saved paronym-pair query runs against the actual lexicon schema")
+    for preset in schema.json()["examples"][1:]:
+        check(json_request(client, "POST", "/api/query-console", {"sql":preset["sql"]}).status_code == 200, "Paronym statistics/proposal presets run through the restricted SQL API")
     with connections["lexicon"].cursor() as cursor:
         cursor.execute("SELECT COUNT(*) FROM lexemes")
         before = cursor.fetchone()[0]

@@ -113,6 +113,7 @@ case "$command" in
     case "${1:-}" in
       init|stage) compose run --rm --no-deps promoter python -m processing.cli paronyms "$@" ;;
       plan) compose run --rm --no-deps rehearsal python -m processing.cli paronyms "$@" ;;
+      stats) compose run --rm --no-deps -T rehearsal python -m processing.cli paronyms "$@" ;;
       status) compose run --rm --no-deps -T rehearsal python -m processing.cli paronyms "$@" ;;
       run) ensure_state; compose run --rm --no-deps worker python -m processing.cli paronyms "$@" ;;
       start|logs)
@@ -130,7 +131,7 @@ case "$command" in
           echo "Audit running. Check progress with ./process.sh paronyms status $name"
         fi
         ;;
-      *) echo 'Use ./process.sh paronyms {init|run|start|logs|status|plan|stage}' >&2; exit 2 ;;
+      *) echo 'Use ./process.sh paronyms {init|run|start|logs|status|stats|plan|stage}' >&2; exit 2 ;;
     esac
     ;;
   sense-cleanup)

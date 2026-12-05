@@ -20,6 +20,7 @@ from processing.paronyms import (
     scan,
     plan,
     stage,
+    stats,
     status,
     format_status,
     _validate,
@@ -243,6 +244,60 @@ class ParonymTests(unittest.TestCase):
             with redirect_stdout(output):
                 main(["paronyms", "status", self.work.name, "--json"])
             self.assertEqual(json.loads(output.getvalue())["state"], "not_started")
+
+    def test_stats_cover_unstaged_findings_and_match_only_this_audits_decisions(self):
+        scan(
+            self.live,
+            self.work,
+            model="test/model",
+            batch_size=2,
+            max_batches=1,
+            provider=self.provider,
+        )
+        before = self.live.read_bytes()
+        partial = stats(self.live, self.work)
+        self.assertFalse(partial["complete"])
+        self.assertEqual(
+            (partial["reviewed_words"], partial["remaining_words"]), (2, 2)
+        )
+        self.assertEqual(partial["unique_word_pairs"], 1)
+        self.assertEqual(partial["proposals"], 1)
+        self.assertEqual(partial["confidence"], {"high": 1, "medium": 0, "low": 0})
+        self.assertEqual(partial["review_decisions"]["not_staged"], 1)
+        self.assertEqual(partial["proposals_with_original_synonym_links"], 1)
+        self.assertEqual(partial["proposals_with_saved_paronym_link"], 0)
+        self.assertEqual(before, self.live.read_bytes())
+        stage(self.live, self.work, self.backups, confirmed=True)
+        pending = stats(self.live, self.work)
+        self.assertEqual(pending["review_decisions"]["pending"], 1)
+        self.assertEqual(pending["review_decisions"]["not_staged"], 0)
+        with sqlite3.connect(self.live) as db:
+            db.execute(
+                "UPDATE paronym_review_items SET review_status='approved',removed_synonyms='[{\"id\":10}]'"
+            )
+            db.execute("DELETE FROM lexeme_relations WHERE id=10")
+            db.execute(
+                "INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,source_sense_id,target_sense_id,relation_type) VALUES(1,2,1,2,'paronym')"
+            )
+            db.execute(
+                "INSERT INTO paronym_review_items(proposal_key,source_lexeme_id,target_lexeme_id,source_snapshot,reason,model,created_at) VALUES('another-audit',1,4,'{}','Different audit proposal','test/model','2026-12-05')"
+            )
+        before = self.live.read_bytes()
+        approved = stats(self.live, self.work)
+        self.assertEqual(approved["review_decisions"]["approved"], 1)
+        self.assertEqual(approved["review_decisions"]["pending"], 0)
+        self.assertEqual(approved["proposals_with_saved_paronym_link"], 1)
+        self.assertEqual(approved["synonym_links_removed_by_approved_decisions"], 1)
+        self.assertEqual(before, self.live.read_bytes())
+        from processing.cli import main
+
+        output = io.StringIO()
+        with patch("processing.cli.WORK_ROOT", self.root), patch(
+            "processing.cli.LIVE_DB", self.live
+        ), redirect_stdout(output):
+            main(["paronyms", "stats", self.work.name])
+        self.assertEqual(json.loads(output.getvalue())["proposals"], 1)
+        self.assertNotIn("Distinct meanings", output.getvalue())
 
     def test_failure_keeps_completed_word_checkpoints(self):
         calls = 0
