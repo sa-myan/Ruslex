@@ -3,7 +3,10 @@
 Approval creates one validated lexical relationship atomically; rejection and
 deferral preserve the proposal and rationale for later inspection.
 """
+
 from __future__ import annotations
+import json
+from lexicon_core import repair
 
 from django.db import connections, transaction
 
@@ -23,14 +26,21 @@ def installed() -> bool:
 def counts() -> dict[str, int]:
     if not installed():
         return {"pending": 0, "deferred": 0, "approved": 0, "rejected": 0}
-    return {row["review_status"]: row["n"] for row in legacy_rows(
-        "SELECT review_status,COUNT(*) AS n FROM relationship_review_items GROUP BY review_status"
-    )}
+    return {
+        row["review_status"]: row["n"]
+        for row in legacy_rows(
+            "SELECT review_status,COUNT(*) AS n FROM relationship_review_items GROUP BY review_status"
+        )
+    }
 
 
 def next_review(queue: str = "pending", after: int = 0) -> dict:
-    where = {"pending": ("pending",), "deferred": ("deferred",),
-             "all": ("pending", "deferred"), "done": ("approved", "rejected")}
+    where = {
+        "pending": ("pending",),
+        "deferred": ("deferred",),
+        "all": ("pending", "deferred"),
+        "done": ("approved", "rejected"),
+    }
     if queue not in where or type(after) is not int or after < 0:
         raise BadRequest("Invalid relationship review queue or cursor")
     totals = counts()
@@ -40,7 +50,7 @@ def next_review(queue: str = "pending", after: int = 0) -> dict:
     placeholders = ",".join("%s" for _ in valid)
     sql = (
         "SELECT r.id,r.source_lexeme_id,r.target_lexeme_id,r.relation_type,"
-        "r.source_sense_id,r.target_sense_id,r.reason,r.notes,r.review_status,"
+        "r.source_sense_id,r.target_sense_id,r.reason,r.notes,r.review_status,r.confidence,r.source_snapshot,"
         "s.lemma AS source_lemma,t.lemma AS target_lemma,"
         "ss.meaning AS source_meaning,ts.meaning AS target_meaning,"
         "b.title AS book_title,b.edition AS book_edition "
@@ -52,15 +62,20 @@ def next_review(queue: str = "pending", after: int = 0) -> dict:
         "JOIN books b ON b.id=r.book_id "
         f"WHERE r.review_status IN ({placeholders})"
     )
-    rows = legacy_rows(sql + " AND r.id>%s ORDER BY r.id LIMIT 1",
-                       [*valid, after])
+    rows = legacy_rows(sql + " AND r.id>%s ORDER BY r.id LIMIT 1", [*valid, after])
     if not rows:
         rows = legacy_rows(sql + " ORDER BY r.id LIMIT 1", list(valid))
     item = rows[0] if rows else None
     if item:
+        conn = connections[LEXICON]
+        conn.ensure_connection()
+        saved = item.pop("source_snapshot")
+        item["stale"] = not saved or json.loads(saved) != repair.pair_evidence(
+            conn.connection, item["source_lexeme_id"], item["target_lexeme_id"]
+        )
         item["source_pages"] = legacy_rows(
             """SELECT p.id AS page_id,p.pdf_page,p.printed_page,b.title,
-                      l.id AS lexeme_id,l.lemma,lp.context
+                      l.id AS lexeme_id,l.lemma,lp.surface,lp.context
                FROM relationship_review_items r
                JOIN lexemes l ON l.id IN (r.source_lexeme_id,r.target_lexeme_id)
                JOIN lexeme_pages lp ON lp.lexeme_id=l.id
@@ -70,20 +85,56 @@ def next_review(queue: str = "pending", after: int = 0) -> dict:
                ORDER BY lp.count DESC,p.pdf_page,l.id LIMIT 6""",
             [item["id"]],
         )
-    return {"installed": True, "item": item,
-            "counts": totals, "total": sum(totals.get(x, 0) for x in valid)}
+    return {
+        "installed": True,
+        "item": item,
+        "counts": totals,
+        "total": sum(totals.get(x, 0) for x in valid),
+    }
 
 
 @transaction.atomic(using=LEXICON)
-def decide(item_id: int, action: object, notes: object = "") -> dict:
+def decide(item_id: int, action: object, notes: object = "", *, actor="manual") -> dict:
     if not installed():
         raise BadRequest("Relationship review is not initialized")
     if type(item_id) is not int or item_id < 1:
         raise BadRequest("Invalid relationship proposal")
-    if action not in {"approve", "reject", "defer"}:
+    if action not in {"approve", "reject", "defer", "undo"}:
         raise BadRequest("Invalid relationship review action")
     if not isinstance(notes, str) or len(notes) > 1000:
         raise BadRequest("Review notes must be up to 1000 characters")
+    connection = connections[LEXICON]
+    connection.ensure_connection()
+    db = connection.connection
+    if action == "undo":
+        events = repair.rows(
+            db,
+            "SELECT * FROM _rx_review_undo WHERE kind='relationship' AND item_id=?",
+            (item_id,),
+        )
+        if not events:
+            raise BadRequest("No decision to undo")
+        event = events[0]
+        created = json.loads(event["created_relation"])
+        if created:
+            current = repair.rows(
+                db, "SELECT * FROM lexeme_relations WHERE id=?", (created["id"],)
+            )
+            if current != [created]:
+                raise BadRequest(
+                    "The relationship changed; Undo would overwrite later work"
+                )
+            db.execute("DELETE FROM lexeme_relations WHERE id=?", (created["id"],))
+        db.execute(
+            "UPDATE relationship_review_items SET review_status=?,reviewed_at=NULL WHERE id=?",
+            (event["previous_status"], item_id),
+        )
+        db.execute(
+            "DELETE FROM _rx_review_undo WHERE kind='relationship' AND item_id=?",
+            (item_id,),
+        )
+        return {"id": item_id, "status": event["previous_status"]}
+    created = "{}"
     with connections[LEXICON].cursor() as cur:
         cur.execute(
             """SELECT source_lexeme_id,target_lexeme_id,relation_type,
@@ -99,6 +150,16 @@ def decide(item_id: int, action: object, notes: object = "") -> dict:
             raise BadRequest("Decision is final; no silent rewriting of reviewed items")
         approved = action == "approve"
         if approved:
+            if repair.installed(db):
+                saved = repair.rows(
+                    db,
+                    "SELECT source_snapshot FROM relationship_review_items WHERE id=?",
+                    (item_id,),
+                )[0]["source_snapshot"]
+                if not saved or json.loads(saved) != repair.pair_evidence(db, a, b):
+                    raise BadRequest(
+                        "Words or meanings changed since staging; refresh this proposal before approval"
+                    )
             # The proposal's original source (before optional symmetric
             # canonicalization) must be supported by an actual book occurrence.
             cur.execute(
@@ -108,7 +169,10 @@ def decide(item_id: int, action: object, notes: object = "") -> dict:
             )
             if cur.fetchone() is None:
                 raise BadRequest("Book attestation for the proposal is missing")
-            cur.execute("SELECT pos,aspect,human_status FROM lexemes WHERE id IN (%s,%s)", [a, b])
+            cur.execute(
+                "SELECT pos,aspect,human_status FROM lexemes WHERE id IN (%s,%s)",
+                [a, b],
+            )
             words = cur.fetchall()
             if len(words) != 2 or any(w[2] == "hidden" for w in words):
                 raise BadRequest("A proposed word is missing or hidden")
@@ -121,11 +185,17 @@ def decide(item_id: int, action: object, notes: object = "") -> dict:
                     if cur.fetchone() is None:
                         raise BadRequest("A proposed meaning has changed")
             if kind == "aspect_pair" and (
-                any(w[0] not in ("VERB", "INFN") for w in words) or
-                {w[1] for w in words} != {"perfective", "imperfective"}
+                any(w[0] not in ("VERB", "INFN") for w in words)
+                or {w[1] for w in words} != {"perfective", "imperfective"}
             ):
                 raise BadRequest("Aspect partners must be opposite-aspect verbs")
-            symmetric = kind in {"aspect_pair", "paronym", "synonym", "antonym", "related"}
+            symmetric = kind in {
+                "aspect_pair",
+                "paronym",
+                "synonym",
+                "antonym",
+                "related",
+            }
             if symmetric:
                 cur.execute(
                     """SELECT 1 FROM lexeme_relations WHERE
@@ -150,17 +220,37 @@ def decide(item_id: int, action: object, notes: object = "") -> dict:
                        (source_lexeme_id,target_lexeme_id,relation_type,
                         source_sense_id,target_sense_id,notes)
                        VALUES(%s,%s,%s,%s,%s,%s)""",
-                    [a, b, kind, sid_a, sid_b,
-                     ("Approved from book relationship review" + (
-                         ": " + notes.strip() if notes.strip() else ""
-                     ))[:1000]],
+                    [
+                        a,
+                        b,
+                        kind,
+                        sid_a,
+                        sid_b,
+                        (
+                            "Approved from book relationship review"
+                            + (": " + notes.strip() if notes.strip() else "")
+                        )[:1000],
+                    ],
                 )
-        new_status = {"approve": "approved", "reject": "rejected",
-                      "defer": "deferred"}[action]
+                relation = repair.rows(
+                    db, "SELECT * FROM lexeme_relations WHERE id=last_insert_rowid()"
+                )
+                if relation:
+                    created = json.dumps(
+                        relation[0], ensure_ascii=False, sort_keys=True
+                    )
+        if repair.installed(db):
+            db.execute(
+                "INSERT OR REPLACE INTO _rx_review_undo VALUES('relationship',?,?,?)",
+                (item_id, status, created),
+            )
+        new_status = {"approve": "approved", "reject": "rejected", "defer": "deferred"}[
+            action
+        ]
         cur.execute(
             """UPDATE relationship_review_items SET
-               review_status=%s,notes=%s,reviewed_at=datetime('now')
+               review_status=%s,notes=%s,reviewed_at=datetime('now'),reviewer=%s
                WHERE id=%s""",
-            [new_status, notes.strip(), item_id],
+            [new_status, notes.strip(), actor, item_id],
         )
     return {"id": item_id, "status": new_status}

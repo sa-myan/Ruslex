@@ -112,7 +112,8 @@ def _authorize(action, first, second, database, trigger):
         return sqlite3.SQLITE_OK
     # SQLite can omit the database name for column-free reads such as COUNT(*).
     if action == sqlite3.SQLITE_READ and (
-        database == "main" or (database is None and second == "")
+        (database == "main" or (database is None and second == ""))
+        and not (first or "").startswith("_rx_")
     ):
         return sqlite3.SQLITE_OK
     if action == sqlite3.SQLITE_FUNCTION and (second or "").lower() in FUNCTIONS:
@@ -208,7 +209,7 @@ def schema(path: Path) -> dict:
     with _connect(path) as db:
         tables = []
         for (name,) in db.execute(
-            "SELECT name FROM sqlite_schema WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            "SELECT name FROM sqlite_schema WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' AND name NOT GLOB '_rx_*' ORDER BY name"
         ):
             quoted = '"' + name.replace('"', '""') + '"'
             columns = [

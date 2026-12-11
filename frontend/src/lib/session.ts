@@ -5,11 +5,29 @@ import { request } from './http';
 
 export const user = writable<User | null>(null);
 // One visible mode, with each operation still gated by its own permission.
-export const workMode = writable(false);
-export const editMode = derived([workMode, user],
-  ([$mode, $user]) => $mode && Boolean($user?.can_edit));
-export const reviewMode = derived([workMode, user],
-  ([$mode, $user]) => $mode && Boolean($user?.can_review));
+function storedMode(): boolean {
+  try {
+    return sessionStorage.getItem('work-mode') === 'true';
+  } catch {
+    return false;
+  }
+}
+export const workMode = writable(storedMode());
+workMode.subscribe((value) => {
+  try {
+    sessionStorage.setItem('work-mode', String(value));
+  } catch {
+    /* Optional storage */
+  }
+});
+export const editMode = derived(
+  [workMode, user],
+  ([$mode, $user]) => $mode && Boolean($user?.can_edit),
+);
+export const reviewMode = derived(
+  [workMode, user],
+  ([$mode, $user]) => $mode && Boolean($user?.can_review),
+);
 
 export async function refreshUser(): Promise<User> {
   const currentUser = await request<User>('/api/auth/me');

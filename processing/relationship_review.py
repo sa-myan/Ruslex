@@ -3,7 +3,9 @@
 An untrusted model cannot insert edges into the live dictionary. Staging is
 idempotent, backup-protected, and verifies identifiers, attestation and senses.
 """
+
 from __future__ import annotations
+from lexicon_core.repair import pair_evidence
 
 import hashlib
 import json
@@ -13,34 +15,16 @@ from pathlib import Path
 from .pronunciations import _backup, _check
 from .storage import read_database, write_database
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS relationship_review_items (
-    id INTEGER PRIMARY KEY,
-    proposal_key TEXT NOT NULL UNIQUE,
-    book_id INTEGER NOT NULL REFERENCES books(id),
-    source_lexeme_id INTEGER NOT NULL REFERENCES lexemes(id),
-    target_lexeme_id INTEGER NOT NULL REFERENCES lexemes(id),
-    relation_type TEXT NOT NULL CHECK(relation_type IN
-        ('aspect_pair','paronym','synonym','antonym','derivation','related')),
-    source_sense_id INTEGER REFERENCES senses(id),
-    target_sense_id INTEGER REFERENCES senses(id),
-    reason TEXT NOT NULL DEFAULT '',
-    review_status TEXT NOT NULL DEFAULT 'pending'
-        CHECK(review_status IN ('pending','deferred','approved','rejected')),
-    notes TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    reviewed_at TEXT,
-    CHECK(source_lexeme_id != target_lexeme_id)
-);
-CREATE INDEX IF NOT EXISTS idx_relationship_review_status
-    ON relationship_review_items(review_status, id);
-"""
+from lexicon_core.review_schema import RELATIONSHIP_SCHEMA as SCHEMA
 
 
 def installed(db) -> bool:
-    return db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='relationship_review_items'"
-    ).fetchone() is not None
+    return (
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='relationship_review_items'"
+        ).fetchone()
+        is not None
+    )
 
 
 def initialize(live: Path, backups: Path) -> dict:
@@ -59,13 +43,18 @@ def _canonical(item: dict) -> tuple:
     source, target = item["source_id"], item["target_id"]
     s1, s2 = item.get("source_sense_id"), item.get("target_sense_id")
     relation = item["type"]
-    if relation in {"aspect_pair", "paronym", "synonym", "antonym", "related"} and target < source:
+    if (
+        relation in {"aspect_pair", "paronym", "synonym", "antonym", "related"}
+        and target < source
+    ):
         source, target, s1, s2 = target, source, s2, s1
     return source, target, relation, s1, s2
 
 
 def _fingerprint(item: dict) -> str:
-    return hashlib.sha256(json.dumps(_canonical(item), ensure_ascii=False).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(_canonical(item), ensure_ascii=False).encode()
+    ).hexdigest()
 
 
 def _valid(db, row: dict, book_id: int) -> bool:
@@ -74,9 +63,15 @@ def _valid(db, row: dict, book_id: int) -> bool:
         source, target, kind, sid1, sid2 = _canonical(row)
     except (KeyError, TypeError):
         return False
-    if (type(source) is not int or type(target) is not int or
-            source < 1 or target < 1 or source == target or
-            kind not in {"aspect_pair", "paronym", "synonym", "antonym", "derivation", "related"}):
+    if (
+        type(source) is not int
+        or type(target) is not int
+        or source < 1
+        or target < 1
+        or source == target
+        or kind
+        not in {"aspect_pair", "paronym", "synonym", "antonym", "derivation", "related"}
+    ):
         return False
     for lid, sid in ((source, sid1), (target, sid2)):
         word = db.execute(
@@ -85,7 +80,8 @@ def _valid(db, row: dict, book_id: int) -> bool:
         if not word or word["human_status"] == "hidden":
             return False
         if sid is not None and (
-            type(sid) is not int or not db.execute(
+            type(sid) is not int
+            or not db.execute(
                 "SELECT 1 FROM senses WHERE id=? AND lexeme_id=? AND active=1",
                 (sid, lid),
             ).fetchone()
@@ -119,12 +115,14 @@ def _live_relation(db, key: tuple) -> bool:
     ).fetchone():
         return True
     if kind in {"aspect_pair", "paronym", "synonym", "antonym", "related"}:
-        return bool(db.execute(
-            """SELECT 1 FROM lexeme_relations
+        return bool(
+            db.execute(
+                """SELECT 1 FROM lexeme_relations
                WHERE source_lexeme_id=? AND target_lexeme_id=? AND relation_type=?
                  AND source_sense_id IS ? AND target_sense_id IS ?""",
-            (b, a, kind, sid2, sid1),
-        ).fetchone())
+                (b, a, kind, sid2, sid1),
+            ).fetchone()
+        )
     return False
 
 
@@ -133,7 +131,9 @@ def preview(live: Path, report_file: Path) -> dict:
     if not isinstance(data.get("needs_review"), list):
         raise ValueError("Incomplete relationship report")
     with read_database(live) as db:
-        books = db.execute("SELECT id FROM books WHERE title=?", (data["book"],)).fetchall()
+        books = db.execute(
+            "SELECT id FROM books WHERE title=?", (data["book"],)
+        ).fetchall()
         if len(books) != 1:
             raise ValueError("Relationship report must identify a unique imported book")
         book_id = books[0][0]
@@ -147,8 +147,13 @@ def preview(live: Path, report_file: Path) -> dict:
                 continue
             seen.add(key)
             valid.append(row)
-        return {"book": data["book"], "book_id": book_id,
-                "validated": valid, "discarded_invalid": rejected, "data_mutation": "none"}
+        return {
+            "book": data["book"],
+            "book_id": book_id,
+            "validated": valid,
+            "discarded_invalid": rejected,
+            "data_mutation": "none",
+        }
 
 
 def stage(live: Path, report_file: Path, backups: Path, *, confirmed: bool) -> dict:
@@ -176,12 +181,27 @@ def stage(live: Path, report_file: Path, backups: Path, *, confirmed: bool) -> d
             cur = db.execute(
                 """INSERT OR IGNORE INTO relationship_review_items
                    (proposal_key,book_id,source_lexeme_id,target_lexeme_id,
-                    relation_type,source_sense_id,target_sense_id,reason,created_at)
-                   VALUES(?,?,?,?,?,?,?,?,?)""",
-                (_fingerprint(row), report["book_id"], *key, why[:400],
-                 datetime.now(timezone.utc).isoformat()),
+                    relation_type,source_sense_id,target_sense_id,reason,created_at,source_snapshot,confidence)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    _fingerprint(row),
+                    report["book_id"],
+                    *key,
+                    why[:400],
+                    datetime.now(timezone.utc).isoformat(),
+                    json.dumps(
+                        pair_evidence(db, key[0], key[1]),
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                    row.get("confidence", ""),
+                ),
             )
             count += max(0, cur.rowcount)
         _check(db)
-    return {"new_items": count, "discarded_invalid": report["discarded_invalid"],
-            "backup": str(backup), "data_mutation": "relationship_review_staged"}
+    return {
+        "new_items": count,
+        "discarded_invalid": report["discarded_invalid"],
+        "backup": str(backup),
+        "data_mutation": "relationship_review_staged",
+    }

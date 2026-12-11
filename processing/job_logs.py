@@ -19,11 +19,13 @@ import traceback
 import uuid
 
 from .storage import atomic_json
+from . import monitor
 
 MAX_BYTES = 1_048_576
 BACKUPS = 2
 KEEP_RUNS = 10
 TASKS = {
+    ("quality", "run"): "Evidence / example quality audit",
     ("book-run",): "Book processing",
     ("book-stress-run",): "Book stress / yo review",
     ("enrich-run",): "Lexical enrichment",
@@ -213,6 +215,12 @@ def run_logged(main, *, argv=None, root=None):
                 "exit_code": None,
             }
             atomic_json(path, record)
+            monitor.start(run_id, info)
+            stop_heartbeat = threading.Event()
+            heartbeat = threading.Thread(
+                target=monitor.heartbeat, args=(stop_heartbeat,), daemon=True
+            )
+            heartbeat.start()
             handler = _FileHandler(
                 path.with_suffix(".log"),
                 maxBytes=MAX_BYTES,
@@ -270,6 +278,8 @@ def run_logged(main, *, argv=None, root=None):
                     flush=True,
                 )
                 atomic_json(path, record)
+                stop_heartbeat.set()
+                monitor.finish(code)
                 try:
                     _prune(directory)
                 except OSError:

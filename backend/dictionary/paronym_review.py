@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from django.db import connections, transaction
 
-from .paronym_data import evidence, synonyms
+from .paronym_data import evidence, synonyms, replacement_synonyms
 from .query_helpers import LEXICON, legacy_rows
 from .services import BadRequest, save_relation
 
@@ -62,12 +62,20 @@ def next_review(queue: str = "pending", after: int = 0) -> dict:
         item["synonym_links"] = synonyms(
             legacy_rows, item["source_lexeme_id"], item["target_lexeme_id"]
         )
+        all_synonyms = item["synonym_links"]
+        item["synonym_links"] = replacement_synonyms(
+            all_synonyms,
+            item["source_lexeme_id"],
+            item["source_sense_id"],
+            item["target_sense_id"],
+        )
+        item["preserved_synonym_count"] = len(all_synonyms) - len(item["synonym_links"])
         item["stale"] = evidence(
             legacy_rows, item["source_lexeme_id"], item["target_lexeme_id"]
         ) != json.loads(item["source_snapshot"])
         item["source_pages"] = legacy_rows(
             """SELECT p.id AS page_id,p.pdf_page,p.printed_page,b.title,
-                      l.id AS lexeme_id,l.lemma,lp.context
+                      l.id AS lexeme_id,l.lemma,lp.surface,lp.context
                FROM lexeme_pages lp JOIN lexemes l ON l.id=lp.lexeme_id
                JOIN pages p ON p.id=lp.page_id JOIN books b ON b.id=p.book_id
                WHERE lp.lexeme_id IN (%s,%s)
@@ -133,7 +141,7 @@ def _undo(item: dict) -> None:
 
 
 @transaction.atomic(using=LEXICON)
-def decide(item_id: int, action: object, notes: object = "") -> dict:
+def decide(item_id: int, action: object, notes: object = "", *, actor="manual") -> dict:
     if not installed():
         raise BadRequest("Paronym review is not initialized")
     if (
@@ -170,7 +178,9 @@ def decide(item_id: int, action: object, notes: object = "") -> dict:
                 [sid, wid],
             ):
                 raise BadRequest("A proposed meaning is no longer active")
-        removed = current["synonyms"]
+        removed = replacement_synonyms(
+            current["synonyms"], a, item["source_sense_id"], item["target_sense_id"]
+        )
         with connections[LEXICON].cursor() as cur:
             for old in removed:
                 cur.execute("DELETE FROM lexeme_relations WHERE id=%s", [old["id"]])
@@ -210,11 +220,12 @@ def decide(item_id: int, action: object, notes: object = "") -> dict:
     status = {"approve": "approved", "reject": "rejected", "defer": "deferred"}[action]
     with connections[LEXICON].cursor() as cur:
         cur.execute(
-            """UPDATE paronym_review_items SET review_status=%s,notes=%s,reviewed_at=datetime('now'),
+            """UPDATE paronym_review_items SET review_status=%s,notes=%s,reviewed_at=datetime('now'),reviewer=%s,
                created_relation=%s,removed_synonyms=%s WHERE id=%s""",
             [
                 status,
                 notes.strip(),
+                actor,
                 created,
                 json.dumps(removed, ensure_ascii=False, sort_keys=True),
                 item_id,

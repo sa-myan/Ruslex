@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { readState, writeState } from '../lib/pageState';
   import { onMount } from 'svelte';
   import { request } from '../lib/http';
   import { errorMessage } from '../lib/errors';
@@ -11,16 +12,23 @@
   import OcrReview from './OcrReview.svelte';
 
   type Category = {
-    id: string; label: string; pending: number; deferred: number; available: boolean;
+    id: string;
+    label: string;
+    pending: number;
+    deferred: number;
+    available: boolean;
   };
   type Inbox = { categories: Category[]; pending: number; deferred: number; note: string };
   let report = $state<Inbox | null>(null);
-  let selected = $state('');
+  let selected = $state(readState('review-category', ''));
+  $effect(() => writeState('review-category', selected));
   let error = $state('');
   let busy = $state(false);
   let requestId = 0;
 
-  onMount(() => { void refresh(); });
+  onMount(() => {
+    void refresh();
+  });
   async function refresh(): Promise<void> {
     const current = ++requestId;
     busy = true;
@@ -28,8 +36,11 @@
     try {
       const next = await request<Inbox>('/api/review/inbox');
       if (current === requestId) report = next;
-    } catch (err) { if (current === requestId) error = errorMessage(err); }
-    finally { if (current === requestId) busy = false; }
+    } catch (err) {
+      if (current === requestId) error = errorMessage(err);
+    } finally {
+      if (current === requestId) busy = false;
+    }
   }
   function open(category: string): void {
     selected = category;
@@ -40,21 +51,28 @@
   }
 </script>
 
-<svelte:head><title>{selected ? `${report?.categories.find(c => c.id === selected)?.label ?? selected} · Review inbox | Ruslex` : 'Review inbox | Ruslex'}</title></svelte:head>
+<svelte:head
+  ><title
+    >{selected
+      ? `${report?.categories.find((c) => c.id === selected)?.label ?? selected} · Review inbox | Ruslex`
+      : 'Review inbox | Ruslex'}</title
+  ></svelte:head
+>
 
 <div class="mb-6">
-  <p class="kicker">Human exceptions only</p>
+  <p class="kicker">Review desk</p>
   <h2 class="text-3xl font-bold">Review inbox</h2>
   <p class="text-sm opacity-70 mt-2">
-    Automatically supported decisions should not appear here. Choose a review type only
-    when it has unresolved items; all existing specialized editors are available in one place.
+    Choose a focused review, or proofread content at your own pace in Review when convenient.
   </p>
 </div>
 
 {#if selected}
   <div class="mb-5 flex gap-2 items-center">
     <button class="btn btn-outline btn-sm" onclick={back}>← Review inbox</button>
-    <span class="text-sm opacity-60">{report?.categories.find(c => c.id === selected)?.label ?? selected}</span>
+    <span class="text-sm opacity-60"
+      >{report?.categories.find((c) => c.id === selected)?.label ?? selected}</span
+    >
   </div>
   {#key selected}
     {#if selected === 'ocr' && $editMode}
@@ -82,7 +100,7 @@
     <section class="surface p-4 sm:p-5">
       <div class="flex items-center justify-between gap-3 mb-5 flex-wrap">
         <div>
-          <p class="text-sm opacity-70">Pending exceptions</p>
+          <p class="text-sm opacity-70">Available reviews</p>
           <p class="text-3xl font-bold">{report.pending}</p>
           <p class="text-sm opacity-60">{report.deferred} deferred</p>
         </div>
@@ -102,7 +120,8 @@
             <p class="text-xs opacity-65 mt-2">
               {#if !category.available}Not initialized{:else if category.pending === 0}
                 No new exceptions{:else}Items awaiting a decision{/if}
-              {#if category.deferred} · {category.deferred} deferred{/if}
+              {#if category.deferred}
+                · {category.deferred} deferred{/if}
             </p>
           </button>
         {/each}

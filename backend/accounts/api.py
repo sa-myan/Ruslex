@@ -39,6 +39,8 @@ def response_user(request) -> dict:
         "can_review": has_review(user),
         "can_edit": has_edit(user),
         "can_query": has_query(user),
+        "can_operations": user.is_authenticated
+        and user.has_perm("accounts.view_processing"),
         "is_staff": bool(user.is_authenticated and user.is_staff),
         "registration_open": SiteOptions.current().registration_open,
         "csrf_token": get_token(request),
@@ -79,7 +81,9 @@ def _registration_details(data: dict) -> tuple[str, str, str]:
         or not username.isascii()
         or not username.replace("_", "").isalnum()
     ):
-        raise ValidationError("Username must be 3–150 ASCII letters, digits or underscores")
+        raise ValidationError(
+            "Username must be 3–150 ASCII letters, digits or underscores"
+        )
     if "@" not in email or len(email) > 254:
         raise ValidationError("A valid email address is required")
 

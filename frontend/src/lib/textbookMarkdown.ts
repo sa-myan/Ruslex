@@ -15,6 +15,19 @@ const renderImage = markdown.renderer.rules.image;
 markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
   const image = tokens[index];
   const src = String(image.attrGet('src') ?? '');
+  let decoded = src;
+  try {
+    decoded = decodeURIComponent(src);
+  } catch {
+    /* Invalid source URLs remain unavailable. */
+  }
+  const images = (env as { images?: Record<string, string> } | undefined)?.images;
+  const local = images?.[src] ?? images?.[decoded];
+  if (typeof local === 'string' && /^\/api\/source-media\/\d+$/.test(local)) {
+    image.attrSet('src', local);
+    image.attrSet('loading', 'lazy');
+    return renderImage(tokens, index, options, env, renderer);
+  }
   if (/^(?:https?:\/\/|\/\/|data:image\/)/i.test(src)) {
     image.attrSet('loading', 'lazy');
     image.attrSet('referrerpolicy', 'no-referrer');
@@ -23,11 +36,15 @@ markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
 
   // The importer stores the transcription, but its companion images have no web URL.
   const alt = renderer.renderInlineAsText(image.children ?? [], options, env) || src;
-  const label = alt ? `Illustration unavailable · ${markdown.utils.escapeHtml(alt)}`
+  const label = alt
+    ? `Illustration unavailable · ${markdown.utils.escapeHtml(alt)}`
     : 'Illustration unavailable';
   return `<span class="textbook-illustration">${label}</span>`;
 };
 
-export function renderTextbookMarkdown(source: string): string {
-  return markdown.render(source);
+export function renderTextbookMarkdown(
+  source: string,
+  images: Record<string, string> = {},
+): string {
+  return markdown.render(source, { images });
 }

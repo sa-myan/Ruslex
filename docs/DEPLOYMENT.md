@@ -7,7 +7,7 @@
 | `./manage.sh init` | Initial folders/.env and optional initial dictionary import | Build/restart Caddy or overwrite live DB |
 | `./manage.sh lock` | Generate frontend dependency lockfile via disposable Node container | Deploy |
 | `./manage.sh build` | Compile image; checks Svelte first | Restart application |
-| `./manage.sh deploy` | Preflight, build, backup, migrate admin DB, replace web, health check | Edit Caddy, process books, restore dictionary |
+| `./manage.sh deploy` | Preflight, build, backup, quiesce writers, migrate lexicon/admin DBs, replace web, health check | Edit Caddy, process books, restore dictionary |
 | `./manage.sh publish` | Create/validate/reload only `ruslex.caddy` | Build web |
 | `./manage.sh unpublish` | Remove/validate/reload only Ruslex route | Delete data |
 | `./manage.sh disable` | Stop Ruslex and unpublish its route | Remove DBs or affect other projects |
@@ -40,18 +40,16 @@ git pull --ff-only
    necessarily taggable if Docker has removed the underlying image. In that
    case, **warn and continue** without automatic image rollback.
 3. Build and check the new frontend+backend image.
-4. Make consistent online snapshots of **both** databases.
-5. Run Django `check_lexicon`, `migrate --database=default`,
+4. Refuse the first core upgrade while processing containers are active, stop web writes, and make consistent snapshots of **both** databases.
+5. Run the versioned `repair_lexicon --apply`, Django `check_lexicon`, `migrate --database=default`,
    `initialize_roles`, and `check` in short-lived containers.
 6. Recreate **web only**, then check `127.0.0.1:8790/healthz`.
 7. Record the code commit and image ID in the release log.
 
-Django migrations affect the **admin** database only. The lexicon schema is
-legacy and is not recreated by Django. The runtime entrypoint is deliberately
+Django migrations affect the **admin** database only. The shared `lexicon_core` migration upgrades the lexicon explicitly during deployment; Django does not recreate it. See [the core release guide](CORE_REPAIR_RELEASE.md) before the first upgrade. The runtime entrypoint is deliberately
 simple: it starts Gunicorn and **does not run migrations automatically**.
 
-If web replacement fails, the release script attempts to restart the previous
-image **only when it was successfully saved**. When it was unavailable, the
+For an ordinary release without a core schema upgrade, a failed replacement attempts to restart the previous image **only when it was successfully saved**. A failed core upgrade leaves web stopped and requires matching code/data recovery. When it was unavailable, the
 script clearly reports that automatic image rollback is impossible. The
 original running container is unaffected until Compose recreates it; do not
 manually remove that container to work around an image warning.

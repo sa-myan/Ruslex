@@ -18,6 +18,7 @@ import threading
 import time
 
 from .storage import atomic_json
+from . import monitor
 
 
 class ProviderLimit(RuntimeError):
@@ -354,10 +355,16 @@ def opencode(prompt: str, model: str, executable: str, timeout: int):
             try:
                 response = _opencode_once(request_prompt, model, executable, timeout)
             except ProviderLimit as exc:
+                monitor.publish(
+                    state="waiting",
+                    retry_at=time.time() + (exc.retry_after or 60),
+                    next="Wait; this audit resumes automatically when provider limits allow.",
+                )
                 attempts += 1
                 _pause(
                     scope, exc.retry_after or min(900, 60 * 2 ** min(attempts - 1, 4))
                 )
+                monitor.publish(state="waiting", retry_at=_deadline(scope))
                 continue
             except ModelResponseError as exc:
                 if observed:
@@ -379,4 +386,5 @@ def opencode(prompt: str, model: str, executable: str, timeout: int):
                 continue
             if observed:
                 _clear(scope, observed)
+            monitor.publish(state="running", retry_at=None)
             return response

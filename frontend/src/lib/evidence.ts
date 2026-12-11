@@ -1,0 +1,114 @@
+export function foldEvidence(value: string): string {
+  return value
+    .normalize('NFC')
+    .replace(/[\u0301\u0300]/g, '')
+    .toLocaleLowerCase('ru');
+}
+export function evidenceHref(pageId: number, wordId: number, surface = ''): string {
+  return `/textbook-page/${pageId}?${new URLSearchParams({ word: String(wordId), surface })}`;
+}
+export function evidenceSegments(text: string, surface: string): { text: string; hit: boolean }[] {
+  if (!surface) return [{ text, hit: false }];
+  const target = foldEvidence(surface);
+  const positions: number[] = [];
+  // Map normalized positions to original character boundaries, retaining accents.
+  let normalized = '';
+  for (let i = 0; i < text.length;) {
+    const start = i;
+    let char = text[i++];
+    while (i < text.length && /[\u0301\u0300]/.test(text[i])) char += text[i++];
+    const value = foldEvidence(char);
+    for (const c of value) {
+      normalized += c;
+      positions.push(start);
+    }
+  }
+  positions.push(text.length);
+  const result: { text: string; hit: boolean }[] = [];
+  let last = 0,
+    cursor = 0;
+  while (target && cursor <= normalized.length) {
+    const index = normalized.indexOf(target, cursor);
+    if (index < 0) break;
+    cursor = index + target.length;
+    if (
+      /[\p{L}\p{N}_-]/u.test(normalized[index - 1] ?? '') ||
+      /[\p{L}\p{N}_-]/u.test(normalized[cursor] ?? '')
+    )
+      continue;
+    const start = positions[index],
+      end = positions[cursor];
+    if (start > last) result.push({ text: text.slice(last, start), hit: false });
+    result.push({ text: text.slice(start, end), hit: true });
+    last = end;
+  }
+  if (last < text.length) result.push({ text: text.slice(last), hit: false });
+  return result.length ? result : [{ text, hit: false }];
+}
+/** Mark DOM text, never interpret OCR or URL values as HTML. */
+export function markEvidence(root: HTMLElement, surface: string, context = ''): boolean {
+  root
+    .querySelectorAll('mark[data-evidence]')
+    .forEach((mark) => mark.replaceWith(...Array.from(mark.childNodes)));
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  let current: Node | null;
+  while ((current = walker.nextNode())) {
+    if (!current.parentElement?.closest('script,style,math,code,pre')) nodes.push(current as Text);
+  }
+  const all = nodes.map((n) => n.data).join('');
+  const hits = evidenceSegments(all, surface);
+  const ranges: { start: number; end: number }[] = [];
+  let offset = 0;
+  for (const part of hits) {
+    if (part.hit) ranges.push({ start: offset, end: offset + part.text.length });
+    offset += part.text.length;
+  }
+  if (!ranges.length) return false;
+  // Prefer the match sharing the most surrounding words with the saved excerpt.
+  const words = foldEvidence(context).match(/[а-яё]{3,}/g) ?? [];
+  ranges.sort((a, b) => score(b) - score(a));
+  function score(range: { start: number; end: number }): number {
+    const near = foldEvidence(all.slice(Math.max(0, range.start - 100), range.end + 100));
+    return words.filter((w) => near.includes(w)).length;
+  }
+  const chosen = ranges[0];
+  // If the saved surroundings disappeared, do not jump to a different use of
+  // the same spelling just because it is still somewhere on the page.
+  const targetWords = new Set(foldEvidence(surface).match(/[а-яё]{3,}/g) ?? []);
+  const clues = [...new Set(words.filter((word) => !targetWords.has(word)))];
+  const surrounding = foldEvidence(all.slice(Math.max(0, chosen.start - 100), chosen.end + 100));
+  if (clues.filter((word) => surrounding.includes(word)).length < Math.min(2, clues.length))
+    return false;
+  let start = 0;
+  let first: HTMLElement | undefined;
+  for (const node of nodes) {
+    const end = start + node.length,
+      lo = Math.max(start, chosen.start),
+      hi = Math.min(end, chosen.end);
+    if (hi > lo) {
+      const mark = document.createElement('mark');
+      mark.dataset.evidence = 'true';
+      mark.textContent = node.data.slice(lo - start, hi - start);
+      const after = document.createTextNode(node.data.slice(hi - start));
+      node.data = node.data.slice(0, lo - start);
+      node.after(mark, after);
+      first ??= mark;
+    }
+    start = end;
+  }
+  first?.scrollIntoView({ block: 'center', behavior: 'auto' });
+  return true;
+}
+
+export function cleanEvidence(value: string): string {
+  return value
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/(^|\s)#{1,6}\s+/g, '$1')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\|\s*:?-+:?\s*/g, ' ')
+    .replace(/\|/g, ' · ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}

@@ -1,0 +1,258 @@
+"""Core repair API regressions; invoked only on smoke runner's disposable copy."""
+
+import json
+from django.contrib.auth.models import Permission
+from django.conf import settings
+from lexicon_core import repair
+
+
+def run(check, json_request, anonymous, reviewer, editor, connections):
+    db = connections["lexicon"]
+    db.ensure_connection()
+    sql = db.connection
+    # Attachments share the full textbook permission boundary, including HEAD.
+    import hashlib
+
+    media_bytes = b"%PDF-1.4\nSynthetic protected media fixture\n%%EOF"
+    digest = hashlib.sha256(media_bytes).hexdigest()
+    media_dir = settings.DATA_DIR / "source-media"
+    media_dir.mkdir(exist_ok=True)
+    (media_dir / digest).write_bytes(media_bytes)
+    mid = sql.execute(
+        "INSERT INTO source_media(book_id,source_key,digest,mime) VALUES(1,'original.pdf',?,'application/pdf')",
+        (digest,),
+    ).lastrowid
+    media_path = f"/api/source-media/{mid}"
+    check(
+        anonymous.get(media_path).status_code == 403
+        and anonymous.head(media_path).status_code == 403,
+        "Protected source attachment cannot be read anonymously, including HEAD",
+    )
+    attachment = reviewer.get(media_path)
+    check(
+        attachment.status_code == 200
+        and b"".join(attachment.streaming_content) == media_bytes
+        and attachment["X-Content-Type-Options"] == "nosniff",
+        "Authorized reviewer can read protected original PDF",
+    )
+    attachment.close()
+    db.ensure_connection()
+    sql = db.connection
+    check(
+        reviewer.get("/api/textbook-pages/1")
+        .json()["original_pdf"]
+        .startswith(media_path),
+        "Reader links to the protected original PDF",
+    )
+    sql.execute("UPDATE source_media SET digest=? WHERE id=?", ("../outside", mid))
+    check(
+        reviewer.get(media_path).status_code == 404,
+        "Unsafe media path cannot reach the filesystem",
+    )
+    created = json_request(
+        editor, "post", "/api/lexemes", {"lemma": "тестремонта", "pos": "NOUN"}
+    )
+    check(created.status_code == 201, "Repair fixture entry created through editor API")
+    wid = created.json()["id"]
+    cid = sql.execute(
+        "INSERT INTO constructions(pattern,pattern_key,meaning,human_status,created_at) VALUES('тест X','repair-synthetic','synthetic schema','followup',datetime('now'))"
+    ).lastrowid
+    sql.execute(
+        "INSERT INTO construction_expression_links VALUES(?,?,?)",
+        (cid, wid, "Synthetic link"),
+    )
+    check(
+        not anonymous.get(f"/api/lexemes/{wid}").json()["constructions"],
+        "Unpublished construction cannot leak through reciprocal discovery",
+    )
+    sql.execute("UPDATE constructions SET human_status='kept' WHERE id=?", (cid,))
+    check(
+        anonymous.get(f"/api/lexemes/{wid}").json()["constructions"][0]["id"] == cid,
+        "Published construction has a reciprocal stable entry link",
+    )
+    route = f"/api/lexemes/{wid}"
+    meaning = json_request(
+        editor, "post", route + "/senses", {"meaning": "synthetic repair meaning"}
+    ).json()["id"]
+    pattern = json_request(
+        editor, "post", route + f"/senses/{meaning}/patterns", {"pattern": "тест чего?"}
+    ).json()["id"]
+    example = json_request(
+        editor,
+        "post",
+        route + f"/senses/{meaning}/examples",
+        {
+            "russian": "Это тест ремонта.",
+            "english": "This is a repair test.",
+            "pattern_ids": [pattern],
+        },
+    )
+    check(
+        example.status_code == 201,
+        "Manual example can explicitly demonstrate a same-meaning pattern",
+    )
+    eid = example.json()["id"]
+    repair.set_origin(sql, "examples", eid, "ai", "synthetic/model")
+    response = anonymous.get(route).json()
+    value = response["senses"][0]["examples"][0]
+    check(
+        value["origin"] == "ai" and value["pattern_ids"] == [pattern],
+        "AI origin and pattern mapping are serialized",
+    )
+    sql.execute(
+        "INSERT INTO senses(lexeme_id,meaning,active) VALUES(?,'ARCHIVED REPAIR SENTINEL',0)",
+        (wid,),
+    )
+    check(
+        all(s["active"] for s in reviewer.get(route).json()["senses"]),
+        "Normal entry response excludes archived content even for reviewers",
+    )
+    bad = json_request(
+        editor,
+        "patch",
+        route,
+        {
+            "metadata": {
+                "expansion": "Развёрнутая форма",
+                "reading": "По буквам",
+                "category": "Noun",
+            }
+        },
+    )
+    check(
+        bad.status_code == 200
+        and anonymous.get(route).json()["metadata"]["expansion"] == "Развёрнутая форма",
+        "Structured expansion and reading survive editing",
+    )
+    check(
+        anonymous.get("/api/content-review").status_code == 403,
+        "Optional proofreading is permission-gated",
+    )
+    first = reviewer.get("/api/content-review").json()["item"]
+    record = {
+        "table": first["table"],
+        "id": first["id"],
+        "fingerprint": first["fingerprint"],
+    }
+    check(
+        json_request(
+            reviewer, "patch", "/api/content-review", {**record, "fingerprint": "stale"}
+        ).status_code
+        == 400,
+        "Proofreading rejects a stale content fingerprint",
+    )
+    check(
+        json_request(reviewer, "patch", "/api/content-review", record).status_code
+        == 200,
+        "Reviewer can mark one record reviewed",
+    )
+    check(
+        json_request(
+            reviewer, "patch", "/api/content-review", {**record, "action": "undo"}
+        ).status_code
+        == 200,
+        "Reviewer can undo their proofreading decision",
+    )
+    deleted = json_request(reviewer, "delete", route, {})
+    check(deleted.status_code == 200, "Review deletion uses private recovery")
+    undo_id = deleted.json()["undo_id"]
+    check(
+        editor.get(route).status_code == 404
+        and anonymous.get(route).status_code == 404,
+        "Deleted entry is unavailable to public and editor routes",
+    )
+    check(
+        editor.get("/api/lexemes?q=тестремонта&status=all").json()["total"] == 0,
+        "Deleted entry cannot be found in privileged search",
+    )
+    check(anonymous.get("/api/recovery").status_code == 403, "Recovery is not public")
+    recreated = json_request(
+        editor, "post", "/api/lexemes", {"lemma": "тестремонта", "pos": "NOUN"}
+    )
+    check(recreated.status_code == 400, "Deleted identity cannot silently be recreated")
+    restored = json_request(reviewer, "post", "/api/recovery", {"id": undo_id})
+    check(
+        restored.status_code == 200 and anonymous.get(route).status_code == 200,
+        "Undo restores the same entry and URL",
+    )
+    check(
+        anonymous.get(route).json()["senses"][0]["examples"][0]["pattern_ids"]
+        == [pattern],
+        "Undo restores example-pattern associations",
+    )
+    check(
+        editor.get("/api/processing-status").status_code == 403,
+        "Editor has no implicit processing permission",
+    )
+    permission = Permission.objects.get(
+        codename="view_processing", content_type__app_label="accounts"
+    )
+    user = editor.session.get("_auth_user_id")
+    from django.contrib.auth.models import User
+
+    identity = User.objects.get(pk=user)
+    identity.user_permissions.add(permission)
+    status_dir = settings.DATA_DIR / "processing-status"
+    status_dir.mkdir(exist_ok=True)
+    (status_dir / "stale.json").write_text(
+        json.dumps(
+            {
+                "id": "stale",
+                "state": "running",
+                "updated_at": 0,
+                "completed": 7,
+                "total": 10,
+                "events": [],
+            }
+        )
+    )
+    check(
+        editor.get("/api/processing-status").status_code == 200,
+        "Explicit processing observer can read sanitized status",
+    )
+    check(
+        editor.get("/api/processing-status").json()["runs"][0]["state"]
+        == "stopped_or_unreachable",
+        "Dead worker heartbeat is never presented as still running",
+    )
+    identity.user_permissions.remove(permission)
+    check(
+        editor.get("/api/processing-status").status_code == 403,
+        "Revoked processing permission takes effect immediately",
+    )
+    # Generic proposals use the same stale-input and guarded-Undo contracts.
+    from lexicon_core.review_schema import RELATIONSHIP_SCHEMA as SCHEMA
+
+    sql.executescript(SCHEMA)
+    peer = 3
+    if peer == wid:
+        peer = 1
+    sql.execute(
+        "INSERT INTO lexeme_pages(lexeme_id,page_id,surface,context,count) VALUES(?,1,?,?,1)",
+        (wid, "тестремонта", "Это тест ремонта."),
+    )
+    snapshot = json.dumps(
+        repair.pair_evidence(sql, wid, peer), ensure_ascii=False, sort_keys=True
+    )
+    cursor = sql.execute(
+        "INSERT INTO relationship_review_items(proposal_key,book_id,source_lexeme_id,target_lexeme_id,relation_type,reason,created_at,source_snapshot) VALUES('repair-smoke',1,?,?,'related','synthetic',datetime('now'),?)",
+        (wid, peer, snapshot),
+    )
+    pid = cursor.lastrowid
+    path = f"/api/relationship-review/{pid}/decision"
+    sql.execute(
+        "UPDATE senses SET description='Changed after staging' WHERE id=?", (meaning,)
+    )
+    check(
+        json_request(editor, "patch", path, {"action": "approve"}).status_code == 400,
+        "Generic relationship approval rejects changed meaning text",
+    )
+    sql.execute("UPDATE senses SET description='' WHERE id=?", (meaning,))
+    check(
+        json_request(editor, "patch", path, {"action": "approve"}).status_code == 200,
+        "Generic relationship approves current source snapshot",
+    )
+    check(
+        json_request(editor, "patch", path, {"action": "undo"}).status_code == 200,
+        "Generic relationship approval has guarded Undo",
+    )

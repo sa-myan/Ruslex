@@ -7,7 +7,7 @@ import json
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS paronym_review_items (
- id INTEGER PRIMARY KEY,
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
  proposal_key TEXT NOT NULL UNIQUE,
  source_lexeme_id INTEGER NOT NULL REFERENCES lexemes(id),
  target_lexeme_id INTEGER NOT NULL REFERENCES lexemes(id),
@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS paronym_review_items (
  source_snapshot TEXT NOT NULL,
  reason TEXT NOT NULL,
  model TEXT NOT NULL,
+ confidence TEXT NOT NULL DEFAULT '',
+ reviewer TEXT NOT NULL DEFAULT '',
  review_status TEXT NOT NULL DEFAULT 'pending'
    CHECK(review_status IN ('pending','deferred','approved','rejected')),
  notes TEXT NOT NULL DEFAULT '',
@@ -67,3 +69,15 @@ def evidence(query, a: int, b: int) -> dict:
         "words": [word(query, a), word(query, b)],
         "synonyms": synonyms(query, a, b),
     }
+
+
+def replacement_synonyms(links, source, source_sense, target_sense):
+    """Only the exact proposed scope is eligible for replacement."""
+    result = []
+    for link in links:
+        scope = (link["source_sense_id"], link["target_sense_id"])
+        if link["source_lexeme_id"] != source:
+            scope = scope[::-1]
+        if scope == (source_sense, target_sense):
+            result.append(link)
+    return result

@@ -1,4 +1,7 @@
 <script lang="ts">
+  import EvidenceText from '../components/EvidenceText.svelte';
+  import { evidenceHref } from '../lib/evidence';
+  import { readState, writeState } from '../lib/pageState';
   import { onMount } from 'svelte';
   import { request, mutate } from '../lib/http';
   import { errorMessage } from '../lib/errors';
@@ -6,25 +9,38 @@
 
   type Analysis = { lemma: string; pos: string; entry_type?: string; known?: boolean };
   type Item = {
-    id: number; surface: string; status: string; reason: string;
-    book_title: string; book_edition: string; analyses: Analysis[];
+    id: number;
+    surface: string;
+    status: string;
+    reason: string;
+    book_title: string;
+    book_edition: string;
+    analyses: Analysis[];
     evidence: { page_id: number; pdf_page: number; printed_page: number; context: string }[];
   };
   type Result = { item: Item | null; total: number; counts: Record<string, number> };
-  let queue = $state<'pending' | 'done'>('pending');
+  let queue = $state<'pending' | 'done'>(readState('ocr-queue', 'pending'));
   let result = $state<Result | null>(null);
-  let after = $state(0);
+  let after = $state(readState('ocr-after', 0));
   let choice = $state('');
   let custom = $state(false);
   let manualLemma = $state('');
   let manualPOS = $state('NOUN');
   let manualKind = $state('word');
   let note = $state('');
+  $effect(() => {
+    writeState('ocr-after', after);
+    writeState('ocr-queue', queue);
+    if (result?.item) writeState(`ocr-note:${result.item.id}`, note);
+  });
+
   let busy = $state(false);
   let error = $state('');
   let notice = $state('');
   let seq = 0;
-  onMount(() => { void load(); });
+  onMount(() => {
+    void load();
+  });
   async function load(): Promise<void> {
     const current = ++seq;
     busy = true;
@@ -38,7 +54,7 @@
         manualLemma = '';
         manualPOS = 'NOUN';
         manualKind = 'word';
-        note = '';
+        note = readState(`ocr-note:${res.item?.id}`, '');
       }
     } catch (err) {
       if (current === seq) error = errorMessage(err);
@@ -74,9 +90,13 @@
     try {
       await mutate(`/api/ocr-review/${item.id}/decision`, 'PATCH', {
         action,
-        ...(action === 'admit' ? (custom ? {
-          manual_identity: { lemma: manualLemma, pos: manualPOS, entry_type: manualKind },
-        } : { analysis_index: Number(choice) }) : {}),
+        ...(action === 'admit'
+          ? custom
+            ? {
+                manual_identity: { lemma: manualLemma, pos: manualPOS, entry_type: manualKind },
+              }
+            : { analysis_index: Number(choice) }
+          : {}),
         note,
       });
       notice = action === 'admit' ? 'Form admitted with textbook evidence.' : 'OCR form excluded.';
@@ -90,15 +110,18 @@
   }
 </script>
 
-<svelte:head><title>{result?.item ? `${result.item.surface} · OCR review | Ruslex` : 'OCR review | Ruslex'}</title></svelte:head>
+<svelte:head
+  ><title
+    >{result?.item ? `${result.item.surface} · OCR review | Ruslex` : 'OCR review | Ruslex'}</title
+  ></svelte:head
+>
 
 <div class="mb-6">
   <p class="kicker">Ambiguous textbook forms</p>
   <h2 class="text-2xl font-bold">OCR exceptions</h2>
   <p class="text-sm opacity-70 mt-2">
-    Only uncertain OCR classifications appear here. Admit using an existing
-    morphological analysis, or exclude an OCR artifact. Neither action approves a
-    new dictionary word as fully reviewed.
+    Only uncertain OCR classifications appear here. Admit using an existing morphological analysis,
+    or exclude an OCR artifact. Neither action approves a new dictionary word as fully reviewed.
   </p>
 </div>
 <section class="surface p-4 sm:p-5">
@@ -118,25 +141,56 @@
   {#if result?.item}
     {@const item = result.item}
     <div class="mt-5 space-y-4">
-      <p class="text-xs opacity-60">{item.book_title}{item.book_edition ? ` · ${item.book_edition}` : ''}</p>
+      <p class="text-xs opacity-60">
+        {item.book_title}{item.book_edition ? ` · ${item.book_edition}` : ''}
+      </p>
       <h3 class="russian text-3xl font-bold">{item.surface}</h3>
       {#if item.reason}<p class="text-sm opacity-80">{item.reason}</p>{/if}
-      <ReviewActions subject={item.surface} {busy} actions={item.status === 'needs_review' ? [
-        { label: 'Admit form', key: 'a', variant: 'btn-success',
-          disabled: (!custom && choice === '') || (custom && !manualLemma.trim()), run: () => decide('admit') },
-        { label: 'Exclude OCR', key: 'r', variant: 'btn-error', run: () => decide('exclude') },
-        { label: 'Skip', key: 's', variant: 'btn-ghost', run: skip },
-      ] : [{ label: 'Next', key: 's', run: skip }]} />
+      <ReviewActions
+        subject={item.surface}
+        {busy}
+        actions={item.status === 'needs_review'
+          ? [
+              {
+                label: 'Admit form',
+                key: 'a',
+                variant: 'btn-success',
+                disabled: (!custom && choice === '') || (custom && !manualLemma.trim()),
+                run: () => decide('admit'),
+              },
+              {
+                label: 'Exclude OCR',
+                key: 'r',
+                variant: 'btn-error',
+                run: () => decide('exclude'),
+              },
+              { label: 'Skip', key: 's', variant: 'btn-ghost', run: skip },
+            ]
+          : [{ label: 'Next', key: 's', run: skip }]}
+      />
       {#if item.status === 'needs_review'}
         <label class="field w-full">
           <span>Reason (optional)</span>
-          <textarea class="textarea textarea-bordered w-full" rows="2" maxlength="1000" bind:value={note}></textarea>
+          <textarea
+            class="textarea textarea-bordered w-full"
+            rows="2"
+            maxlength="1000"
+            bind:value={note}
+          ></textarea>
         </label>
       {/if}
       {#each item.evidence as source}
         <div class="border-t border-base-300 py-2">
-          <p class="text-xs opacity-60">PDF {source.pdf_page} · Printed {source.printed_page} · <a class="link link-primary" href={`/textbook-page/${source.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a></p>
-          <p class="russian">{source.context}</p>
+          <p class="text-xs opacity-60">
+            PDF {source.pdf_page} · Printed {source.printed_page} ·
+            <a
+              class="link link-primary"
+              href={`/textbook-page/${source.page_id}`}
+              target="_blank"
+              rel="noopener noreferrer">Full page ↗</a
+            >
+          </p>
+          <p class="russian"><EvidenceText text={source.context} surface={item.surface} /></p>
         </div>
       {/each}
       {#if item.status === 'needs_review'}
@@ -157,21 +211,34 @@
         </label>
         {#if custom}
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label class="field"><span>Canonical headword</span>
-              <input class="input input-bordered" bind:value={manualLemma} placeholder="Русское слово" /></label>
-            <label class="field"><span>Dictionary POS</span>
+            <label class="field"
+              ><span>Canonical headword</span>
+              <input
+                class="input input-bordered"
+                bind:value={manualLemma}
+                placeholder="Русское слово"
+              /></label
+            >
+            <label class="field"
+              ><span>Dictionary POS</span>
               <select class="select select-bordered" bind:value={manualPOS}>
-                {#each ['NOUN','VERB','ADJF','ADJS','ADVB','NPRO','NUMR','INFN','PREP','CONJ','PRCL','INTJ','PRED','COMP','OTHER'] as pos}
+                {#each ['NOUN', 'VERB', 'ADJF', 'ADJS', 'ADVB', 'NPRO', 'NUMR', 'INFN', 'PREP', 'CONJ', 'PRCL', 'INTJ', 'PRED', 'COMP', 'OTHER'] as pos}
                   <option value={pos}>{pos}</option>
                 {/each}
-              </select></label>
-            <label class="field"><span>Entry type</span>
+              </select></label
+            >
+            <label class="field"
+              ><span>Entry type</span>
               <select class="select select-bordered" bind:value={manualKind}>
                 <option value="word">Word</option>
                 <option value="abbreviation">Abbreviation</option>
-              </select></label>
+              </select></label
+            >
           </div>
-          <p class="text-xs opacity-70">Only use a manual identity when the textbook context confirms it. New words still need vocabulary review.</p>
+          <p class="text-xs opacity-70">
+            Only use a manual identity when the textbook context confirms it. New words still need
+            vocabulary review.
+          </p>
         {/if}
       {:else}
         <p class="text-sm opacity-70">Recorded classification: {item.status}</p>

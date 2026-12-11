@@ -1,4 +1,5 @@
 """One explicit URL table. The SPA fallback never intercepts API or admin."""
+
 from django.contrib import admin
 from django.urls import path, re_path
 from django.http import FileResponse, HttpResponse
@@ -11,9 +12,11 @@ def spa(request):
     index = settings.BASE_DIR / "frontend_static" / "index.html"
     if not index.is_file():
         return HttpResponse("Frontend has not been built", status=503)
-    return FileResponse(index.open("rb"),content_type="text/html")
+    return FileResponse(index.open("rb"), content_type="text/html")
+
 
 urlpatterns = [
+    path("api/source-media/<int:media_id>", dictionary.source_media),
     path("admin/", admin.site.urls),
     path("healthz", dictionary.health),
     path("api/auth/me", accounts.me),
@@ -23,22 +26,54 @@ urlpatterns = [
     path("api/lexemes", dictionary.lexemes),
     path("api/lexemes/<int:word_id>", dictionary.lexeme),
     path("api/lexemes/<int:word_id>/pronunciations", dictionary.pronunciation_records),
-    path("api/lexemes/<int:word_id>/pronunciations/<int:record_id>", dictionary.pronunciation_records),
+    path(
+        "api/lexemes/<int:word_id>/pronunciations/<int:record_id>",
+        dictionary.pronunciation_records,
+    ),
     path("api/lexemes/<int:word_id>/relations", dictionary.relations),
     path("api/lexemes/<int:word_id>/relations/<int:record_id>", dictionary.relations),
     path("api/lexemes/<int:word_id>/external-links", dictionary.external_links),
-    path("api/lexemes/<int:word_id>/external-links/<int:record_id>", dictionary.external_links),
+    path(
+        "api/lexemes/<int:word_id>/external-links/<int:record_id>",
+        dictionary.external_links,
+    ),
     path("api/lexemes/<int:word_id>/components", dictionary.components),
     path("api/lexemes/<int:word_id>/components/<int:record_id>", dictionary.components),
-    path("api/lexemes/<int:word_id>/senses", dictionary.records, {"table":"senses"}),
-    path("api/lexemes/<int:word_id>/senses/<int:record_id>", dictionary.records, {"table":"senses"}),
-    path("api/lexemes/<int:word_id>/senses/<int:sense_id>/examples", dictionary.records, {"table":"examples"}),
-    path("api/lexemes/<int:word_id>/senses/<int:sense_id>/examples/<int:record_id>", dictionary.records, {"table":"examples"}),
-    path("api/lexemes/<int:word_id>/senses/<int:sense_id>/patterns", dictionary.records, {"table":"patterns"}),
-    path("api/lexemes/<int:word_id>/senses/<int:sense_id>/patterns/<int:record_id>", dictionary.records, {"table":"patterns"}),
+    path("api/lexemes/<int:word_id>/senses", dictionary.records, {"table": "senses"}),
+    path(
+        "api/lexemes/<int:word_id>/senses/<int:record_id>",
+        dictionary.records,
+        {"table": "senses"},
+    ),
+    path(
+        "api/lexemes/<int:word_id>/senses/<int:sense_id>/examples",
+        dictionary.records,
+        {"table": "examples"},
+    ),
+    path(
+        "api/lexemes/<int:word_id>/senses/<int:sense_id>/examples/<int:record_id>",
+        dictionary.records,
+        {"table": "examples"},
+    ),
+    path(
+        "api/lexemes/<int:word_id>/senses/<int:sense_id>/patterns",
+        dictionary.records,
+        {"table": "patterns"},
+    ),
+    path(
+        "api/lexemes/<int:word_id>/senses/<int:sense_id>/patterns/<int:record_id>",
+        dictionary.records,
+        {"table": "patterns"},
+    ),
     path("api/lexemes/<int:word_id>/senses/<int:sense_id>/tags", dictionary.sense_tags),
-    path("api/lexemes/<int:word_id>/senses/<int:sense_id>/tags/<int:tag_id>", dictionary.sense_tags),
-    path("api/lexemes/<int:word_id>/records/<str:table>/<int:record_id>/active", dictionary.activation),
+    path(
+        "api/lexemes/<int:word_id>/senses/<int:sense_id>/tags/<int:tag_id>",
+        dictionary.sense_tags,
+    ),
+    path(
+        "api/lexemes/<int:word_id>/records/<str:table>/<int:record_id>/active",
+        dictionary.activation,
+    ),
     path("api/lexemes/<int:word_id>/references", dictionary.refs),
     path("api/lexemes/<int:word_id>/reference-pages", dictionary.ref_pages),
     path("api/textbook-pages/<int:page_id>", dictionary.textbook_page),
@@ -47,21 +82,43 @@ urlpatterns = [
     path("api/ocr-review/next", dictionary.ocr_review_next),
     path("api/ocr-review/<int:review_id>/decision", dictionary.ocr_review_decide),
     path("api/relationship-review/next", dictionary.relationship_review_next),
-    path("api/paronym-review/next", dictionary.relationship_review_next, {"paronyms": True}),
-    path("api/paronym-review/<int:review_id>/decision", dictionary.relationship_review_decide, {"paronyms": True}),
-    path("api/relationship-review/<int:review_id>/decision", dictionary.relationship_review_decide),
+    path(
+        "api/paronym-review/next",
+        dictionary.relationship_review_next,
+        {"paronyms": True},
+    ),
+    path(
+        "api/paronym-review/<int:review_id>/decision",
+        dictionary.relationship_review_decide,
+        {"paronyms": True},
+    ),
+    path(
+        "api/relationship-review/<int:review_id>/decision",
+        dictionary.relationship_review_decide,
+    ),
     path("api/pronunciation-review/next", dictionary.pronunciation_review_next),
-    path("api/pronunciation-review/<int:word_id>/defer", dictionary.pronunciation_review_defer),
+    path(
+        "api/pronunciation-review/<int:word_id>/defer",
+        dictionary.pronunciation_review_defer,
+    ),
     path("api/stats", dictionary.stats),
     path("api/books", dictionary.books),
     path("api/books/<int:book_id>/pages", dictionary.book_pages),
     path("api/constructions", dictionary.construction_list),
     path("api/construction-review/next", dictionary.construction_review_next),
-    path("api/constructions/<int:construction_id>/status", dictionary.construction_status),
+    path(
+        "api/constructions/<int:construction_id>/status", dictionary.construction_status
+    ),
     path("api/sense-cleanup/next", dictionary.sense_cleanup_next),
-    path("api/sense-cleanup/<int:sense_id>/decision", dictionary.sense_cleanup_decision),
+    path(
+        "api/sense-cleanup/<int:sense_id>/decision", dictionary.sense_cleanup_decision
+    ),
     path("api/tags", dictionary.tags),
     path("api/meta", dictionary.meta),
+    path("api/recovery", dictionary.recovery),
+    path("api/content-review", dictionary.content_review),
+    path("api/relationships", dictionary.relation_catalogue),
+    path("api/processing-status", dictionary.processing_status),
     path("api/query-console", dictionary.database_query),
     re_path(r"^(?!api(?:/|$)|admin(?:/|$)|static(?:/|$)).*$", spa),
 ]

@@ -640,7 +640,7 @@ def stage(live: Path, work: Path, backups: Path, *, confirmed: bool) -> dict:
             cur = db.execute(
                 """INSERT OR IGNORE INTO paronym_review_items
                    (proposal_key,source_lexeme_id,target_lexeme_id,source_sense_id,target_sense_id,
-                    source_snapshot,reason,model,created_at) VALUES(?,?,?,?,?,?,?,?,?)""",
+                    source_snapshot,reason,model,created_at,confidence) VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (
                     key,
                     a,
@@ -651,6 +651,7 @@ def stage(live: Path, work: Path, backups: Path, *, confirmed: bool) -> dict:
                     item["reason"],
                     item["model"],
                     datetime.now(timezone.utc).isoformat(),
+                    item["confidence"],
                 ),
             )
             count += max(0, cur.rowcount)

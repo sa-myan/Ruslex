@@ -105,12 +105,35 @@ case "$command" in
     esac
     shift
     case "${1:-}:${2:-}" in
-      book-run:*|book-stress-run:*|enrich-run:*|run:*|resolve:*|paronyms:run|stress:ai-run|constructions:scan|sense-cleanup:suggest) ;;
+      book-run:*|book-stress-run:*|enrich-run:*|run:*|resolve:*|quality:run|paronyms:run|stress:ai-run|constructions:scan|sense-cleanup:suggest) ;;
       *) echo 'Background jobs support AI analysis commands only.' >&2; exit 2 ;;
     esac
     ensure_state
     compose run --rm --no-deps -d --name "ruslex-ai-$name" worker python -m processing.cli "$@"
     echo "AI job running. Logs survive container removal: ./process.sh logs (list runs), then ./process.sh logs WORKSPACE --follow"
+    ;;
+  workspace-upgrade) compose run --rm --no-deps rehearsal python -m processing.cli workspace-upgrade "$@" ;;
+  source-media) compose run --rm --no-deps promoter python -m processing.cli source-media "$@" ;;
+  maintain)
+    name=${1:-}
+    case "$name" in ''|*[!a-zA-Z0-9_-]*) echo 'Provide a maintenance audit name.' >&2; exit 2 ;; esac
+    shift
+    case " $* " in *--max-items*) echo 'Use quality run for limited trials; maintain completes each audit before applying.' >&2; exit 2 ;; esac
+    ensure_state
+    compose run --rm --no-deps promoter python -m processing.cli pos-repair apply --confirm
+    for kind in evidence examples; do
+      compose run --rm --no-deps worker python -m processing.cli quality run "$name-$kind" --kind "$kind" "$@"
+      compose run --rm --no-deps promoter python -m processing.cli quality apply "$name-$kind" --confirm
+    done
+    compose run --rm --no-deps promoter python -m processing.cli quality origins "$name-origins" --confirm
+    ;;
+  quality)
+    case "${1:-}" in
+      run) ensure_state; compose run --rm --no-deps worker python -m processing.cli quality "$@" ;;
+      plan) compose run --rm --no-deps rehearsal python -m processing.cli quality "$@" ;;
+      apply|origins) compose run --rm --no-deps promoter python -m processing.cli quality "$@" ;;
+      *) echo 'Use ./process.sh quality {run|plan|apply} NAME' >&2; exit 2 ;;
+    esac
     ;;
   paronyms)
     case "${1:-}" in

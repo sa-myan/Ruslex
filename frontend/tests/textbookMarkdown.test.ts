@@ -3,19 +3,21 @@ import { renderTextbookMarkdown } from '../src/lib/textbookMarkdown';
 
 describe('textbook Markdown', () => {
   it('renders exercise numbering, vocabulary tables and dialogue lines with their stress marks', () => {
-    const html = renderTextbookMarkdown([
-      '## Урок',
-      '',
-      '7. Прочита́йте **диало́г**.',
-      '8. Найди́те *глаго́л*.',
-      '',
-      '— Где ёж?',
-      '— До́ма.',
-      '',
-      '| Сло́во | Перево́д |',
-      '| --- | --- |',
-      '| ёж | hedgehog |',
-    ].join('\n'));
+    const html = renderTextbookMarkdown(
+      [
+        '## Урок',
+        '',
+        '7. Прочита́йте **диало́г**.',
+        '8. Найди́те *глаго́л*.',
+        '',
+        '— Где ёж?',
+        '— До́ма.',
+        '',
+        '| Сло́во | Перево́д |',
+        '| --- | --- |',
+        '| ёж | hedgehog |',
+      ].join('\n'),
+    );
 
     expect(html).toContain('<h2>Урок</h2>');
     expect(html).toContain('<ol start="7">');
@@ -39,15 +41,31 @@ describe('textbook Markdown', () => {
     const local = renderTextbookMarkdown('![**План** & <метка>](img-1.jpeg)');
     expect(local).toContain('Illustration unavailable · План &amp; &lt;метка&gt;');
     expect(local).not.toContain('<img');
-    expect(renderTextbookMarkdown('![](img-2.jpeg)')).toContain('Illustration unavailable · img-2.jpeg');
-    expect(renderTextbookMarkdown('![План](https://example.org/plan.png)'))
-      .toContain('<img src="https://example.org/plan.png" alt="План"');
+    expect(renderTextbookMarkdown('![](img-2.jpeg)')).toContain(
+      'Illustration unavailable · img-2.jpeg',
+    );
+    expect(renderTextbookMarkdown('![План](https://example.org/plan.png)')).toContain(
+      '<img src="https://example.org/plan.png" alt="План"',
+    );
   });
 
   it('treats source HTML as text and renders ordinary Markdown links', () => {
-    const html = renderTextbookMarkdown('<button>Текст</button> [словарь](https://example.org) [файл](file:///book)');
+    const html = renderTextbookMarkdown(
+      '<button>Текст</button> [словарь](https://example.org) [файл](file:///book)',
+    );
     expect(html).toContain('&lt;button&gt;Текст&lt;/button&gt;');
     expect(html).toContain('<a href="https://example.org">словарь</a>');
     expect(html).not.toContain('href="file:');
   });
+});
+
+it('renders only a verified protected local attachment mapping', () => {
+  const html = renderTextbookMarkdown('![Схема](images/diagram.png)', {
+    'images/diagram.png': '/api/source-media/12',
+  });
+  expect(html).toContain('<img src="/api/source-media/12"');
+  expect(html).toContain('loading="lazy"');
+  expect(
+    renderTextbookMarkdown('![x](img.png)', { 'img.png': 'javascript:alert(1)' }),
+  ).not.toContain('<img');
 });

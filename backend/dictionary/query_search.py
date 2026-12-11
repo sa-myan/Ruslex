@@ -13,14 +13,23 @@ from .pronunciation import pronunciations_for, display_lemma
 from .abbreviation_display import display as display_abbreviation
 from .inflections import ids_matching as form_ids_matching
 from .query_helpers import (
-    LEXICON, _page_counts, _sql_placeholders, legacy_rows, paginate,
+    LEXICON,
+    _page_counts,
+    _sql_placeholders,
+    legacy_rows,
+    paginate,
     tags_for_senses,
 )
 from .search_rank import english_quality, folded, score
 
 PAGE_FILTERS = (
-    "book_id", "pdf_page", "printed_page", "pdf_page_min", "pdf_page_max",
-    "printed_page_min", "printed_page_max",
+    "book_id",
+    "pdf_page",
+    "printed_page",
+    "pdf_page_min",
+    "pdf_page_max",
+    "printed_page_min",
+    "printed_page_max",
 )
 
 
@@ -32,9 +41,11 @@ def summaries(words: list, matching: dict | None = None) -> list[dict]:
 
     senses_by_word = defaultdict(list)
     sense_ids = []
-    active_senses = Sense.objects.using(LEXICON).filter(
-        lexeme_id__in=word_ids, active=1
-    ).order_by("id")
+    active_senses = (
+        Sense.objects.using(LEXICON)
+        .filter(lexeme_id__in=word_ids, active=1)
+        .order_by("id")
+    )
     for item in active_senses:
         senses_by_word[item.lexeme_id].append(item)
         sense_ids.append(item.id)
@@ -62,15 +73,19 @@ def summaries(words: list, matching: dict | None = None) -> list[dict]:
             {
                 "id": entry.id,
                 "lemma": entry.lemma,
-                "stressed_lemma": display_abbreviation(entry.lemma, entry.entry_type,
-                                                      display_lemma(entry.lemma, readings.get(entry.id, []))),
+                "stressed_lemma": display_abbreviation(
+                    entry.lemma,
+                    entry.entry_type,
+                    display_lemma(entry.lemma, readings.get(entry.id, [])),
+                ),
                 "pos": entry.pos,
                 "entry_type": entry.entry_type,
                 "aspect": entry.aspect,
                 "animacy": entry.animacy,
                 "human_status": entry.human_status,
                 "page_count": counts.get(entry.id, 0),
-                "gloss_preview": " · ".join(item.meaning for item in senses[:2]) or None,
+                "gloss_preview": " · ".join(item.meaning for item in senses[:2])
+                or None,
                 "tags": [
                     {"id": tag_id, "name": name, "category": category}
                     for tag_id, name, category in sorted(
@@ -96,10 +111,12 @@ def _search_paging(params) -> tuple[int, int]:
 def _search_queryset(params, allow_review: bool):
     """Apply lexical filters and status visibility before optional SQL joins."""
     status = params.get("status", "visible") if allow_review else "visible"
-    if status not in (STATUSES | {"visible", "all"}):
+    if status not in ((STATUSES - {"hidden"}) | {"visible", "all"}):
         raise ValueError("Invalid status")
 
-    queryset = Lexeme.objects.using(LEXICON).all().order_by("id")
+    queryset = (
+        Lexeme.objects.using(LEXICON).exclude(human_status="hidden").order_by("id")
+    )
     if status == "visible":
         queryset = queryset.exclude(human_status="hidden")
     elif status != "all":
@@ -110,7 +127,24 @@ def _search_queryset(params, allow_review: bool):
     if pos:
         if pos not in {code for code, _ in PARTS_OF_SPEECH}:
             raise ValueError("Unknown part of speech")
-        queryset = queryset.filter(pos=pos)
+        if pos in {"NPRO", "ADJF"}:
+            from django.db.models import Q
+
+            pronouns = [
+                r["id"]
+                for r in legacy_rows(
+                    "SELECT DISTINCT l.id FROM lexemes l JOIN senses s ON s.lexeme_id=l.id JOIN sense_tags st ON st.sense_id=s.id JOIN tags t ON t.id=st.tag_id WHERE s.active=1 AND t.name LIKE %s",
+                    ["%pronoun%"],
+                )
+            ]
+            if pos == "NPRO":
+                queryset = queryset.filter(
+                    Q(pos__in=["NPRO", "PRON"]) | Q(id__in=pronouns)
+                )
+            else:
+                queryset = queryset.filter(pos=pos).exclude(id__in=pronouns)
+        else:
+            queryset = queryset.filter(pos=pos)
     if kind:
         if kind not in {"word", "expression", "abbreviation"}:
             raise ValueError("Invalid entry type")
@@ -162,8 +196,14 @@ def _word_ids_for_pages(params) -> set[int] | None:
         except (ValueError, TypeError) as exc:
             raise ValueError("Invalid source page") from exc
 
-        column = "p.book_id" if key == "book_id" else f"p.{key.replace('_min', '').replace('_max', '')}"
-        operator = ">=" if key.endswith("_min") else "<=" if key.endswith("_max") else "="
+        column = (
+            "p.book_id"
+            if key == "book_id"
+            else f"p.{key.replace('_min', '').replace('_max', '')}"
+        )
+        operator = (
+            ">=" if key.endswith("_min") else "<=" if key.endswith("_max") else "="
+        )
         conditions.append(f"{column}{operator}%s")
         arguments.append(number)
 
@@ -188,7 +228,11 @@ def _rank_words(words: list, query: str, english: bool) -> list:
     ):
         matching_senses[item.lexeme_id].append(item)
 
-    exact_forms = form_ids_matching(query, {entry.id for entry in words}) if not english else set()
+    exact_forms = (
+        form_ids_matching(query, {entry.id for entry in words})
+        if not english
+        else set()
+    )
     ranked = []
     for entry in words:
         tier = score(entry.lemma, matching_senses[entry.id], query, english=english)
@@ -196,9 +240,7 @@ def _rank_words(words: list, query: str, english: bool) -> list:
             tier = 1
         if tier is None:
             continue
-        ranked.append(
-            (tier, len(entry.lemma), folded(entry.lemma), entry.id, entry)
-        )
+        ranked.append((tier, len(entry.lemma), folded(entry.lemma), entry.id, entry))
     return [result[-1] for result in sorted(ranked)]
 
 

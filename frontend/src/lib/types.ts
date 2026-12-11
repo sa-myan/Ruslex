@@ -7,6 +7,7 @@ export interface User {
   can_review: boolean;
   can_edit: boolean;
   can_query: boolean;
+  can_operations?: boolean;
   is_staff: boolean;
   registration_open: boolean;
   csrf_token: string;
@@ -77,9 +78,16 @@ export interface Summary {
 }
 
 /** Enough information to select an entry without inventing a full Summary object. */
-export type EntryReference = Pick<Summary, 'id' | 'lemma' | 'pos'> & Partial<Pick<Summary, 'stressed_lemma'>>;
+export type EntryReference = Pick<Summary, 'id' | 'lemma' | 'pos'> &
+  Partial<Pick<Summary, 'stressed_lemma'>>;
 
-export interface Example {
+export interface Origin {
+  origin?: 'ai' | 'human' | 'source' | 'unknown';
+  reviewed?: boolean;
+}
+
+export interface Example extends Origin {
+  pattern_ids?: number[];
   id: number;
   sense_id: number;
   russian: string;
@@ -87,14 +95,14 @@ export interface Example {
   active: number;
 }
 
-export interface Pattern {
+export interface Pattern extends Origin {
   id: number;
   sense_id: number;
   pattern: string;
   active: number;
 }
 
-export interface Sense {
+export interface Sense extends Origin {
   id: number;
   lexeme_id: number;
   meaning: string;
@@ -192,6 +200,9 @@ export interface ParticipleData {
 }
 
 export interface Entry extends Summary {
+  constructions?: { id: number; pattern: string; meaning: string }[];
+  lexical_category?: string;
+  metadata?: { category: string; expansion: string; reading: string };
   participial?: ParticipleData | null;
   pronunciations: Pronunciation[];
   word_forms: WordForm[];
@@ -236,15 +247,22 @@ export interface Stats {
   review_status: Record<string, number>;
 }
 
-export interface Construction {
+export interface Construction extends Origin {
   id: number;
   pattern: string;
   meaning: string;
   grammar: string;
   human_status: Status;
   notes: string;
-  examples: { russian: string; english: string }[];
-  sources: { page_id: number; title: string; edition: string; pdf_page: number; printed_page: number; surface: string }[];
+  examples: ({ russian: string; english: string } & Origin)[];
+  sources: {
+    page_id: number;
+    title: string;
+    edition: string;
+    pdf_page: number;
+    printed_page: number;
+    surface: string;
+  }[];
   expressions: { id: number; lemma: string; evidence: string }[];
 }
 export interface ConstructionReviewNext {
@@ -257,16 +275,27 @@ export interface ConstructionPage extends Page<Construction> {
 }
 
 export interface SenseCleanupItem {
-  sense_id: number; lexeme_id: number;
-  source_lexeme_id: number | null; source_sense_id: number | null;
-  lemma: string; pos: string;
+  sense_id: number;
+  lexeme_id: number;
+  source_lexeme_id: number | null;
+  source_sense_id: number | null;
+  lemma: string;
+  pos: string;
   status: 'pending' | 'deferred' | 'kept' | 'merged' | 'rejected';
-  notes: string; merge_target_id: number | null;
-  suggested_action: string; suggested_target_id: number | null;
-  suggested_reason: string; suggested_model: string;
-  candidate: Sense; existing_senses: Sense[]; mergeable_ids: number[]; sources: Source[];
+  notes: string;
+  merge_target_id: number | null;
+  suggested_action: string;
+  suggested_target_id: number | null;
+  suggested_reason: string;
+  suggested_model: string;
+  candidate: Sense;
+  existing_senses: Sense[];
+  mergeable_ids: number[];
+  sources: Source[];
 }
 export interface SenseCleanupResponse {
-  installed: boolean; item: SenseCleanupItem | null; total: number;
+  installed: boolean;
+  item: SenseCleanupItem | null;
+  total: number;
   counts: Partial<Record<SenseCleanupItem['status'], number>>;
 }

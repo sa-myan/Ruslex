@@ -16,6 +16,7 @@ RUN groupadd -r app && useradd -r -g app app
 COPY backend/requirements.txt /app/backend/requirements.txt
 RUN pip install --no-cache-dir -r /app/backend/requirements.txt
 COPY backend/ /app/backend/
+COPY lexicon_core/ /app/lexicon_core/
 COPY scripts/ /app/scripts/
 COPY tests/ /app/tests/
 COPY --from=frontend /build/backend/frontend_static/ /app/backend/frontend_static/

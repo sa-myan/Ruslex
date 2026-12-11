@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AccessPage from './AccessPage.svelte';
   import { onMount } from 'svelte';
   import { request } from '../lib/http';
   import { errorMessage } from '../lib/errors';
@@ -25,7 +26,7 @@
 <h2 class="text-3xl font-bold mb-6">Books</h2>
 
 {#if !$user?.can_review}
-  <p class="alert">Sign in with review permission to read textbooks.</p>
+  <AccessPage path="/books" />
 {:else if busy}
   <div class="loading loading-spinner" aria-label="Loading books"></div>
 {:else if error}
@@ -38,7 +39,10 @@
       <a class="surface p-5 block hover:border-primary" href={`/books/${book.id}`}>
         <h3 lang="ru" class="text-lg font-semibold">{book.title}</h3>
         {#if book.edition}<p class="text-sm opacity-70 mt-1">{book.edition}</p>{/if}
-        <p class="text-sm opacity-65 mt-3">{book.page_count} {book.page_count === 1 ? 'page' : 'pages'}</p>
+        <p class="text-sm opacity-65 mt-3">
+          {book.page_count}
+          {book.page_count === 1 ? 'page' : 'pages'}
+        </p>
       </a>
     {/each}
   </div>

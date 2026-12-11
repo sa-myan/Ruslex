@@ -5,6 +5,7 @@ logical SQLite backup of the live dictionary; existing records cannot be edited.
 The entire live database must still match that baseline at promotion time.
 A full online backup precedes each promotion, and all inserts are transactional.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -20,9 +21,27 @@ from .relation_schema import canonical_sql
 
 # Parent rows before children; SQLite FK checks remain ON during insertion.
 TABLE_ORDER = (
-    "books", "pages", "surface_pages", "reviews", "lexemes", "senses",
-    "tags", "patterns", "examples", "sense_tags", "lexeme_pages",
-    "external_links", "expression_components", "lexeme_relations", "settings",
+    "books",
+    "pages",
+    "surface_pages",
+    "reviews",
+    "lexemes",
+    "senses",
+    "tags",
+    "patterns",
+    "examples",
+    "sense_tags",
+    "lexeme_pages",
+    "external_links",
+    "expression_components",
+    "lexeme_relations",
+    "settings",
+    "content_origins",
+    "lexeme_metadata",
+    "example_patterns",
+    "lexeme_redirects",
+    "quality_issues",
+    "source_media",
 )
 
 # The existing app controls these settings, so AI imports cannot add them.
@@ -40,15 +59,31 @@ def _integrity(db):
 def _schema(db) -> dict:
     result = {}
     for name in TABLE_ORDER:
-        sql = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()[0]
-        result[name] = canonical_sql(sql) if name == 'lexeme_relations' else sql
+        found = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (name,)
+        ).fetchone()
+        if found is None:
+            if name in {
+                "content_origins",
+                "lexeme_metadata",
+                "example_patterns",
+                "lexeme_redirects",
+                "quality_issues",
+                "source_media",
+            }:
+                continue
+            raise ValueError(f"Missing required table: {name}")
+        sql = found[0]
+        result[name] = canonical_sql(sql) if name == "lexeme_relations" else sql
     return result
 
 
 def _table(db, name: str):
     fields = db.execute(f"PRAGMA table_info({name})").fetchall()
     columns = [field[1] for field in fields]
-    keys = [field[1] for field in sorted(fields, key=lambda field: field[5]) if field[5]]
+    keys = [
+        field[1] for field in sorted(fields, key=lambda field: field[5]) if field[5]
+    ]
     if not keys:
         raise ValueError(f"Table has no primary key: {name}")
     rows = {}
@@ -63,9 +98,11 @@ def _table(db, name: str):
 
 def _compare(baseline, candidate):
     if _schema(baseline) != _schema(candidate):
-        raise ValueError("Dictionary schema changed; use a dedicated migration, not promotion")
+        raise ValueError(
+            "Dictionary schema changed; use a dedicated migration, not promotion"
+        )
     changes = {}
-    for name in TABLE_ORDER:
+    for name in _schema(baseline):
         columns, old_rows = _table(baseline, name)
         other_columns, new_rows = _table(candidate, name)
         if columns != other_columns:
@@ -74,7 +111,9 @@ def _compare(baseline, candidate):
             if identity not in new_rows:
                 raise ValueError(f"Candidate deleted {name} record {identity}")
             if new_rows[identity] != previous:
-                raise ValueError(f"Candidate modified existing {name} record {identity}")
+                raise ValueError(
+                    f"Candidate modified existing {name} record {identity}"
+                )
         additions = {key: row for key, row in new_rows.items() if key not in old_rows}
         if additions and name in NO_NEW_ROWS:
             raise ValueError(f"Candidate cannot introduce {name} records")
@@ -85,7 +124,7 @@ def _compare(baseline, candidate):
 def _live_matches_baseline(baseline, live):
     if _schema(baseline) != _schema(live):
         raise ValueError("Live schema differs from workspace baseline")
-    for name in TABLE_ORDER:
+    for name in _schema(baseline):
         _, before = _table(baseline, name)
         _, now = _table(live, name)
         if before != now:
@@ -97,7 +136,11 @@ def _live_matches_baseline(baseline, live):
 
 def workspace_paths(workspace: Path) -> tuple[Path, Path]:
     root = workspace.resolve()
-    base, candidate, manifest = root / "baseline.db", root / "candidate.db", root / "manifest.json"
+    base, candidate, manifest = (
+        root / "baseline.db",
+        root / "candidate.db",
+        root / "manifest.json",
+    )
     if not base.is_file() or not candidate.is_file() or not manifest.is_file():
         raise RuntimeError("Workspace is incomplete. Run 'workspace' first")
     record = json.loads(manifest.read_text(encoding="utf-8"))
@@ -135,6 +178,15 @@ def plan(live: Path, workspace: Path) -> dict:
         _integrity(base)
         _integrity(proposed)
         changes = _compare(base, proposed)
+        pending_evidence = (
+            proposed.execute("SELECT COUNT(*) FROM _rx_evidence_candidates").fetchone()[
+                0
+            ]
+            if proposed.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='_rx_evidence_candidates'"
+            ).fetchone()
+            else 0
+        )
         summary = {name: len(rows) for name, (_, rows) in changes.items() if rows}
         with read_database(live) as production:
             _integrity(production)
@@ -146,11 +198,16 @@ def plan(live: Path, workspace: Path) -> dict:
         status = record[4]
         if status in statuses:
             statuses[status] += 1
-    return {"workspace": str(workspace), "live_matches_baseline": True,
-            "append_only": True, "new_rows": summary,
-            "pending_form_reviews": statuses["pending"],
-            "uncertain_form_reviews": statuses["needs_review"],
-            "total_new_rows": sum(summary.values())}
+    return {
+        "workspace": str(workspace),
+        "live_matches_baseline": True,
+        "append_only": True,
+        "new_rows": summary,
+        "pending_form_reviews": statuses["pending"],
+        "unvalidated_source_links": pending_evidence,
+        "uncertain_form_reviews": statuses["needs_review"],
+        "total_new_rows": sum(summary.values()),
+    }
 
 
 def promote(live: Path, workspace: Path, backups: Path, *, confirmed=False) -> dict:
@@ -159,6 +216,10 @@ def promote(live: Path, workspace: Path, backups: Path, *, confirmed=False) -> d
     baseline_path, candidate_path = workspace_paths(workspace)
     # Validate before creating a backup, then repeat under write lock.
     preview = plan(live, workspace)
+    if preview["unvalidated_source_links"]:
+        raise RuntimeError(
+            "Unvalidated textbook evidence remains; finish book-run before promotion"
+        )
     if preview["pending_form_reviews"]:
         raise RuntimeError(
             f"{preview['pending_form_reviews']} newly imported OCR forms are still pending AI/human review. "
@@ -172,12 +233,16 @@ def promote(live: Path, workspace: Path, backups: Path, *, confirmed=False) -> d
     snapshot(live, backup_path)
     backup_path.chmod(0o600)
     try:
-        with read_database(baseline_path) as baseline, read_database(candidate_path) as candidate:
+        with read_database(baseline_path) as baseline, read_database(
+            candidate_path
+        ) as candidate:
             with write_database(live) as production:
                 production.execute("BEGIN IMMEDIATE")
                 _live_matches_baseline(baseline, production)
                 changes = _compare(baseline, candidate)
                 for name in TABLE_ORDER:
+                    if name not in changes:
+                        continue
                     columns, rows = changes[name]
                     if not rows:
                         continue
@@ -187,7 +252,9 @@ def promote(live: Path, workspace: Path, backups: Path, *, confirmed=False) -> d
                     production.executemany(sql, rows.values())
                 new_ids = {identity[0] for identity in changes["lexemes"][1]}
                 automatic_stress = backfill_new_lexemes(
-                    production, Path("/reference/openrussian.db"), new_ids,
+                    production,
+                    Path("/reference/openrussian.db"),
+                    new_ids,
                 )
                 automatic_forms = for_new_lexemes(production, new_ids)
                 _integrity(production)
@@ -195,10 +262,13 @@ def promote(live: Path, workspace: Path, backups: Path, *, confirmed=False) -> d
     except Exception:
         # Backups are retained; SQLite rolls back the entire transaction.
         raise
-    result = {**preview, "promoted": True,
-              "automatically_added_headword_pronunciations": automatic_stress,
-              "automatically_generated_word_forms": automatic_forms,
-              "pre_promotion_backup": str(backup_path),
-              "completed_utc": datetime.now(timezone.utc).isoformat()}
+    result = {
+        **preview,
+        "promoted": True,
+        "automatically_added_headword_pronunciations": automatic_stress,
+        "automatically_generated_word_forms": automatic_forms,
+        "pre_promotion_backup": str(backup_path),
+        "completed_utc": datetime.now(timezone.utc).isoformat(),
+    }
     atomic_json(workspace / "promotion.json", result)
     return result

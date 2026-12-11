@@ -9,15 +9,23 @@
 
   onMount(() => {
     void request<Stats>('/api/stats')
-      .then((data) => { stats = data; })
-      .catch((err) => { error = errorMessage(err); });
+      .then((data) => {
+        stats = data;
+      })
+      .catch((err) => {
+        error = errorMessage(err);
+      });
   });
 </script>
 
 <svelte:head><title>Statistics | Ruslex</title></svelte:head>
 
-<p class="kicker">Overview</p>
+<p class="kicker">Active dictionary</p>
 <h2 class="text-3xl font-bold mt-2 mb-6">Statistics</h2>
+<p class="mb-4 text-sm opacity-70">
+  Active records only. Review states describe vocabulary decisions, not proof that every example or
+  meaning has been checked.
+</p>
 {#if error}<div class="alert alert-error" role="alert">{error}</div>{/if}
 {#if stats}
   <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -33,7 +41,13 @@
       <h3 class="font-bold mb-3">Active entry categories</h3>
       {#each Object.entries(stats.entry_types ?? {}) as [type, count]}
         <p class="py-2 flex justify-between border-b border-base-300">
-          <span>{type === 'abbreviation' ? 'Abbreviations' : type === 'expression' ? 'Expressions' : 'Words'}</span>
+          <span
+            >{type === 'abbreviation'
+              ? 'Abbreviations'
+              : type === 'expression'
+                ? 'Expressions'
+                : 'Words'}</span
+          >
           <strong>{count.toLocaleString()}</strong>
         </p>
       {/each}
@@ -41,13 +55,17 @@
     <section class="surface p-5">
       <h3 class="font-bold mb-3">Entry review statuses</h3>
       {#each Object.entries(stats.word_status) as [status, count]}
-        <p class="py-2 flex justify-between border-b border-base-300"><span>{status}</span><strong>{count}</strong></p>
+        <p class="py-2 flex justify-between border-b border-base-300">
+          <span>{status}</span><strong>{count}</strong>
+        </p>
       {/each}
     </section>
     <section class="surface p-5">
       <h3 class="font-bold mb-3">OCR review statuses</h3>
       {#each Object.entries(stats.review_status) as [status, count]}
-        <p class="py-2 flex justify-between border-b border-base-300"><span>{status}</span><strong>{count}</strong></p>
+        <p class="py-2 flex justify-between border-b border-base-300">
+          <span>{status}</span><strong>{count}</strong>
+        </p>
       {/each}
     </section>
   </div>

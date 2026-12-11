@@ -4,11 +4,13 @@ Only choices present in the stored morphological analyses can be admitted.
 Uncertain forms remain source-backed review records; this endpoint never
 accepts invented headwords or overwrites existing lexeme content.
 """
+
 from __future__ import annotations
 
 import json
 
 from django.db import connections, transaction
+from lexicon_core import repair
 
 from .query_helpers import LEXICON, legacy_rows
 from .services import BadRequest
@@ -16,9 +18,12 @@ from .validation import identity
 
 
 def counts() -> dict:
-    return {row["status"]: row["n"] for row in legacy_rows(
-        "SELECT status, COUNT(*) AS n FROM reviews GROUP BY status"
-    )}
+    return {
+        row["status"]: row["n"]
+        for row in legacy_rows(
+            "SELECT status, COUNT(*) AS n FROM reviews GROUP BY status"
+        )
+    }
 
 
 def next_review(queue: str = "pending", after: int = 0) -> dict:
@@ -36,8 +41,7 @@ def next_review(queue: str = "pending", after: int = 0) -> dict:
         "FROM reviews r JOIN books b ON b.id=r.book_id "
         f"WHERE r.status IN ({slots})"
     )
-    rows = legacy_rows(sql + " AND r.id>%s ORDER BY r.id LIMIT 1",
-                       [*statuses, after])
+    rows = legacy_rows(sql + " AND r.id>%s ORDER BY r.id LIMIT 1", [*statuses, after])
     # Cursor wrap is intentional so skipping can cycle through proposals.
     if not rows:
         rows = legacy_rows(sql + " ORDER BY r.id LIMIT 1", list(statuses))
@@ -54,13 +58,19 @@ def next_review(queue: str = "pending", after: int = 0) -> dict:
         item["evidence"] = pages
         del item["book_id"]
     totals = counts()
-    return {"item": item, "counts": totals,
-            "total": sum(totals.get(status, 0) for status in statuses)}
+    return {
+        "item": item,
+        "counts": totals,
+        "total": sum(totals.get(status, 0) for status in statuses),
+    }
 
 
 def _selected_identity(analyses: object, index: object) -> dict:
-    if (type(index) is not int or not isinstance(analyses, list)
-            or not 0 <= index < len(analyses)):
+    if (
+        type(index) is not int
+        or not isinstance(analyses, list)
+        or not 0 <= index < len(analyses)
+    ):
         raise BadRequest("Choose one of the recorded analyses")
     choice = analyses[index]
     if not isinstance(choice, dict):
@@ -69,10 +79,13 @@ def _selected_identity(analyses: object, index: object) -> dict:
     if pos in {"PRTF", "PRTS", "GRND"}:
         raise BadRequest("Participles and gerunds must be reviewed as verb forms")
     try:
-        proposed = identity({
-            "lemma": choice["lemma"], "pos": pos,
-            "entry_type": choice.get("entry_type", "word"),
-        })
+        proposed = identity(
+            {
+                "lemma": choice["lemma"],
+                "pos": pos,
+                "entry_type": choice.get("entry_type", "word"),
+            }
+        )
     except (ValueError, KeyError, TypeError) as exc:
         raise BadRequest("Selected analysis cannot create a canonical lexeme") from exc
     # A canonical headword may not be a standalone short/participle form
@@ -81,8 +94,13 @@ def _selected_identity(analyses: object, index: object) -> dict:
 
 
 @transaction.atomic(using=LEXICON)
-def decide(review_id: int, action: object, analysis_index: object = None,
-           note: object = "", manual_identity: object = None) -> dict:
+def decide(
+    review_id: int,
+    action: object,
+    analysis_index: object = None,
+    note: object = "",
+    manual_identity: object = None,
+) -> dict:
     if type(review_id) is not int or review_id < 1:
         raise BadRequest("Invalid OCR review ID")
     if action not in {"admit", "exclude"}:
@@ -92,7 +110,8 @@ def decide(review_id: int, action: object, analysis_index: object = None,
     with connections[LEXICON].cursor() as cur:
         cur.execute(
             """SELECT book_id,surface,analyses_json,status,reason
-               FROM reviews WHERE id=%s""", [review_id]
+               FROM reviews WHERE id=%s""",
+            [review_id],
         )
         record = cur.fetchone()
         if not record:
@@ -106,7 +125,9 @@ def decide(review_id: int, action: object, analysis_index: object = None,
                 if analysis_index is not None or not isinstance(manual_identity, dict):
                     raise BadRequest("Select one identity source")
                 if set(manual_identity) != {"lemma", "pos", "entry_type"}:
-                    raise BadRequest("Manual identity requires lemma, POS and entry type")
+                    raise BadRequest(
+                        "Manual identity requires lemma, POS and entry type"
+                    )
                 if manual_identity["pos"] in {"PRTF", "PRTS", "GRND"}:
                     raise BadRequest("Use canonical verb identity for participles")
                 try:
@@ -119,6 +140,12 @@ def decide(review_id: int, action: object, analysis_index: object = None,
                 except (TypeError, ValueError) as exc:
                     raise BadRequest("Invalid stored morphological analyses") from exc
                 chosen = _selected_identity(analyses, analysis_index)
+            conn = connections[LEXICON]
+            conn.ensure_connection()
+            if repair.suppressed(conn.connection, chosen["lemma"], chosen["pos"]):
+                raise BadRequest(
+                    "This identity was deleted; restore it through Undo first"
+                )
             cur.execute(
                 """SELECT id,entry_type,human_status FROM lexemes
                    WHERE lemma=%s AND pos=%s""",
@@ -146,8 +173,13 @@ def decide(review_id: int, action: object, analysis_index: object = None,
             if not sources:
                 raise BadRequest("OCR form has no matching textbook evidence")
             for page_id, context, frequency in sources:
+                table = (
+                    "_rx_evidence_candidates"
+                    if repair.installed(conn.connection)
+                    else "lexeme_pages"
+                )
                 cur.execute(
-                    """INSERT OR IGNORE INTO lexeme_pages
+                    f"""INSERT OR IGNORE INTO {table}
                        (lexeme_id,page_id,surface,context,count)
                        VALUES(%s,%s,%s,%s,%s)""",
                     [lexeme_id, page_id, surface, context, frequency],
@@ -155,13 +187,21 @@ def decide(review_id: int, action: object, analysis_index: object = None,
         outcome = "admitted" if action == "admit" else "excluded"
         details = f"Manual {action}" + (f": {note.strip()}" if note.strip() else "")
         new_reason = (str(reason or "")[:800] + "\n" + details)[:1200]
-        entries = ([chosen["lemma"], chosen["pos"], chosen["entry_type"]]
-                   if chosen else None)
+        entries = (
+            [chosen["lemma"], chosen["pos"], chosen["entry_type"]] if chosen else None
+        )
         cur.execute(
             """UPDATE reviews SET status=%s,entries_json=%s,reason=%s,
                       updated_at=CURRENT_TIMESTAMP WHERE id=%s""",
-            [outcome, json.dumps([entries], ensure_ascii=False) if entries else "[]",
-             new_reason, review_id],
+            [
+                outcome,
+                json.dumps([entries], ensure_ascii=False) if entries else "[]",
+                new_reason,
+                review_id,
+            ],
         )
-    return {"id": review_id, "status": outcome,
-            "lexeme_id": lexeme_id if chosen else None}
+    return {
+        "id": review_id,
+        "status": outcome,
+        "lexeme_id": lexeme_id if chosen else None,
+    }

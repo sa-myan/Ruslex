@@ -47,6 +47,7 @@ services:
       - "${DATA_ROOT}/reference:/reference:ro"
       - "${DATA_ROOT}/lexicon:/live"
       - "${DATA_ROOT}/backups:/backups"
+      - "${DATA_ROOT}/source-media:/media"
 
   state-init:
     # Run only when OpenCode state needs initialization or repair.
@@ -68,8 +69,8 @@ services:
       - |
         set -eu
         umask 077
-        mkdir -p /processing/state/config /processing/state/data /processing/state/cache
-        chown "${PUID}:${PGID}" /processing
+        mkdir -p /processing/status /processing/state/config /processing/state/data /processing/state/cache
+        chown "${PUID}:${PGID}" /processing /processing/status
         chmod 750 /processing
         chown -R "${PUID}:${PGID}" /processing/state
         chmod 700 /processing/state /processing/state/config /processing/state/data /processing/state/cache
