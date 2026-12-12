@@ -257,7 +257,15 @@ def run(check, json_request, anonymous, reviewer, editor, connections):
         "Generic relationship approval has guarded Undo",
     )
 
-    # A deferred-only queue must agree with its inbox count and wrap cursors.
+    # This runner also copies real dictionaries, which may already have
+    # deferred work. Measure that baseline and address our own new fixtures
+    # explicitly; never assume five fixtures are the whole queue.
+    previous = editor.get("/api/relationship-review/next?queue=deferred").json()
+    previous_total = previous["total"]
+    previous_first = previous["item"]["id"] if previous["item"] else None
+    previous_max = sql.execute(
+        "SELECT COALESCE(MAX(id),0) FROM relationship_review_items"
+    ).fetchone()[0]
     deferred_ids = []
     for index in range(5):
         deferred_ids.append(
@@ -272,17 +280,26 @@ def run(check, json_request, anonymous, reviewer, editor, connections):
             ).lastrowid
         )
     deferred = editor.get(
-        "/api/relationship-review/next?queue=deferred&after=999999999"
+        f"/api/relationship-review/next?queue=deferred&after={previous_max}"
     )
     check(
         deferred.status_code == 200,
         "A malformed legacy snapshot does not block the deferred queue",
     )
     check(
-        deferred.json()["total"] == 5
+        deferred.json()["total"] == previous_total + 5
         and deferred.json()["item"]["id"] == deferred_ids[0]
         and deferred.json()["item"]["stale"],
-        "Deferred-only relationship queue wraps its saved cursor and exposes the first stale item",
+        "Deferred relationship queue preserves existing work and exposes the new stale fixture",
+    )
+    wrapped = editor.get(
+        f"/api/relationship-review/next?queue=deferred&after={deferred_ids[-1]}"
+    )
+    check(
+        wrapped.status_code == 200
+        and wrapped.json()["item"]["id"]
+        == (previous_first if previous_first is not None else deferred_ids[0]),
+        "Deferred relationship cursor wraps to the first available proposal, including existing work",
     )
     inbox = editor.get("/api/review/inbox").json()
     category = next(row for row in inbox["categories"] if row["id"] == "relationships")
@@ -299,6 +316,6 @@ def run(check, json_request, anonymous, reviewer, editor, connections):
     check(
         decision.status_code == 200
         and editor.get("/api/relationship-review/next?queue=deferred").json()["total"]
-        == 4,
+        == previous_total + 4,
         "A stale deferred proposal remains rejectable and the queue advances",
     )
