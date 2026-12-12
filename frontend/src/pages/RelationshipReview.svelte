@@ -299,18 +299,21 @@
       {#if item.source_pages.length}
         <div>
           <h4 class="font-semibold mb-2">Textbook evidence</h4>
-          {#each item.source_pages as page (page.page_id + ':' + page.lexeme_id)}
+          <!-- A word can have multiple attested forms on the same textbook page. -->
+          {#each item.source_pages as page (JSON.stringify( [page.page_id, page.lexeme_id, page.surface ?? page.context] ))}
             <div class="border-t border-base-300 py-2">
               <small class="opacity-65"
                 >{page.lemma} · {page.title} · PDF {page.pdf_page} · printed {page.printed_page}</small
               >
               <a
                 class="link link-primary text-xs ml-2"
-                href={`/textbook-page/${page.page_id}`}
+                href={evidenceHref(page.page_id, page.lexeme_id, page.surface ?? page.lemma)}
                 target="_blank"
                 rel="noopener noreferrer">Full page ↗</a
               >
-              <p class="russian text-sm mt-1">{page.context}</p>
+              <p class="russian text-sm mt-1">
+                <EvidenceText text={page.context} surface={page.surface ?? page.lemma} />
+              </p>
             </div>
           {/each}
         </div>

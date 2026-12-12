@@ -157,3 +157,54 @@ it('ignores a late Pending response after switching to Deferred', async () => {
   flushSync();
   expect(document.body.textContent).toContain('Synthetic deferred proposal');
 });
+
+it.each([false, true])(
+  'renders distinct forms of the same word on one source page (paronyms=%s)',
+  async (paronyms) => {
+    sessionStorage.setItem(`ruslex:visitor:rel-queue:${paronyms}`, JSON.stringify('deferred'));
+    const source = {
+      page_id: 42,
+      pdf_page: 7,
+      printed_page: 5,
+      title: 'Synthetic textbook',
+      lexeme_id: 1,
+      lemma: 'читать',
+    };
+    requestMock.mockResolvedValue({
+      installed: true,
+      counts: { approved: 36, deferred: 5, rejected: 5 },
+      total: 5,
+      item: {
+        ...item,
+        stale: false,
+        confidence: '',
+        source_sense_id: 11,
+        target_sense_id: 12,
+        source_pages: [
+          { ...source, surface: 'читаю', context: 'Я читаю первую книгу.' },
+          { ...source, surface: 'читал', context: 'Вчера я читал другую книгу.' },
+        ],
+      },
+    });
+    component = mount(RelationshipReview, { target: document.body, props: { paronyms } });
+    flushSync();
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain('5 items');
+      expect(document.body.textContent).toContain('Я читаю первую книгу.');
+      expect(document.body.textContent).toContain('Вчера я читал другую книгу.');
+      expect(document.querySelectorAll('[aria-label="Review actions"] button')).toHaveLength(4);
+      expect(document.querySelectorAll('mark')).toHaveLength(2);
+      const sourceLinks = [...document.querySelectorAll('a')].filter((link) =>
+        link.textContent?.includes('Full page'),
+      );
+      expect(sourceLinks).toHaveLength(2);
+      expect(sourceLinks.map((link) => new URL(link.href).searchParams.get('surface'))).toEqual([
+        'читаю',
+        'читал',
+      ]);
+      expect(sourceLinks.every((link) => new URL(link.href).searchParams.get('word') === '1')).toBe(
+        true,
+      );
+    });
+  },
+);
