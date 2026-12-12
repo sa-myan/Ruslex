@@ -61,18 +61,49 @@
   let notice = $state('');
   let busy = $state(false);
   let seq = 0;
+  let loadingRequest: AbortController | null = null;
   $effect(() => {
     if (result?.item) writeState(`rel-note:${paronyms}:${result.item.id}`, note);
   });
   onMount(() => {
     void load();
+    return () => {
+      seq++;
+      loadingRequest?.abort();
+    };
   });
   async function load(): Promise<void> {
     const now = ++seq;
+    loadingRequest?.abort();
+    const controller = new AbortController();
+    loadingRequest = controller;
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 30000);
     busy = true;
     error = '';
     try {
-      const res = await request<Result>(`${endpoint}/next?queue=${queue}&after=${after}`);
+      const res = await request<Result>(`${endpoint}/next?queue=${queue}&after=${after}`, {
+        signal: controller.signal,
+      });
+      if (
+        !res ||
+        typeof res !== 'object' ||
+        typeof res.installed !== 'boolean' ||
+        !Number.isInteger(res.total) ||
+        res.total < 0 ||
+        (res.item !== null &&
+          (!res.item || !Number.isInteger(res.item.id) || !Array.isArray(res.item.source_pages)))
+      )
+        throw new Error(
+          'The review service returned an unexpected response. Reload the page or retry.',
+        );
+      if (res.total > 0 && !res.item)
+        throw new Error(
+          `This queue reports ${res.total} proposals, but they could not be loaded. Please retry.`,
+        );
       if (seq === now) {
         result = res;
         note = readState(`rel-note:${paronyms}:${res.item?.id}`, res.item?.notes ?? '');
@@ -80,9 +111,16 @@
         writeState(`rel-queue:${paronyms}`, queue);
       }
     } catch (err) {
-      if (now === seq) error = errorMessage(err);
+      if (now === seq)
+        error = timedOut
+          ? 'Loading took too long. Check your connection and retry.'
+          : errorMessage(err);
     } finally {
-      if (now === seq) busy = false;
+      clearTimeout(timeout);
+      if (now === seq) {
+        loadingRequest = null;
+        busy = false;
+      }
     }
   }
   async function decide(action: 'approve' | 'reject' | 'defer' | 'undo'): Promise<void> {
@@ -159,9 +197,14 @@
     </label>
     <span class="badge badge-outline">{result?.total ?? '—'} items</span>
   </div>
-  {#if error}<p class="text-error my-3" role="alert">{error}</p>{/if}
+  {#if error}
+    <p class="text-error my-3" role="alert">{error}</p>
+    <button class="btn btn-outline btn-sm" disabled={busy} onclick={() => load()}>Retry</button>
+  {/if}
   {#if notice}<p class="text-success my-3" role="status">{notice}</p>{/if}
-  {#if busy}<span class="loading loading-spinner" aria-label="Loading"></span>{/if}
+  {#if busy}<p class="mt-4" role="status">
+      <span class="loading loading-spinner loading-sm" aria-hidden="true"></span> Loading {queue} proposals…
+    </p>{/if}
   {#if result && !result.installed}
     <p class="mt-4">No {paronyms ? 'paronym' : 'relationship'} proposals have been staged yet.</p>
   {:else if result?.item}

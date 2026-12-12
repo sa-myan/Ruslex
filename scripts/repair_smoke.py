@@ -256,3 +256,49 @@ def run(check, json_request, anonymous, reviewer, editor, connections):
         json_request(editor, "patch", path, {"action": "undo"}).status_code == 200,
         "Generic relationship approval has guarded Undo",
     )
+
+    # A deferred-only queue must agree with its inbox count and wrap cursors.
+    deferred_ids = []
+    for index in range(5):
+        deferred_ids.append(
+            sql.execute(
+                "INSERT INTO relationship_review_items(proposal_key,book_id,source_lexeme_id,target_lexeme_id,relation_type,reason,review_status,created_at,source_snapshot) VALUES(?,1,?,?,'related','Deferred fixture','deferred',datetime('now'),?)",
+                (
+                    f"deferred-regression-{index}",
+                    wid,
+                    peer,
+                    "{broken snapshot" if index == 0 else snapshot,
+                ),
+            ).lastrowid
+        )
+    deferred = editor.get(
+        "/api/relationship-review/next?queue=deferred&after=999999999"
+    )
+    check(
+        deferred.status_code == 200,
+        "A malformed legacy snapshot does not block the deferred queue",
+    )
+    check(
+        deferred.json()["total"] == 5
+        and deferred.json()["item"]["id"] == deferred_ids[0]
+        and deferred.json()["item"]["stale"],
+        "Deferred-only relationship queue wraps its saved cursor and exposes the first stale item",
+    )
+    inbox = editor.get("/api/review/inbox").json()
+    category = next(row for row in inbox["categories"] if row["id"] == "relationships")
+    check(
+        category["deferred"] == deferred.json()["total"],
+        "Relationship inbox and deferred queue use the same count",
+    )
+    decision = json_request(
+        editor,
+        "patch",
+        f"/api/relationship-review/{deferred_ids[0]}/decision",
+        {"action": "reject"},
+    )
+    check(
+        decision.status_code == 200
+        and editor.get("/api/relationship-review/next?queue=deferred").json()["total"]
+        == 4,
+        "A stale deferred proposal remains rejectable and the queue advances",
+    )

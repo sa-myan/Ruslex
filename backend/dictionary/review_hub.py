@@ -91,11 +91,8 @@ def summary(*, can_review: bool, can_edit: bool) -> dict:
             "available": _has("sense_cleanup_items"),
         })
         if _has("relationship_review_items"):
-            counts = {row["review_status"]: row["n"] for row in legacy_rows(
-                """SELECT review_status,COUNT(*) n FROM relationship_review_items
-                   WHERE review_status IN ('pending','deferred')
-                   GROUP BY review_status"""
-            )}
+            from .relationship_review import counts as relationship_counts
+            counts = relationship_counts()
         else:
             counts = {}
         categories.append({

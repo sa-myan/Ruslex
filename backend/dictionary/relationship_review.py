@@ -13,6 +13,14 @@ from django.db import connections, transaction
 from .query_helpers import LEXICON, legacy_rows
 from .services import BadRequest
 
+REVIEWABLE = """FROM relationship_review_items r
+    JOIN lexemes s ON s.id=r.source_lexeme_id
+    JOIN lexemes t ON t.id=r.target_lexeme_id
+    LEFT JOIN senses ss ON ss.id=r.source_sense_id
+    LEFT JOIN senses ts ON ts.id=r.target_sense_id
+    JOIN books b ON b.id=r.book_id
+    WHERE s.human_status!='hidden' AND t.human_status!='hidden' """
+
 
 def installed() -> bool:
     with connections[LEXICON].cursor() as cur:
@@ -29,7 +37,9 @@ def counts() -> dict[str, int]:
     return {
         row["review_status"]: row["n"]
         for row in legacy_rows(
-            "SELECT review_status,COUNT(*) AS n FROM relationship_review_items GROUP BY review_status"
+            "SELECT r.review_status,COUNT(*) AS n "
+            + REVIEWABLE
+            + " GROUP BY r.review_status"
         )
     }
 
@@ -54,13 +64,8 @@ def next_review(queue: str = "pending", after: int = 0) -> dict:
         "s.lemma AS source_lemma,t.lemma AS target_lemma,"
         "ss.meaning AS source_meaning,ts.meaning AS target_meaning,"
         "b.title AS book_title,b.edition AS book_edition "
-        "FROM relationship_review_items r "
-        "JOIN lexemes s ON s.id=r.source_lexeme_id "
-        "JOIN lexemes t ON t.id=r.target_lexeme_id "
-        "LEFT JOIN senses ss ON ss.id=r.source_sense_id "
-        "LEFT JOIN senses ts ON ts.id=r.target_sense_id "
-        "JOIN books b ON b.id=r.book_id "
-        f"WHERE r.review_status IN ({placeholders})"
+        + REVIEWABLE
+        + f" AND r.review_status IN ({placeholders})"
     )
     rows = legacy_rows(sql + " AND r.id>%s ORDER BY r.id LIMIT 1", [*valid, after])
     if not rows:
@@ -70,7 +75,11 @@ def next_review(queue: str = "pending", after: int = 0) -> dict:
         conn = connections[LEXICON]
         conn.ensure_connection()
         saved = item.pop("source_snapshot")
-        item["stale"] = not saved or json.loads(saved) != repair.pair_evidence(
+        try:
+            snapshot = json.loads(saved) if saved else None
+        except (ValueError, TypeError):
+            snapshot = None
+        item["stale"] = snapshot != repair.pair_evidence(
             conn.connection, item["source_lexeme_id"], item["target_lexeme_id"]
         )
         item["source_pages"] = legacy_rows(
