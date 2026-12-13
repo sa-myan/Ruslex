@@ -1,6 +1,6 @@
 <script lang="ts">
   import EvidenceText from '../components/EvidenceText.svelte';
-  import { evidenceHref } from '../lib/evidence';
+  import { reviewEvidenceHref } from '../lib/evidence';
   import { readState, writeState } from '../lib/pageState';
   import { onMount } from 'svelte';
   import { request, mutate } from '../lib/http';
@@ -185,7 +185,7 @@
             PDF {source.pdf_page} · Printed {source.printed_page} ·
             <a
               class="link link-primary"
-              href={`/textbook-page/${source.page_id}`}
+              href={reviewEvidenceHref(source.page_id, 'ocr', item.id, item.surface)}
               target="_blank"
               rel="noopener noreferrer">Full page ↗</a
             >

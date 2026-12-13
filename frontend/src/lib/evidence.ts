@@ -2,14 +2,24 @@ export function foldEvidence(value: string): string {
   return value
     .normalize('NFC')
     .replace(/[\u0301\u0300]/g, '')
+    .replace(/\s+/g, ' ')
     .toLocaleLowerCase('ru');
 }
 export function evidenceHref(pageId: number, wordId: number, surface = ''): string {
   return `/textbook-page/${pageId}?${new URLSearchParams({ word: String(wordId), surface })}`;
 }
+export function reviewEvidenceHref(
+  pageId: number,
+  kind: 'ocr' | 'construction',
+  reviewId: number,
+  surface: string,
+): string {
+  const key = kind === 'ocr' ? 'ocr_review' : 'construction';
+  return `/textbook-page/${pageId}?${new URLSearchParams({ [key]: String(reviewId), surface })}`;
+}
 export function evidenceSegments(text: string, surface: string): { text: string; hit: boolean }[] {
   if (!surface) return [{ text, hit: false }];
-  const target = foldEvidence(surface);
+  const target = foldEvidence(surface).trim();
   const positions: number[] = [];
   // Map normalized positions to original character boundaries, retaining accents.
   let normalized = '';
@@ -19,6 +29,7 @@ export function evidenceSegments(text: string, surface: string): { text: string;
     while (i < text.length && /[\u0301\u0300]/.test(text[i])) char += text[i++];
     const value = foldEvidence(char);
     for (const c of value) {
+      if (c === ' ' && normalized.endsWith(' ')) continue;
       normalized += c;
       positions.push(start);
     }

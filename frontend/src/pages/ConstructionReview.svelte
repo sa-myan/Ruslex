@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EvidenceText from '../components/EvidenceText.svelte';
+  import { reviewEvidenceHref } from '../lib/evidence';
   import { readState, writeState } from '../lib/pageState';
   import { onMount } from 'svelte';
   import { request, mutate } from '../lib/http';
@@ -182,11 +184,13 @@
               >
               <a
                 class="link link-primary text-xs ml-2"
-                href={`/textbook-page/${source.page_id}`}
+                href={reviewEvidenceHref(source.page_id, 'construction', item.id, source.surface)}
                 target="_blank"
                 rel="noopener noreferrer">Full page ↗</a
               >
-              <p class="russian">{source.surface}</p>
+              <p class="russian">
+                <EvidenceText text={source.context || source.surface} surface={source.surface} />
+              </p>
             </div>
           {/each}
           {#each item.expressions as expression}

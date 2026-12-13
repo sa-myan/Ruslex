@@ -29,11 +29,15 @@ def _attach_details(records: list[dict]) -> None:
     )
     pages = legacy_rows(
         "SELECT a.construction_id,a.page_id,a.surface,b.title,b.edition,"
-        "p.pdf_page,p.printed_page FROM construction_attestations a "
+        "p.pdf_page,p.printed_page,p.markdown FROM construction_attestations a "
         "JOIN pages p ON p.id=a.page_id JOIN books b ON b.id=p.book_id "
         f"WHERE a.construction_id IN ({placeholders}) ORDER BY b.title,p.pdf_page",
         ids,
     )
+    from .source_pages import excerpt
+
+    for source in pages:
+        source["context"] = excerpt(source.pop("markdown"), source["surface"])
     expressions = legacy_rows(
         "SELECT x.construction_id,x.expression_id AS id,l.lemma,x.evidence "
         "FROM construction_expression_links x JOIN lexemes l ON l.id=x.expression_id "

@@ -54,6 +54,7 @@ def run(check, json_request, anonymous, reviewer, editor, connections):
     )
     check(created.status_code == 201, "Repair fixture entry created through editor API")
     wid = created.json()["id"]
+    check_review_highlights(check, anonymous, reviewer, sql, wid)
     cid = sql.execute(
         "INSERT INTO constructions(pattern,pattern_key,meaning,human_status,created_at) VALUES('тест X','repair-synthetic','synthetic schema','followup',datetime('now'))"
     ).lastrowid
@@ -319,3 +320,94 @@ def run(check, json_request, anonymous, reviewer, editor, connections):
         == previous_total + 4,
         "A stale deferred proposal remains rejectable and the queue advances",
     )
+
+
+def check_review_highlights(check, anonymous, reviewer, sql, word_id):
+    """Review highlights stay bound to source records, without requiring a lexeme."""
+    book_id = sql.execute(
+        "INSERT INTO books(title,edition) VALUES(?,'synthetic')",
+        (f"Review highlight fixture {word_id}",),
+    ).lastrowid
+    passage = "Проверка тестремонта. Затем он взял и прочитал письмо."
+    markdown = "начало " * 100 + passage + " конец" * 100
+    page_id = sql.execute(
+        "INSERT INTO pages(book_id,pdf_page,printed_page,markdown,source) VALUES(?,1,1,?,'synthetic')",
+        (book_id, markdown),
+    ).lastrowid
+    other_page = sql.execute(
+        "INSERT INTO pages(book_id,pdf_page,printed_page,markdown,source) VALUES(?,2,2,?,'synthetic')",
+        (book_id, markdown),
+    ).lastrowid
+    sql.execute(
+        "INSERT INTO lexeme_pages VALUES(?,?,? ,?,1)",
+        (word_id, page_id, "тестремонта", passage),
+    )
+    review_id = sql.execute(
+        "INSERT INTO reviews(book_id,surface,analyses_json,status) VALUES(?,'взял','[]','needs_review')",
+        (book_id,),
+    ).lastrowid
+    sql.execute(
+        "INSERT INTO surface_pages(page_id,surface,context,count) VALUES(?,'взял',?,1)",
+        (page_id, passage),
+    )
+    construction_id = sql.execute(
+        "INSERT INTO constructions(pattern,pattern_key,meaning,human_status,created_at) VALUES('взять и X',?,'sudden action','unreviewed',datetime('now'))",
+        (f"highlight-construction-{word_id}",),
+    ).lastrowid
+    sql.execute(
+        "INSERT INTO construction_attestations(construction_id,page_id,surface) VALUES(?,?,'взял и')",
+        (construction_id, page_id),
+    )
+    route = f"/api/textbook-pages/{page_id}"
+    word = reviewer.get(route, {"word": word_id, "surface": "тестремонта"})
+    check(
+        word.status_code == 200
+        and word.json()["highlight"]["surface"] == "тестремонта",
+        "Word-review highlights retain their saved lexical evidence",
+    )
+    ocr = reviewer.get(route, {"ocr_review": review_id, "surface": "взял"})
+    check(
+        ocr.status_code == 200
+        and ocr.json()["highlight"] == {"surface": "взял", "context": passage},
+        "OCR review can highlight a saved form before lexical admission",
+    )
+    construction = reviewer.get(
+        route, {"construction": construction_id, "surface": "взял и"}
+    )
+    check(
+        construction.status_code == 200
+        and construction.json()["highlight"]["surface"] == "взял и"
+        and "прочитал письмо" in construction.json()["highlight"]["context"],
+        "Construction review highlights its attested phrase with source context",
+    )
+    sources = reviewer.get(
+        "/api/constructions", {"id": construction_id, "status": "all"}
+    ).json()["items"][0]["sources"]
+    check(
+        sources[0]["surface"] == "взял и"
+        and "прочитал письмо" in sources[0]["context"]
+        and len(sources[0]["context"]) < 400
+        and "markdown" not in sources[0],
+        "Construction evidence exposes a bounded excerpt, not the full source page",
+    )
+    for source, value, surface in [
+        ("ocr_review", review_id, "взял"),
+        ("construction", construction_id, "взял и"),
+    ]:
+        check(
+            anonymous.get(route, {source: value, "surface": surface}).status_code
+            == 403,
+            f"{source} highlight links retain full-page permission checks",
+        )
+        wrong_page = reviewer.get(
+            f"/api/textbook-pages/{other_page}", {source: value, "surface": surface}
+        )
+        forged_surface = reviewer.get(
+            route, {source: value, "surface": "неподтверждённый текст"}
+        )
+        check(
+            wrong_page.status_code == 200
+            and wrong_page.json()["highlight"] is None
+            and forged_surface.json()["highlight"] is None,
+            f"{source} highlights cannot invent evidence on another page or for another surface",
+        )

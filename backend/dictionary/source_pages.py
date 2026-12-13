@@ -2,7 +2,87 @@
 
 from __future__ import annotations
 
+import re
 from .query_helpers import legacy_rows
+
+
+def excerpt(markdown: str, surface: str) -> str:
+    """A bounded original passage around an attested phrase; never invent text."""
+    parts = surface.split()
+    if not parts:
+        return surface
+    match = re.search(r"\s+".join(re.escape(part) for part in parts), markdown, re.I)
+    if not match:
+        return surface
+    start, end = max(0, match.start() - 120), min(len(markdown), match.end() + 160)
+    if start:
+        boundary = re.search(r"\s", markdown[start : match.start()])
+        start = start + boundary.end() if boundary else match.start()
+    if end < len(markdown):
+        boundaries = list(re.finditer(r"\s", markdown[match.end() : end]))
+        end = match.end() + boundaries[-1].start() if boundaries else match.end()
+    return (
+        ("… " if start else "")
+        + markdown[start:end].strip()
+        + (" …" if end < len(markdown) else "")
+    )
+
+
+def highlight(page_id: int, params) -> dict | None:
+    """Resolve a highlight only from saved evidence on this exact page.
+
+    Full-page permission is enforced by the API before this function runs.
+    Review source IDs allow navigation before an OCR form has a lexeme.
+    """
+    surface = params.get("surface", "")
+    if not isinstance(surface, str) or len(surface) > 1000:
+        return None
+    kind = next(
+        (key for key in ("word", "ocr_review", "construction") if params.get(key)), None
+    )
+    raw = params.get(kind, "") if kind else ""
+    if (
+        not isinstance(raw, str)
+        or not raw.isdecimal()
+        or len(raw) > 19
+        or not 0 < int(raw) < 2**63
+    ):
+        return None
+    record_id = int(raw)
+    if kind == "word":
+        matches = legacy_rows(
+            """SELECT lp.surface,lp.context FROM lexeme_pages lp
+               JOIN lexemes l ON l.id=lp.lexeme_id
+               WHERE lp.page_id=%s AND l.id=%s AND l.human_status!='hidden'
+               AND (%s='' OR lp.surface=%s) ORDER BY lp.surface LIMIT 1""",
+            [page_id, record_id, surface, surface],
+        )
+    elif kind == "ocr_review":
+        matches = legacy_rows(
+            """SELECT sp.surface,sp.context FROM reviews r
+               JOIN pages p ON p.book_id=r.book_id
+               JOIN surface_pages sp ON sp.page_id=p.id AND sp.surface=r.surface
+               WHERE p.id=%s AND r.id=%s AND (%s='' OR sp.surface=%s) LIMIT 1""",
+            [page_id, record_id, surface, surface],
+        )
+    else:
+        if not legacy_rows(
+            "SELECT 1 FROM sqlite_master WHERE name='construction_attestations'"
+        ):
+            return None
+        matches = legacy_rows(
+            """SELECT a.surface,p.markdown FROM construction_attestations a
+               JOIN constructions c ON c.id=a.construction_id
+               JOIN pages p ON p.id=a.page_id
+               WHERE a.page_id=%s AND a.construction_id=%s AND c.human_status!='hidden'
+               AND (%s='' OR a.surface=%s) ORDER BY a.id LIMIT 1""",
+            [page_id, record_id, surface, surface],
+        )
+        if matches:
+            matches[0]["context"] = excerpt(
+                matches[0].pop("markdown"), matches[0]["surface"]
+            )
+    return matches[0] if matches else None
 
 
 def book(book_id: int) -> dict:

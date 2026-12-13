@@ -59,8 +59,12 @@
       writeState(`book:${value.book_id}`, value.page_id);
       busy = false;
       await tick();
+      const highlightRequested = ['word', 'ocr_review', 'construction'].some((key) =>
+        new URLSearchParams(location.search).has(key),
+      );
       if (article && value.highlight)
         highlightMissing = !markEvidence(article, value.highlight.surface, value.highlight.context);
+      else highlightMissing = highlightRequested;
     } catch (reason) {
       error = errorMessage(reason);
     } finally {

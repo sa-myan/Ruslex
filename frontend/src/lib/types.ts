@@ -262,6 +262,7 @@ export interface Construction extends Origin {
     pdf_page: number;
     printed_page: number;
     surface: string;
+    context?: string;
   }[];
   expressions: { id: number; lemma: string; evidence: string }[];
 }

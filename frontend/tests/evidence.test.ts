@@ -36,3 +36,9 @@ describe('lexeme evidence navigation', () => {
     expect(cleanEvidence('## **Сло́во** | --- | [книга](page)')).not.toContain('---');
   });
 });
+
+it('matches a phrase across OCR line breaks and preserves its original spacing', () => {
+  const parts = evidenceSegments('Он ВЗЯ́Л\n  и прочитал письмо.', 'взял и');
+  expect(parts.filter((part) => part.hit).map((part) => part.text)).toEqual(['ВЗЯ́Л\n  и']);
+  expect(parts.map((part) => part.text).join('')).toBe('Он ВЗЯ́Л\n  и прочитал письмо.');
+});

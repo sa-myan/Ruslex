@@ -351,7 +351,9 @@
                     rel="noopener noreferrer">Full page ↗</a
                   >{/if}
               </p>
-              <p class="russian text-sm">{source.context || source.surface}</p>
+              <p class="russian text-sm">
+                <EvidenceText text={source.context || source.surface} surface={source.surface} />
+              </p>
             </div>
           {/each}
         </div>

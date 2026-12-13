@@ -258,16 +258,7 @@ def textbook_page(request, page_id: int):
     if denied is not None:
         return denied
     result = source_pages.get(page_id)
-    word = request.GET.get("word")
-    surface = request.GET.get("surface", "")
-    if word and word.isdecimal() and len(word) < 19 and len(surface) <= 150:
-        from .query_helpers import legacy_rows
-
-        matches = legacy_rows(
-            "SELECT lp.surface,lp.context FROM lexeme_pages lp JOIN lexemes l ON l.id=lp.lexeme_id WHERE lp.page_id=%s AND l.id=%s AND l.human_status!='hidden' AND (%s='' OR lp.surface=%s) ORDER BY lp.surface LIMIT 1",
-            [page_id, int(word), surface, surface],
-        )
-        result["highlight"] = matches[0] if matches else None
+    result["highlight"] = source_pages.highlight(page_id, request.GET)
     return respond(result)
 
 
