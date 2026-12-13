@@ -45,6 +45,8 @@
   let otherSense = $state<number | null>(null);
   let otherSenses = $state<Sense[]>([]);
   let notes = $state('');
+  let explanation = $state('');
+  let originalExplanation = $state('');
   let error = $state('');
 
   let lookupController: AbortController | undefined;
@@ -96,6 +98,8 @@
         : relation.target_sense_id
       : scope;
     notes = relation?.notes ?? '';
+    explanation = relation?.explanation ?? '';
+    originalExplanation = relation?.ai_explanation ?? '';
     error = '';
 
     if (relation) {
@@ -124,6 +128,7 @@
         source_sense_id: ownSense,
         target_sense_id: otherSense,
         notes,
+        ...(relationType === 'paronym' ? { explanation } : {}),
       });
       if (await refresh()) {
         editing = false;
@@ -208,6 +213,31 @@
             {:else if relation.other_sense_meaning}<small class="opacity-70"
                 >{relation.other_sense_meaning}</small
               >{/if}
+            {#if relation.relation_type === 'paronym'}
+              <div class="w-full space-y-1">
+                {#if relation.explanation}
+                  <p class="whitespace-pre-wrap">
+                    <strong>Difference in usage:</strong>
+                    {relation.explanation}
+                  </p>
+                  {#if relation.ai_explanation}
+                    <span class="badge badge-sm"
+                      >{relation.explanation === relation.ai_explanation
+                        ? 'AI suggestion'
+                        : 'Edited explanation'}</span
+                    >
+                  {/if}
+                {/if}
+                {#if relation.ai_explanation && relation.ai_explanation !== relation.explanation}
+                  <details>
+                    <summary class="cursor-pointer text-xs opacity-70"
+                      >Original AI explanation</summary
+                    >
+                    <p class="whitespace-pre-wrap mt-1">{relation.ai_explanation}</p>
+                  </details>
+                {/if}
+              </div>
+            {/if}
             {#if relation.notes && $editMode}<small>{relation.notes}</small>{/if}
             {#if $editMode}<button class="btn btn-ghost btn-xs" onclick={() => start(relation)}
                 >Edit</button
@@ -254,6 +284,19 @@
             {#each otherSenses as sense}<option value={sense.id}>{sense.meaning}</option>{/each}
           </select>
         </label>
+        {#if relationType === 'paronym'}
+          <label class="field">
+            <span>Difference in usage</span>
+            <textarea bind:value={explanation} maxlength="3000"></textarea>
+            <small>Shown with the paronym pair on both word pages.</small>
+          </label>
+          {#if originalExplanation}
+            <details>
+              <summary class="cursor-pointer text-sm">Original AI explanation</summary>
+              <p class="whitespace-pre-wrap mt-1">{originalExplanation}</p>
+            </details>
+          {/if}
+        {/if}
         <label class="field">
           <span>Private notes</span>
           <textarea bind:value={notes}></textarea>

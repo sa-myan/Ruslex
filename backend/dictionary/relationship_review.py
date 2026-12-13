@@ -7,6 +7,7 @@ deferral preserve the proposal and rationale for later inspection.
 from __future__ import annotations
 import json
 from lexicon_core import repair
+from lexicon_core.paronym_explanations import legacy_snapshot
 
 from django.db import connections, transaction
 
@@ -126,6 +127,7 @@ def decide(item_id: int, action: object, notes: object = "", *, actor="manual") 
         event = events[0]
         created = json.loads(event["created_relation"])
         if created:
+            created = legacy_snapshot(created)
             current = repair.rows(
                 db, "SELECT * FROM lexeme_relations WHERE id=?", (created["id"],)
             )

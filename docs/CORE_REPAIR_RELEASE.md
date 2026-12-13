@@ -24,7 +24,7 @@ git pull --ff-only
 ./process.sh jobs
 ```
 
-Finish or stop active processing containers before the schema upgrade. Checkpointed batches survive a stop. `deploy` refuses the first core migration while processing containers are running. Keep the deployment window free of other manual database writers/promoters.
+Finish or stop active processing containers before the schema upgrade. Checkpointed batches survive a stop. `deploy` refuses a pending core schema migration while processing containers are running. Keep the deployment window free of other manual database writers/promoters.
 
 ```bash
 ./manage.sh build
@@ -40,6 +40,16 @@ Finish or stop active processing containers before the schema upgrade. Checkpoin
 Rehearsal and smoke testing operate on disposable database copies. Deploy stops web writes, backs up both databases, applies the core lexicon repair and Django permission migration, then recreates and health-checks only Ruslex web. It leaves shared Caddy alone. The extra `repair-state` creates/repairs the new status directory even if this machine already has the old state-ready marker.
 
 In Django admin, explicitly grant **Processing observer** to accounts that should see the Processing page. **Query user** remains a separate explicit grant. Editor, Reviewer and staff status alone do not confer database-query or processing access.
+
+## Paronym explanations (core schema version 2)
+
+Saved paronyms now have a public **Difference in usage**, separate from private relationship notes. Approving an audit keeps its AI explanation with the pair; **Work mode → Edit** on either word page lets an editor change or clear the displayed text. The original AI explanation remains available, and Undo refuses to discard later edits. The Relationships catalogue also displays the contrast.
+
+The ordinary backed-up deployment above applies this small additive upgrade. Pause active AI processing before deployment, then resume its exact existing command/name/model afterwards. Saved AI results do not need to be regenerated for this change. Already-approved explanations are recovered from saved audit records only when the pair and both meaning scopes match. Private notes are never copied into the public explanation. Existing core version 1 provenance, review snapshots and recovery history are preserved; its earlier cleanup is not repeated.
+
+An unfinished book workspace created under core version 1 can use `./process.sh workspace-upgrade BOOK_WORKSPACE` and then the same command with `--confirm` before continuing. This keeps paid output and already-validated evidence, and refuses reuse if the live baseline changed.
+
+Check an already-approved pair, edit its difference in usage from one word page, then open the other word and the Relationships catalogue. Both should show the edit; **Original AI explanation** should still contain the saved AI text. Check that an account without editor permission has no editing controls.
 
 ## Audit existing evidence and example coverage
 

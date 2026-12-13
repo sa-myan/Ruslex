@@ -120,6 +120,8 @@ export interface Relation {
   relation_type: string;
   source_sense_id: number | null;
   target_sense_id: number | null;
+  explanation?: string;
+  ai_explanation?: string;
   direction: 'incoming' | 'outgoing';
   notes: string;
   other_id: number;

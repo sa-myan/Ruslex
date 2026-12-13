@@ -373,6 +373,7 @@ def save_relation(word_id: int, data: dict, relation_id: int | None = None) -> d
             "source_sense_id",
             "target_sense_id",
             "notes",
+            "explanation",
         },
     )
     own = word(word_id)
@@ -403,6 +404,9 @@ def save_relation(word_id: int, data: dict, relation_id: int | None = None) -> d
         if old is None or word_id not in (old.source_lexeme_id, old.target_lexeme_id):
             raise LookupError("Relationship not attached to this entry")
 
+    explanation = string(data, "explanation", required=False, maxlen=3000)
+    if explanation and kind != "paronym":
+        fail("A difference in usage belongs to a paronym relationship")
     source, target, source_sense, target_sense = _relation_endpoints(
         word_id, other.id, own_sense, other_sense, kind, old
     )
@@ -429,7 +433,11 @@ def save_relation(word_id: int, data: dict, relation_id: int | None = None) -> d
         old.save(using=LEXICON)
         relation = old
 
-    return {"id": relation.id, **values}
+    # Older clients may omit this field; keep the saved explanation on edits.
+    if "explanation" in data or old is None:
+        relation.explanation = explanation or ""
+        relation.save(using=LEXICON, update_fields=["explanation"])
+    return {"id": relation.id, **values, "explanation": relation.explanation}
 
 
 @transaction.atomic(using=LEXICON)

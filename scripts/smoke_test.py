@@ -276,6 +276,96 @@ def check_paronym_review(anonymous, reviewer, editor, connections) -> None:
             and links[0]["target_sense_id"] == sid_b,
             "Paronym approval preserves meaning assignments",
         )
+        relation_id = links[0]["id"]
+        relation_path = f"/api/lexemes/{b}/relations/{relation_id}"
+        contrast = "Different meanings in the fixture"
+
+        def saved_relation(client, word_id=a):
+            return next(
+                r
+                for r in client.get(f"/api/lexemes/{word_id}").json()["relations"]
+                if r["id"] == relation_id
+            )
+
+        check(
+            saved_relation(anonymous)["explanation"] == contrast
+            and saved_relation(anonymous)["ai_explanation"] == contrast
+            and saved_relation(anonymous)["notes"] == "",
+            "Approved paronyms publish the AI distinction without private notes",
+        )
+        catalogue = anonymous.get("/api/relationships?type=paronym").json()
+        for page in range(2, catalogue["pages"] + 1):
+            catalogue["items"].extend(
+                anonymous.get(f"/api/relationships?type=paronym&page={page}").json()[
+                    "items"
+                ]
+            )
+        check(
+            any(
+                r["id"] == relation_id and r["explanation"] == contrast
+                for r in catalogue["items"]
+            ),
+            "Paronym catalogue includes saved differences in usage",
+        )
+        payload = {
+            "target_lexeme_id": a,
+            "relation_type": "paronym",
+            "source_sense_id": sid_b,
+            "target_sense_id": sid_a,
+            "notes": links[0]["notes"],
+            "explanation": "A human clarification",
+        }
+        check(
+            json_request(anonymous, "put", relation_path, payload).status_code == 403
+            and json_request(reviewer, "put", relation_path, payload).status_code
+            == 403,
+            "Paronym explanations require editor permission",
+        )
+        for invalid in (123, [], "x" * 3001):
+            check(
+                json_request(
+                    editor, "put", relation_path, {**payload, "explanation": invalid}
+                ).status_code
+                == 400,
+                "Invalid paronym explanation is rejected",
+            )
+        check(
+            json_request(
+                editor,
+                "put",
+                relation_path,
+                {**payload, "ai_explanation": "Rewrite history"},
+            ).status_code
+            == 400,
+            "The original AI explanation cannot be overwritten",
+        )
+        check(
+            json_request(editor, "put", relation_path, payload).status_code == 200
+            and saved_relation(anonymous)["explanation"] == "A human clarification"
+            and saved_relation(anonymous, b)["explanation"] == "A human clarification"
+            and saved_relation(anonymous)["ai_explanation"] == contrast,
+            "Editing from either word page preserves the original AI distinction",
+        )
+        check(
+            json_request(editor, "patch", path, {"action": "undo"}).status_code == 400,
+            "Paronym Undo protects later explanation edits",
+        )
+        omitted = {k: v for k, v in payload.items() if k != "explanation"}
+        check(
+            json_request(editor, "put", relation_path, omitted).status_code == 200
+            and saved_relation(anonymous)["explanation"] == "A human clarification",
+            "Older clients preserve explanations when the field is omitted",
+        )
+        check(
+            json_request(
+                editor, "put", relation_path, {**payload, "explanation": ""}
+            ).status_code
+            == 200
+            and saved_relation(anonymous)["explanation"] == ""
+            and saved_relation(anonymous)["ai_explanation"] == contrast,
+            "An explanation can be cleared without losing its AI original",
+        )
+        json_request(editor, "put", relation_path, {**payload, "explanation": contrast})
         check(
             bool(
                 legacy_rows(
@@ -303,9 +393,22 @@ def check_paronym_review(anonymous, reviewer, editor, connections) -> None:
                 "UPDATE lexeme_relations SET notes=%s WHERE id=%s",
                 [links[0]["notes"], links[0]["id"]],
             )
+        # Saved approvals made before the two additive columns still support Undo.
+        with connections["lexicon"].cursor() as cur:
+            cur.execute(
+                "SELECT created_relation FROM paronym_review_items WHERE id=%s",
+                [item_id],
+            )
+            legacy_created = json.loads(cur.fetchone()[0])
+            legacy_created.pop("explanation")
+            legacy_created.pop("ai_explanation")
+            cur.execute(
+                "UPDATE paronym_review_items SET created_relation=%s WHERE id=%s",
+                [json.dumps(legacy_created), item_id],
+            )
         check(
             json_request(editor, "patch", path, {"action": "undo"}).status_code == 200,
-            "Editor can undo a paronym approval",
+            "Editor can undo an approval saved before the explanation upgrade",
         )
         check(
             evidence(legacy_rows, a, b) == before,
@@ -318,6 +421,66 @@ def check_paronym_review(anonymous, reviewer, editor, connections) -> None:
             ),
             "Undo removes the paronym created by that decision",
         )
+        existing = json_request(
+            editor,
+            "post",
+            f"/api/lexemes/{a}/relations",
+            {
+                "target_lexeme_id": b,
+                "relation_type": "paronym",
+                "source_sense_id": sid_a,
+                "target_sense_id": sid_b,
+                "notes": "Existing private note",
+            },
+        )
+        existing_id = existing.json()["id"]
+        json_request(editor, "patch", path, {"action": "approve"})
+        check(
+            legacy_rows(
+                "SELECT explanation FROM lexeme_relations WHERE id=%s", [existing_id]
+            )[0]["explanation"]
+            == contrast,
+            "Approval fills a missing explanation on an existing scoped paronym",
+        )
+        check(
+            json_request(editor, "patch", path, {"action": "undo"}).status_code == 200
+            and legacy_rows(
+                "SELECT explanation,ai_explanation,notes FROM lexeme_relations WHERE id=%s",
+                [existing_id],
+            )
+            == [
+                {
+                    "explanation": "",
+                    "ai_explanation": "",
+                    "notes": "Existing private note",
+                }
+            ],
+            "Undo restores an existing relationship instead of deleting it",
+        )
+        json_request(
+            editor,
+            "put",
+            f"/api/lexemes/{a}/relations/{existing_id}",
+            {
+                "target_lexeme_id": b,
+                "relation_type": "paronym",
+                "source_sense_id": sid_a,
+                "target_sense_id": sid_b,
+                "notes": "Existing private note",
+                "explanation": "Existing human distinction",
+            },
+        )
+        check(
+            json_request(editor, "patch", path, {"action": "approve"}).status_code
+            == 200
+            and legacy_rows(
+                "SELECT explanation FROM lexeme_relations WHERE id=%s", [existing_id]
+            )[0]["explanation"]
+            == "Existing human distinction",
+            "Another approval cannot overwrite an existing human explanation",
+        )
+        json_request(editor, "patch", path, {"action": "undo"})
+        json_request(editor, "delete", f"/api/lexemes/{a}/relations/{existing_id}", {})
         check(
             json_request(
                 editor, "patch", path, {"action": "defer", "notes": "Later"}

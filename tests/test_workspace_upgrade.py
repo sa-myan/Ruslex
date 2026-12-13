@@ -98,3 +98,41 @@ class WorkspaceUpgradeTests(unittest.TestCase):
         path.write_text(json.dumps(manifest))
         with self.assertRaisesRegex(RuntimeError, "identities changed"):
             upgrade(self.live, self.work, confirmed=True)
+
+    def test_v1_workspace_upgrades_without_reauditing_validated_evidence(self):
+        import hashlib, json
+
+        upgrade(self.live, self.work, confirmed=True)
+        for name in ("baseline.db", "candidate.db"):
+            with sqlite3.connect(self.work / name) as db:
+                db.execute("ALTER TABLE lexeme_relations DROP COLUMN explanation")
+                db.execute("ALTER TABLE lexeme_relations DROP COLUMN ai_explanation")
+                db.execute("DELETE FROM _rx_versions WHERE version=2")
+        with sqlite3.connect(self.work / "candidate.db") as db:
+            db.execute("DELETE FROM _rx_evidence_candidates")
+            db.execute(
+                "INSERT INTO lexeme_pages VALUES(2,1,'читаю','Я читаю книгу.',1)"
+            )
+        path = self.work / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["baseline_sha256"] = hashlib.sha256(
+            (self.work / "baseline.db").read_bytes()
+        ).hexdigest()
+        path.write_text(json.dumps(manifest))
+        original = (self.work / "candidate.db").read_bytes()
+        self.assertTrue(upgrade(self.live, self.work)["compatible"])
+        self.assertEqual((self.work / "candidate.db").read_bytes(), original)
+        self.assertTrue(upgrade(self.live, self.work, confirmed=True)["upgraded"])
+        self.assertTrue((self.work / "before-core-upgrade-v2/candidate.db").is_file())
+        self.assertEqual(self.batch.read_text(), '{"retained":"unchanged"}')
+        with sqlite3.connect(self.work / "candidate.db") as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM lexeme_pages").fetchone()[0], 1
+            )
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM _rx_evidence_candidates").fetchone()[
+                    0
+                ],
+                0,
+            )
+        self.assertEqual(plan(self.live, self.work)["unvalidated_source_links"], 0)

@@ -16,15 +16,24 @@ from .promotion import workspace_paths, _compare, _live_matches_baseline, _integ
 from .storage import snapshot, read_database, atomic_json
 
 
+def _current(db):
+    return repair.installed(db) and bool(
+        db.execute(
+            "SELECT 1 FROM _rx_versions WHERE version=?", (repair.VERSION,)
+        ).fetchone()
+    )
+
+
 def upgrade(live: Path, workspace: Path, *, confirmed=False):
     if (workspace / "promotion.json").exists():
         return {"upgraded": False, "reason": "Already promoted; resume book-aftercare"}
     baseline, candidate = workspace_paths(workspace)
     with read_database(live) as db:
-        if not repair.installed(db):
+        if not _current(db):
             raise ValueError("Upgrade the live database through manage.sh deploy first")
     with read_database(baseline) as db:
-        if repair.installed(db):
+        legacy_evidence = not repair.installed(db)
+        if _current(db):
             with read_database(live) as current:
                 _live_matches_baseline(db, current)
             return {
@@ -58,7 +67,7 @@ def upgrade(live: Path, workspace: Path, *, confirmed=False):
             changes = _compare(base, proposed)
             columns, links = changes["lexeme_pages"]
         with sqlite3.connect(copies[1]) as db:
-            for values in links.values():
+            for values in links.values() if legacy_evidence else ():
                 row = dict(zip(columns, values))
                 db.execute(
                     "INSERT OR IGNORE INTO _rx_evidence_candidates(lexeme_id,page_id,surface,context,count) VALUES(?,?,?,?,?)",
@@ -75,13 +84,15 @@ def upgrade(live: Path, workspace: Path, *, confirmed=False):
         report = {
             "upgraded": False,
             "compatible": True,
-            "links_needing_validation": len(links),
+            "links_needing_validation": len(links) if legacy_evidence else 0,
             "saved_ai_files": "untouched",
             "live_mutation": "none",
         }
         if not confirmed:
             return report
         archive = workspace / "before-core-upgrade"
+        if archive.exists():
+            archive = workspace / f"before-core-upgrade-v{repair.VERSION}"
         archive.mkdir(exist_ok=False)
         manifest_path = workspace / "manifest.json"
         for path in (baseline, candidate, manifest_path):

@@ -231,6 +231,14 @@ def _relation_rows(word_id: int, private_notes: bool) -> list[dict]:
                 "direction": "outgoing" if outgoing else "incoming",
                 # Only entry notes are public. Relationship notes stay private.
                 "notes": relation.notes if private_notes else "",
+                "explanation": (
+                    relation.explanation if relation.relation_type == "paronym" else ""
+                ),
+                "ai_explanation": (
+                    relation.ai_explanation
+                    if relation.relation_type == "paronym"
+                    else ""
+                ),
                 "other_id": other.id,
                 "other_lemma": other.lemma,
                 "other_pos": other.pos,

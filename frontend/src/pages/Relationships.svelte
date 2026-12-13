@@ -5,6 +5,8 @@
   import type { Page } from '../lib/types';
   type Link = {
     id: number;
+    explanation?: string;
+    ai_explanation?: string;
     source_id: number;
     target_id: number;
     source_lemma: string;
@@ -58,6 +60,15 @@
       {link.source_meaning ?? 'Meaning unspecified'} ↔ {link.target_meaning ??
         'Meaning unspecified'}
     </p>
+    {#if kind === 'paronym' && link.explanation}
+      <p class="whitespace-pre-wrap mt-2">
+        <strong>Difference in usage:</strong>
+        {link.explanation}
+      </p>
+      {#if link.ai_explanation}<span class="badge badge-sm mt-1"
+          >{link.explanation === link.ai_explanation ? 'AI suggestion' : 'Edited explanation'}</span
+        >{/if}
+    {/if}
   </article>{:else}{#if data}<p>No saved relationships of this type.</p>{/if}{/each}
 <div class="flex gap-3 my-4">
   <button

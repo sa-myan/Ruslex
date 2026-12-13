@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from lexicon_core.paronym_explanations import legacy_snapshot
 from django.db import connections, transaction
 
 from .paronym_data import evidence, synonyms, replacement_synonyms
@@ -101,14 +102,28 @@ def _undo(item: dict) -> None:
     removed = json.loads(item["removed_synonyms"])
     with connections[LEXICON].cursor() as cur:
         if created:
-            present = legacy_rows(
-                "SELECT * FROM lexeme_relations WHERE id=%s", [created["id"]]
+            updated = created.get("updated_relation")
+            expected = (
+                created["current_relation"]
+                if updated
+                else legacy_snapshot(created, ai_reason=item["reason"])
             )
-            if not present or present[0] != created:
+            present = legacy_rows(
+                "SELECT * FROM lexeme_relations WHERE id=%s", [expected["id"]]
+            )
+            if not present or present[0] != expected:
                 raise BadRequest(
                     "The approved paronym link was edited; inspect it before undoing"
                 )
-            cur.execute("DELETE FROM lexeme_relations WHERE id=%s", [created["id"]])
+            if updated:
+                cur.execute(
+                    "UPDATE lexeme_relations SET explanation=%s,ai_explanation=%s WHERE id=%s",
+                    [updated["explanation"], updated["ai_explanation"], updated["id"]],
+                )
+            else:
+                cur.execute(
+                    "DELETE FROM lexeme_relations WHERE id=%s", [expected["id"]]
+                )
         for row in removed:
             existing = legacy_rows(
                 "SELECT * FROM lexeme_relations WHERE id=%s", [row["id"]]
@@ -185,7 +200,7 @@ def decide(item_id: int, action: object, notes: object = "", *, actor="manual") 
             for old in removed:
                 cur.execute("DELETE FROM lexeme_relations WHERE id=%s", [old["id"]])
         existing = legacy_rows(
-            """SELECT id FROM lexeme_relations WHERE relation_type='paronym' AND
+            """SELECT * FROM lexeme_relations WHERE relation_type='paronym' AND
                ((source_lexeme_id=%s AND target_lexeme_id=%s AND source_sense_id IS %s AND target_sense_id IS %s)
                 OR (source_lexeme_id=%s AND target_lexeme_id=%s AND source_sense_id IS %s AND target_sense_id IS %s)) LIMIT 1""",
             [
@@ -210,10 +225,36 @@ def decide(item_id: int, action: object, notes: object = "", *, actor="manual") 
                     "notes": ("Approved from paronym audit. " + notes.strip())[:3000],
                 },
             )
+            with connections[LEXICON].cursor() as cur:
+                cur.execute(
+                    "UPDATE lexeme_relations SET explanation=%s,ai_explanation=%s WHERE id=%s",
+                    [item["reason"], item["reason"], result["id"]],
+                )
             created = json.dumps(
                 legacy_rows(
                     "SELECT * FROM lexeme_relations WHERE id=%s", [result["id"]]
                 )[0],
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+        elif not existing[0]["ai_explanation"]:
+            previous = existing[0]
+            with connections[LEXICON].cursor() as cur:
+                cur.execute(
+                    "UPDATE lexeme_relations SET explanation=%s,ai_explanation=%s WHERE id=%s",
+                    [
+                        previous["explanation"] or item["reason"],
+                        item["reason"],
+                        previous["id"],
+                    ],
+                )
+            current = {
+                **previous,
+                "explanation": previous["explanation"] or item["reason"],
+                "ai_explanation": item["reason"],
+            }
+            created = json.dumps(
+                {"updated_relation": previous, "current_relation": current},
                 ensure_ascii=False,
                 sort_keys=True,
             )

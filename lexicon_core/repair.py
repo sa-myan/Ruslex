@@ -9,7 +9,7 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 
-VERSION = 1
+VERSION = 2
 PRIVATE_PREFIX = "_rx_"
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS source_media(id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -412,6 +412,27 @@ def migrate(db):
         ).fetchone()
     ):
         return {"version": VERSION, "changed": False}
+    # Later upgrades must not repeat the original purge, provenance reset, or
+    # review snapshot refresh. Preserve all work completed since core version 1.
+    from .paronym_explanations import upgrade as upgrade_paronyms
+
+    if (
+        installed(db)
+        and db.execute("SELECT 1 FROM _rx_versions WHERE version=1").fetchone()
+    ):
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            upgrade_paronyms(db)
+            db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
+            if db.execute("PRAGMA foreign_key_check").fetchall():
+                raise ValueError("Migration introduced foreign key violations")
+            if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise ValueError("Migration failed SQLite integrity check")
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        return {"version": VERSION, "changed": True}
     db.execute("PRAGMA foreign_keys=OFF")
     try:
         db.execute("BEGIN IMMEDIATE")
@@ -561,6 +582,8 @@ def migrate(db):
                     item["id"],
                 ),
             )
+        db.execute("INSERT INTO _rx_versions VALUES(1,?)", (now(),))
+        upgrade_paronyms(db)
         db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
         if db.execute("PRAGMA foreign_key_check").fetchall():
             raise ValueError("Migration introduced foreign key violations")

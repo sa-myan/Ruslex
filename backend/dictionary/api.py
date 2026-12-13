@@ -680,7 +680,7 @@ def relation_catalogue(request):
     if kind not in RELATIONS:
         raise services.BadRequest("Invalid relationship type")
     records = legacy_rows(
-        """SELECT r.id,r.relation_type,a.id source_id,a.lemma source_lemma,
+        """SELECT r.id,r.relation_type,r.explanation,r.ai_explanation,a.id source_id,a.lemma source_lemma,
         b.id target_id,b.lemma target_lemma,sa.meaning source_meaning,sb.meaning target_meaning
         FROM lexeme_relations r JOIN lexemes a ON a.id=r.source_lexeme_id
         JOIN lexemes b ON b.id=r.target_lexeme_id
