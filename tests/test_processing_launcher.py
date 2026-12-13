@@ -141,7 +141,7 @@ class ProcessingLauncherTest(unittest.TestCase):
         result = self.run_command("book-finish", "test_book", "--confirm")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.log_lines()
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 6)
         self.assertIn("promoter python -m processing.cli book-promote test_book --confirm",
                       calls[0])
         self.assertIn("state-init", calls[1])
@@ -149,6 +149,17 @@ class ProcessingLauncherTest(unittest.TestCase):
                       calls[2])
         self.assertIn("promoter python -m processing.cli book-stress-apply test_book --confirm",
                       calls[3])
+
+        self.assertIn("worker python -m processing.cli book-families-run test_book", calls[4])
+        self.assertIn("promoter python -m processing.cli book-families-apply test_book --confirm", calls[5])
+
+    def test_family_jobs_are_logged_background_analysis_and_offline_application(self):
+        result = self.run_command("background", "families_job", "families", "run", "families_all_v1", "--model", "test/model")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("-d --name ruslex-ai-families_job worker python -m processing.cli families run families_all_v1", self.log_lines()[-1])
+        result = self.run_command("families", "apply", "families_all_v1", "--confirm")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("promoter python -m processing.cli families apply families_all_v1 --confirm", self.log_lines()[-1])
 
     def test_paronym_stage_is_offline_and_audit_can_run_detached(self):
         result = self.run_command("paronyms", "stage", "paronym_audit", "--confirm")

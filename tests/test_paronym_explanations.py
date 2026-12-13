@@ -95,7 +95,7 @@ class ParonymExplanationTests(unittest.TestCase):
         # Simulate the exact pre-upgrade column/version contract.
         self.db.execute("ALTER TABLE lexeme_relations DROP COLUMN explanation")
         self.db.execute("ALTER TABLE lexeme_relations DROP COLUMN ai_explanation")
-        self.db.execute("DELETE FROM _rx_versions WHERE version=2")
+        self.db.execute("DELETE FROM _rx_versions WHERE version>=2")
         origins = repair.rows(self.db, "SELECT * FROM content_origins")
         recovery = repair.rows(self.db, "SELECT * FROM _rx_recovery")
         audit = repair.rows(self.db, "SELECT * FROM paronym_review_items")

@@ -16,6 +16,7 @@
   import ExpressionComponents from '../components/entry/ExpressionComponents.svelte';
   import ExternalLinks from '../components/entry/ExternalLinks.svelte';
   import SenseCard from '../components/SenseCard.svelte';
+  import FamilyPanel from '../components/FamilyPanel.svelte';
   import RelationList from '../components/RelationList.svelte';
 
   interface Props {
@@ -364,6 +365,8 @@
     onSaved={showSaved}
     onSaveStart={clearNotice}
   />
+
+  <FamilyPanel {entry} />
 
   <ExpressionComponents {entry} {saveChange} />
 

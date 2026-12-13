@@ -108,6 +108,16 @@ def summary(*, can_review: bool, can_edit: bool) -> dict:
             "pending": counts.get("pending", 0), "deferred": counts.get("deferred", 0),
             "available": _has("paronym_review_items"),
         })
+    if can_edit and _has("family_review_items"):
+        from .family_api import review_counts
+        connection = connections[LEXICON]
+        connection.ensure_connection()
+        counts = review_counts(connection.connection)
+        categories.append({
+            "id": "families", "label": "Word families",
+            "pending": counts.get("pending", 0), "deferred": counts.get("deferred", 0),
+            "available": True,
+        })
     return {
         "categories": categories,
         "pending": sum(row["pending"] for row in categories),

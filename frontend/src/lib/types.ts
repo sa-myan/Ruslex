@@ -114,6 +114,8 @@ export interface Sense extends Origin {
 }
 
 export interface Relation {
+  origin?: string;
+  reviewed?: boolean;
   id: number;
   source_lexeme_id: number;
   target_lexeme_id: number;
@@ -202,6 +204,16 @@ export interface ParticipleData {
 }
 
 export interface Entry extends Summary {
+  families?: {
+    id: number;
+    family_id: number;
+    label: string;
+    branch: string;
+    prefix: string;
+    usage_note: string;
+    origin: string;
+    reviewed: number;
+  }[];
   constructions?: { id: number; pattern: string; meaning: string }[];
   lexical_category?: string;
   metadata?: { category: string; expansion: string; reading: string };
@@ -301,4 +313,44 @@ export interface SenseCleanupResponse {
   item: SenseCleanupItem | null;
   total: number;
   counts: Partial<Record<SenseCleanupItem['status'], number>>;
+}
+
+export interface WordFamily {
+  origin?: string;
+  model?: string;
+  id: number;
+  family_key: string;
+  label: string;
+  description: string;
+  member_count?: number;
+  revision?: string;
+}
+export interface FamilyMember {
+  id: number;
+  family_id: number;
+  lexeme_id: number;
+  branch: string;
+  prefix: string;
+  usage_note: string;
+  origin: string;
+  model: string;
+  reviewed: number;
+  revision: string;
+  lemma: string;
+  pos: string;
+  aspect: string | null;
+  senses: { id: number; meaning: string }[];
+}
+export interface FamilyDetail extends WordFamily {
+  members: FamilyMember[];
+  relations: {
+    id: number;
+    source_lexeme_id: number;
+    target_lexeme_id: number;
+    relation_type: string;
+    origin?: string;
+    reviewed?: boolean;
+    source_lemma: string;
+    target_lemma: string;
+  }[];
 }

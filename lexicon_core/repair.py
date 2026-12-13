@@ -9,7 +9,7 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 
-VERSION = 2
+VERSION = 3
 PRIVATE_PREFIX = "_rx_"
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS source_media(id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -237,6 +237,7 @@ def remove(db, table, where, params, *, actor, reason, identity=None):
         "patterns",
         "lexeme_pages",
         "lexeme_relations",
+        "family_members",
     }:
         raise ValueError("Unsupported deletion")
     snapshot = dependency_snapshot(db, table, where, params)
@@ -415,6 +416,7 @@ def migrate(db):
     # Later upgrades must not repeat the original purge, provenance reset, or
     # review snapshot refresh. Preserve all work completed since core version 1.
     from .paronym_explanations import upgrade as upgrade_paronyms
+    from .families import install as install_families
 
     if (
         installed(db)
@@ -422,7 +424,10 @@ def migrate(db):
     ):
         try:
             db.execute("BEGIN IMMEDIATE")
-            upgrade_paronyms(db)
+            if not db.execute("SELECT 1 FROM _rx_versions WHERE version=2").fetchone():
+                upgrade_paronyms(db)
+                db.execute("INSERT INTO _rx_versions VALUES(2,?)", (now(),))
+            install_families(db)
             db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
             if db.execute("PRAGMA foreign_key_check").fetchall():
                 raise ValueError("Migration introduced foreign key violations")
@@ -584,6 +589,8 @@ def migrate(db):
             )
         db.execute("INSERT INTO _rx_versions VALUES(1,?)", (now(),))
         upgrade_paronyms(db)
+        db.execute("INSERT INTO _rx_versions VALUES(2,?)", (now(),))
+        install_families(db)
         db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
         if db.execute("PRAGMA foreign_key_check").fetchall():
             raise ValueError("Migration introduced foreign key violations")

@@ -145,6 +145,25 @@ def main(argv=None):
     quality.add_argument("--max-items", type=int)
     quality.add_argument("--confirm", action="store_true")
 
+    family_cmd = commands.add_parser(
+        "families", help="Resumable word-family and prefix-branch audit"
+    )
+    family_cmd.add_argument("action", choices=("run", "plan", "status", "apply"))
+    family_cmd.add_argument("name")
+    family_cmd.add_argument("--model", default="openai/gpt-6.2-sol")
+    family_cmd.add_argument("--book")
+    family_cmd.add_argument("--max-items", type=int)
+    family_cmd.add_argument("--batch-size", type=int, default=8)
+    family_cmd.add_argument("--include-assigned", action="store_true")
+    family_cmd.add_argument("--confirm", action="store_true")
+    for command in ("book-families-run", "book-families-apply"):
+        family_book = commands.add_parser(
+            command, help="Resume post-promotion book word families"
+        )
+        add_workspace(family_book)
+        family_book.add_argument("--confirm", action="store_true")
+        family_book.add_argument("--max-items", type=int)
+
     paronym_cmd = commands.add_parser(
         "paronyms", help="Whole-dictionary paronym audit and review"
     )
@@ -657,6 +676,47 @@ def main(argv=None):
             else:
                 result = quality.apply(
                     LIVE_DB, work, BACKUP_ROOT, confirmed=args.confirm
+                )
+        elif args.command == "families":
+            from . import families
+
+            work = workspace_dir(args.name) / "families"
+            if args.action == "run":
+                result = families.run(
+                    LIVE_DB,
+                    work,
+                    model=args.model,
+                    book=args.book,
+                    max_items=args.max_items,
+                    only_missing=not args.include_assigned,
+                    batch_size=args.batch_size,
+                )
+            elif args.action == "apply":
+                result = families.apply(
+                    LIVE_DB, work, BACKUP_ROOT, confirmed=args.confirm
+                )
+            else:
+                result = families.plan(LIVE_DB, work)
+                if args.action == "status":
+                    result.pop("suggestions")
+                    from .job_logs import latest, log_root
+
+                    record = latest(log_root(), "families", args.name)
+                    result["running_now"] = bool(record and record["active"])
+                    result["last_run_state"] = record["state"] if record else "unknown"
+        elif args.command in ("book-families-run", "book-families-apply"):
+            from . import families
+
+            if args.command == "book-families-run":
+                result = families.book_run(
+                    LIVE_DB, workspace_dir(args.name), max_items=args.max_items
+                )
+            else:
+                result = families.book_apply(
+                    LIVE_DB,
+                    workspace_dir(args.name),
+                    BACKUP_ROOT,
+                    confirmed=args.confirm,
                 )
         elif args.command == "paronyms":
             if args.paronym_action == "init":

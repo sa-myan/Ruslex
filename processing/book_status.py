@@ -62,7 +62,15 @@ def status(workspace: Path, book: str) -> dict:
         stress_ai_done = (stress_ai_file.is_file()
                           and json.loads(stress_ai_file.read_text(
                               encoding="utf-8")).get("book") == book)
+        family_required = bool(db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='family_members'"
+        ).fetchone())
+        family_marker = workspace / "family_completion.json"
+        family_record = json.loads(family_marker.read_text()) if family_marker.is_file() else {}
+        family_done = family_record.get("book") == book and bool(family_record.get("completed"))
         stages = {
+            "word_families": ("complete" if family_done else
+                              "awaiting_post_promotion" if family_required else "upgrade_required"),
             "ocr_forms": "needs_review" if remaining or uncertain else "complete",
             "lexical_senses": "complete" if (workspace / "enrichment_review.json").exists() else "not_started",
             "expressions": "complete" if completed and completed.get("expressions_scanned") else "not_started",
@@ -76,8 +84,10 @@ def status(workspace: Path, book: str) -> dict:
             "inflected_form_stress": "complete" if stress_ai_done else "awaiting_post_promotion",
             "relationship_review_staging": "complete" if aftercare_done else "awaiting_post_promotion",
         }
-        if stress_ai_done:
+        if stress_ai_done and (family_done or not family_required):
             next_step = "Automatic stages finished; check Review inbox for human exceptions"
+        elif stress_ai_done and family_required and not family_done:
+            next_step = "book-finish --confirm to complete word families"
         elif aftercare_done:
             next_step = "book-stress-run, then book-stress-apply --confirm (or book-finish --confirm)"
         elif (workspace / "promotion.json").is_file():
@@ -93,7 +103,7 @@ def status(workspace: Path, book: str) -> dict:
             "headword_ai_complete": stress_ai_done,
             "all_automatic_stages_complete": bool(completed and all(completed.get(x) for x in (
                 "expressions_scanned", "relationships_completed", "constructions_completed"))
-                and aftercare_done and stress_ai_done),
+                and aftercare_done and stress_ai_done and (family_done or not family_required)),
             "manual_exceptions": uncertain + (completed.get("relationship_review", 0) if completed else 0),
             "workspace": workspace.name, "book": book, "edition": books[0]["edition"],
             "pages_imported": pages, "review_decisions": statuses,

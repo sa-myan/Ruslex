@@ -51,9 +51,15 @@ An unfinished book workspace created under core version 1 can use `./process.sh 
 
 Check an already-approved pair, edit its difference in usage from one word page, then open the other word and the Relationships catalogue. Both should show the edit; **Original AI explanation** should still contain the saved AI text. Check that an account without editor permission has no editing controls.
 
+## Word families (core schema version 3)
+
+The same backed-up deployment adds explicit families, editable membership, prefix branches and a family review queue. Earlier cleanup and paronym backfill are not repeated when core version 2 is already installed. [Word families](WORD_FAMILIES.md) documents discovery, status/logs, review, Undo and the manual acceptance checks.
+
+`maintain` now also discovers families after evidence/examples/provenance. `book-finish` runs a book-scoped family audit after promotion and stress, using the book's saved model. It applies clear AI agreements and stages uncertain cases. Book status keeps this stage unfinished until application succeeds. A second pass with the same AI is a consistency check, not independent reference verification.
+
 ## Audit existing evidence and example coverage
 
-After deployment, this foreground command performs guarded deterministic POS repair, evidence, examples, then reliable provenance backfill, with a backup before each data-application phase:
+After deployment, this foreground command performs guarded deterministic POS repair, evidence, examples, reliable provenance backfill, then word-family discovery, with a backup before each data-application phase:
 
 ```bash
 ./process.sh maintain core_cleanup_v1 --model openai/gpt-6.1-sol

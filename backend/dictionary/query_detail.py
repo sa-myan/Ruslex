@@ -6,7 +6,7 @@ private to authenticated readers, as established in the existing API.
 
 from collections import defaultdict
 from django.db import connections
-from lexicon_core import repair
+from lexicon_core import repair, families
 
 from django.db.models import Q
 
@@ -196,6 +196,11 @@ def _relation_rows(word_id: int, private_notes: bool) -> list[dict]:
         [item for item in other_sense_ids if item]
     )
 
+    connection = connections[LEXICON]
+    connection.ensure_connection()
+    origins = families.relation_origins(
+        connection.connection, [r.id for r in relations]
+    )
     rows = []
     for relation in relations:
         outgoing = relation.source_lexeme_id == word_id
@@ -223,6 +228,7 @@ def _relation_rows(word_id: int, private_notes: bool) -> list[dict]:
         rows.append(
             {
                 "id": relation.id,
+                **origins.get(relation.id, {}),
                 "source_lexeme_id": relation.source_lexeme_id,
                 "target_lexeme_id": relation.target_lexeme_id,
                 "relation_type": relation.relation_type,
@@ -415,6 +421,7 @@ def detail(word_id: int, *, private_notes: bool = False) -> dict:
         "metadata": metadata_for(word_id),
         "external_links": links,
         "relations": _relation_rows(word_id, private_notes),
+        "families": families.memberships(connections[LEXICON].connection, word_id),
         "components": components,
         "occurs_in": occurs_in,
         "constructions": construction_links(word_id),

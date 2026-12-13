@@ -9,6 +9,7 @@
   import ConstructionReview from './ConstructionReview.svelte';
   import SenseCleanup from './SenseCleanup.svelte';
   import RelationshipReview from './RelationshipReview.svelte';
+  import FamilyReview from './FamilyReview.svelte';
   import OcrReview from './OcrReview.svelte';
 
   type Category = {
@@ -87,6 +88,8 @@
       <SenseCleanup />
     {:else if selected === 'paronyms' && $editMode}
       <RelationshipReview paronyms />
+    {:else if selected === 'families' && $editMode}
+      <FamilyReview />
     {:else if selected === 'relationships' && $editMode}
       <RelationshipReview />
     {:else}

@@ -105,7 +105,7 @@ case "$command" in
     esac
     shift
     case "${1:-}:${2:-}" in
-      book-run:*|book-stress-run:*|enrich-run:*|run:*|resolve:*|quality:run|paronyms:run|stress:ai-run|constructions:scan|sense-cleanup:suggest) ;;
+      book-run:*|book-stress-run:*|enrich-run:*|run:*|resolve:*|quality:run|families:run|paronyms:run|stress:ai-run|constructions:scan|sense-cleanup:suggest) ;;
       *) echo 'Background jobs support AI analysis commands only.' >&2; exit 2 ;;
     esac
     ensure_state
@@ -126,6 +126,8 @@ case "$command" in
       compose run --rm --no-deps promoter python -m processing.cli quality apply "$name-$kind" --confirm
     done
     compose run --rm --no-deps promoter python -m processing.cli quality origins "$name-origins" --confirm
+    compose run --rm --no-deps worker python -m processing.cli families run "$name-families" "$@"
+    compose run --rm --no-deps promoter python -m processing.cli families apply "$name-families" --confirm
     ;;
   quality)
     case "${1:-}" in
@@ -135,6 +137,16 @@ case "$command" in
       *) echo 'Use ./process.sh quality {run|plan|apply} NAME' >&2; exit 2 ;;
     esac
     ;;
+  families)
+    case "${1:-}" in
+      run) ensure_state; compose run --rm --no-deps worker python -m processing.cli families "$@" ;;
+      plan|status) compose run --rm --no-deps -T rehearsal python -m processing.cli families "$@" ;;
+      apply) compose run --rm --no-deps promoter python -m processing.cli families "$@" ;;
+      *) echo 'Use ./process.sh families {run|plan|status|apply} NAME' >&2; exit 2 ;;
+    esac
+    ;;
+  book-families-run) ensure_state; compose run --rm --no-deps worker python -m processing.cli "$command" "$@" ;;
+  book-families-apply) compose run --rm --no-deps promoter python -m processing.cli "$command" "$@" ;;
   paronyms)
     case "${1:-}" in
       init|stage) compose run --rm --no-deps promoter python -m processing.cli paronyms "$@" ;;
@@ -252,6 +264,8 @@ case "$command" in
     ensure_state
     compose run --rm --no-deps worker python -m processing.cli book-stress-run "$name"
     compose run --rm --no-deps promoter python -m processing.cli book-stress-apply "$name" --confirm
+    compose run --rm --no-deps worker python -m processing.cli book-families-run "$name"
+    compose run --rm --no-deps promoter python -m processing.cli book-families-apply "$name" --confirm
     echo 'Book finish succeeded. Review remaining human exceptions in the website.'
     ;;
   book-promote|book-aftercare)

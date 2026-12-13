@@ -1877,6 +1877,9 @@ def main() -> None:
         check_textbook_page_permissions(anonymous, reviewer, editor, connections)
         check_book_reader(anonymous, reviewer, editor, connections)
         check_paronym_review(anonymous, reviewer, editor, connections)
+        from family_smoke import run as check_family_api
+
+        check_family_api(check, json_request, anonymous, reviewer, editor, connections)
         check_query_console(anonymous, reviewer, editor, connections)
         check_permissions(anonymous, reviewer, editor)
         check_bad_input(editor)

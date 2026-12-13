@@ -7,6 +7,7 @@ The existing URL paths and JSON response shapes are deliberately unchanged.
 
 import json
 import logging
+import sqlite3
 from functools import wraps
 
 from django.core.exceptions import ValidationError
@@ -69,7 +70,7 @@ def api_errors(view):
             return respond({"detail": str(exc)}, 400)
         except LookupError as exc:
             return respond({"detail": str(exc)}, 404)
-        except IntegrityError:
+        except (IntegrityError, sqlite3.IntegrityError):
             # Do not log request bodies: entry notes and user data may be private.
             logger.warning("Dictionary constraint conflict at %s", request.path)
             return respond({"detail": "Database constraint conflict"}, 409)

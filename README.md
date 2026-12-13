@@ -10,6 +10,7 @@ inside a web request.
 | You want to… | Read |
 | --- | --- |
 | Upgrade the repaired app/database, audit evidence/examples, and verify behavior | [Core repair release](docs/CORE_REPAIR_RELEASE.md) |
+| Browse and edit root families, prefix branches, and run their AI audit | [Word families](docs/WORD_FAMILIES.md) |
 | Understand the VPS, Docker, Caddy and where files live | [VPS foundations](docs/VPS_FOUNDATIONS.md) |
 | Finish the v2 pronunciation, abbreviation and forms release | [V2 release checklist](docs/RELEASE_V2.md) |
 | Install, build, deploy or roll back the website | [Deployment](docs/DEPLOYMENT.md) |

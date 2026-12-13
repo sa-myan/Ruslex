@@ -25,6 +25,8 @@ MAX_BYTES = 1_048_576
 BACKUPS = 2
 KEEP_RUNS = 10
 TASKS = {
+    ("families", "run"): "Word-family / prefix audit",
+    ("book-families-run",): "Book word families",
     ("quality", "run"): "Evidence / example quality audit",
     ("book-run",): "Book processing",
     ("book-stress-run",): "Book stress / yo review",

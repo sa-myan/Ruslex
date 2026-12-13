@@ -52,6 +52,7 @@
     {#if $user?.can_review}
       <NavLink href="/books" title="Books" symbol="▥" onNavigate={onClose} />
     {/if}
+    <NavLink href="/families" title="Word families" symbol="⋈" onNavigate={onClose} />
     <NavLink href="/relationships" title="Relationships" symbol="↔" onNavigate={onClose} />
     <NavLink href="/stats" title="Statistics" symbol="▤" onNavigate={onClose} />
     <NavLink href="/constructions" title="Constructions" symbol="◇" onNavigate={onClose} />

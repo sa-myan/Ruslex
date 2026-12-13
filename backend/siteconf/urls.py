@@ -6,6 +6,7 @@ from django.http import FileResponse, HttpResponse
 from django.conf import settings
 from accounts import api as accounts
 from dictionary import api as dictionary
+from dictionary import family_api
 
 
 def spa(request):
@@ -16,6 +17,12 @@ def spa(request):
 
 
 urlpatterns = [
+    path("api/families", family_api.catalogue),
+    path("api/families/<int:family_id>", family_api.detail),
+    path("api/families/<int:family_id>/members", family_api.member),
+    path("api/families/<int:family_id>/members/<int:member_id>", family_api.member),
+    path("api/family-review/next", family_api.review_next),
+    path("api/family-review/<int:review_id>/decision", family_api.review_decide),
     path("api/source-media/<int:media_id>", dictionary.source_media),
     path("admin/", admin.site.urls),
     path("healthz", dictionary.health),

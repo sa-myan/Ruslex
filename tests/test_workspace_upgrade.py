@@ -107,7 +107,7 @@ class WorkspaceUpgradeTests(unittest.TestCase):
             with sqlite3.connect(self.work / name) as db:
                 db.execute("ALTER TABLE lexeme_relations DROP COLUMN explanation")
                 db.execute("ALTER TABLE lexeme_relations DROP COLUMN ai_explanation")
-                db.execute("DELETE FROM _rx_versions WHERE version=2")
+                db.execute("DELETE FROM _rx_versions WHERE version>=2")
         with sqlite3.connect(self.work / "candidate.db") as db:
             db.execute("DELETE FROM _rx_evidence_candidates")
             db.execute(
@@ -123,7 +123,11 @@ class WorkspaceUpgradeTests(unittest.TestCase):
         self.assertTrue(upgrade(self.live, self.work)["compatible"])
         self.assertEqual((self.work / "candidate.db").read_bytes(), original)
         self.assertTrue(upgrade(self.live, self.work, confirmed=True)["upgraded"])
-        self.assertTrue((self.work / "before-core-upgrade-v2/candidate.db").is_file())
+        self.assertTrue(
+            (
+                self.work / f"before-core-upgrade-v{repair.VERSION}/candidate.db"
+            ).is_file()
+        )
         self.assertEqual(self.batch.read_text(), '{"retained":"unchanged"}')
         with sqlite3.connect(self.work / "candidate.db") as db:
             self.assertEqual(

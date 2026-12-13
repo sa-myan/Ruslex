@@ -28,6 +28,8 @@
   import Operations from './pages/Operations.svelte';
   import Recovery from './pages/Recovery.svelte';
   import ContentReview from './pages/ContentReview.svelte';
+  import Families from './pages/Families.svelte';
+  import FamilyReview from './pages/FamilyReview.svelte';
   import Relationships from './pages/Relationships.svelte';
   import QueryConsole from './pages/QueryConsole.svelte';
 
@@ -42,6 +44,7 @@
   let wordMatch = $derived(path.match(/^\/word\/(\d+)(\/references)?$/));
   let textbookPageMatch = $derived(path.match(/^\/textbook-page\/(\d+)$/));
   let constructionMatch = $derived(path.match(/^\/construction\/(\d+)$/));
+  let familyMatch = $derived(path.match(/^\/families\/(\d+)$/));
   let bookMatch = $derived(path.match(/^\/books\/(\d+)$/));
   $effect(() => {
     document.body.classList.toggle('ruslex-drawer-open', menuOpen && !desktopSidebar);
@@ -215,6 +218,12 @@
           <ContentReview />
         {:else if path === '/operations' && $user?.can_operations}
           <Operations />
+        {:else if path === '/families'}
+          <Families />
+        {:else if familyMatch}
+          <Families familyId={Number(familyMatch[1])} />
+        {:else if path === '/family-review' && $editMode}
+          <FamilyReview />
         {:else if path === '/relationships'}
           <Relationships />
         {:else if path === '/stats'}
