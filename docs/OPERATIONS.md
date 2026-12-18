@@ -144,9 +144,12 @@ restore only after confirming acceptable data loss.
 ./process.sh help
 ```
 
-Processing is not a daemon and does not need a Caddy site. Run it only when
-needed; do not overlap AI processing with a large web image build on a small
-VPS. See [BOOK_PROCESSING.md](BOOK_PROCESSING.md) for the complete workflow.
+Run processing on demand and schedule large image builds around AI jobs on a
+small VPS. Follow [Book automation](BOOK_AUTOMATION.md) for new imports and the
+[book processing reference](BOOK_PROCESSING.md) for individual commands. For
+the existing dictionary, see the [maintenance workflow](CORE_REPAIR_RELEASE.md#audit-existing-evidence-and-example-coverage).
+Its `maintain` command finishes evidence, examples, and provenance before it
+runs word-family discovery.
 
 ## Diagnosing common failures
 

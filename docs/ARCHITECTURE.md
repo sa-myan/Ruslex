@@ -88,4 +88,4 @@ single web container and temporary processing containers are a deliberately
 small operational footprint for a 2 GB VPS.
 
 Read [VPS_FOUNDATIONS.md](VPS_FOUNDATIONS.md), [DEPLOYMENT.md](DEPLOYMENT.md),
-[BOOK_PROCESSING.md](BOOK_PROCESSING.md), and [OPERATIONS.md](OPERATIONS.md).
+[BOOK_AUTOMATION.md](BOOK_AUTOMATION.md), and [OPERATIONS.md](OPERATIONS.md).
