@@ -169,7 +169,9 @@ cd /srv/apps/ruslex
 
 Do not store API credentials in Git or the public website `.env`. OpenCode
 state lives on the VPS under `/srv/data/ruslex/processing/state`; protect and
-back it up. The process image uses OpenCode v2.4.0; account connection, model
+back it up. The process image uses OpenCode v2.4.0 by default; optionally
+[install and authenticate Antigravity](OPERATIONS.md#optional-google-antigravity-provider)
+for a separate Google account. Account connection, model
 IDs, quotas, and billing remain provider-specific. AI **calls have not been
 verified against your provider** in the development environment; do a
 `--max-batches 1` trial first.
@@ -494,7 +496,9 @@ AI text is untrusted source content. The model receives selected OCR text and
 is configured with denied tool permissions; it does not get database write
 access. Enforced boundaries are Docker's filesystem mounts and a separate,
 network-disabled promotion operation. The OpenCode configuration denies tools at both the agent-permissions and
-policy levels; this is additional defense, not a substitute for filesystem
+policy levels; the optional Antigravity profile uses its own denied tool
+permissions and an isolated working directory. These are additional defenses,
+not a substitute for filesystem
 mount boundaries and a network-disabled promoter.
 
 Workspaces and original OCR are private data; they can grow substantially.

@@ -98,7 +98,7 @@ transaction. This is acceptable for the current app, but record the backup
 time, especially before changing admin permissions or restoring both DBs.
 
 **Backups on the same VPS do not protect against VPS loss.** Also copy backups,
-OCR originals, and the private `.env`/OpenCode credentials to a secure,
+OCR originals, and the private `.env`/AI provider credentials to a secure,
 encrypted off-server destination. A scheduled backup can invoke
 `cd /srv/apps/ruslex && ./manage.sh backup` as the deployment user; use your
 existing VPS guide for systemd timers and off-site synchronization.
@@ -151,6 +151,56 @@ the existing dictionary, see the [maintenance workflow](CORE_REPAIR_RELEASE.md#a
 Its `maintain` command finishes evidence, examples, and provenance before it
 runs word-family discovery.
 
+### Optional Google Antigravity provider
+
+OpenCode remains the default and continues to use the existing login and
+model IDs. To use a signed-in Google account through the official headless
+Antigravity CLI instead, first finish or stop active jobs at a saved
+checkpoint. On the VPS, with this branch checked out:
+
+```bash
+./process.sh build
+./process.sh antigravity install
+./process.sh antigravity auth
+./process.sh antigravity status
+./process.sh antigravity models
+```
+
+Only `install` downloads Google's CLI (from its
+[official installer](https://antigravity.google/docs/getting-started/));
+`auth` uses Google's [SSH login flow](https://antigravity.google/docs/install/).
+Open the sign-in URL locally and paste the authorization code into your own
+SSH terminal. Do not share the code or credentials. There is no Gemini API
+key required for account login. The CLI and its dedicated profile persist in
+`$DATA_ROOT/processing/state/antigravity`, separate from OpenCode. Protect
+that directory like the other credentials. An image rebuild does not require
+reinstallation; rerun `install` explicitly to upgrade the CLI when no
+processing jobs are running.
+
+Select the provider with the model ID, for example:
+
+```bash
+./process.sh quality run google_evidence_trial --kind evidence --max-items 10 \
+  --model antigravity/gemini-4-hydrogen-medium
+./process.sh quality run openai_evidence_trial --kind evidence --max-items 10 \
+  --model openai/gpt-6.2-sol
+```
+
+Use a Gemini slug actually listed by `antigravity models` for your account.
+These sample audits only save review proposals; do not apply the sample
+audits. Compare their logged times, the actual proposals, and the amount of
+manual review needed. Start with one worker before testing concurrency.
+
+Every AI workflow uses the same provider selection and validation path.
+Google and OpenCode account quotas are independent; a Google cooldown does
+not pause OpenAI requests. There is deliberately no silent provider fallback:
+resume a partially completed audit with its original name and model. To
+compare or switch providers, start a distinct new audit/workspace, without
+discarding prior checkpoints. Do not run competing writers on the same
+workspace. Account eligibility, model availability, quotas and real response
+quality must be verified with the short VPS trial; the offline tests do not
+contact either account.
+
 ## Diagnosing common failures
 
 | Symptom | Check | Typical resolution |
@@ -164,6 +214,7 @@ runs word-family discovery.
 | Promotion says live changed | A web user edited dictionary since workspace began | New workspace from fresh live snapshot |
 | OpenCode `EACCES` under `/state` | `./process.sh doctor` | `./process.sh repair-state`, then retry `version` |
 | OpenCode login/model fails | `./process.sh version`, `./process.sh auth`, model ID | Provider/CLI compatibility; test one small batch |
+| Antigravity login/model fails | `./process.sh antigravity version`, `status`, `models` (same prefix) | Authenticate again with `./process.sh antigravity auth`; use a listed slug; retry a small audit |
 | Restore refuses `-wal` or `-shm` | SQLite sidecar left after stop | Diagnose journal state before manual intervention |
 
 ## Maintenance schedule

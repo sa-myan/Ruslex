@@ -214,6 +214,25 @@ class ProcessingLauncherTest(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "scripts/processing_logs.py audit --runs")
         self.assertEqual(self.log_lines(), [])
 
+    def test_antigravity_install_and_login_run_only_in_setup_service(self):
+        self.assertEqual(self.run_command("antigravity", "install").returncode, 0)
+        self.assertIn("state-init", self.log_lines()[0])
+        self.assertIn("antigravity python -m processing.antigravity install", self.log_lines()[1])
+        self.assertEqual(self.run_command("antigravity", "auth").returncode, 0)
+        self.assertIn("antigravity python -m processing.antigravity auth", self.log_lines()[2])
+        self.assertEqual(self.run_command("antigravity", "models").returncode, 0)
+        self.assertIn("antigravity python -m processing.antigravity models", self.log_lines()[3])
+        self.assertNotEqual(self.run_command("antigravity", "unknown").returncode, 0)
+        self.assertEqual(len(self.log_lines()), 4)
+
+    def test_antigravity_setup_has_only_its_own_state_mount(self):
+        compose = (PROJECT / "docker-compose.processing.yml").read_text()
+        setup = compose.split("  antigravity:\n", 1)[1].split("  rehearsal:", 1)[0]
+        mounts = [line.strip() for line in setup.splitlines() if line.strip().startswith("-")]
+        self.assertEqual(mounts, [
+            '- "${DATA_ROOT}/processing/state/antigravity:/state/antigravity"'
+        ])
+
     def test_bad_uid_does_not_launch_docker(self):
         (self.project / ".env").write_text(
             f"DATA_ROOT={self.data}\nPUID=0\nPGID=1234\n"

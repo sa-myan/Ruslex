@@ -38,6 +38,21 @@ On the first run, you can add `--verify-model 'provider/independent-model'` for
 independent checks. Later runs reuse the saved model settings. The
 `--max-batches 1` trial is optional and checks provider access before a full run.
 
+OpenCode is unchanged. If you have set up the optional
+[Antigravity provider](OPERATIONS.md#optional-google-antigravity-provider),
+the new workspace can use one model from each provider, for example:
+
+```sh
+./process.sh book-run book3 --model openai/gpt-6.2-sol \
+  --verify-model antigravity/gemini-4-hydrogen-medium --max-batches 1
+```
+
+Or use Antigravity as the primary model and OpenCode as the verifier.
+Verify the exact Gemini model slug with `./process.sh antigravity models`.
+Verification only occurs at the existing independent-check stages; selecting
+a second provider does not duplicate every AI call. Keep both saved model IDs
+unchanged when continuing a workspace.
+
 `book-run` resumes OCR classification, word and sense enrichment, expression
 extraction, relationship and construction discovery, and vocabulary
 auto-review. It also checks textbook excerpts and fills example gaps for new
@@ -50,7 +65,7 @@ check persistent logs with `./process.sh logs book3 --task book-run --follow`.
 
 ### Optional parallel AI requests
 
-The default remains sequential for backwards compatibility. To perform up to three independent OpenCode model requests concurrently in **one** coordinator, use:
+The default remains sequential for backwards compatibility. To perform up to three independent AI model requests concurrently in **one** coordinator, use:
 
 ```sh
 ./process.sh book-run book3 --workers 2

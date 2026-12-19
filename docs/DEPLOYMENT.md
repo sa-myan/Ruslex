@@ -131,13 +131,16 @@ free -h
 ./manage.sh status
 ```
 
-## OpenCode state permissions (first build and repair)
+## AI provider state permissions (first build and repair)
 
 The processing worker is not root: its Linux UID/GID come from `PUID` and
 `PGID` in `.env`. OpenCode stores credentials, logs and cache under
 `/state` inside that container, backed by
 `$DATA_ROOT/processing/state` on the VPS. Docker may create a missing host
 bind-mount directory as root, which prevents the worker from writing logs.
+The optional Antigravity CLI and separate Google credentials live in the
+private `/state/antigravity` subdirectory; see
+[provider setup](OPERATIONS.md#optional-google-antigravity-provider).
 
 `./process.sh build` prepares this directory once. The first `./process.sh`
 command also prepares it if it hasn't been initialized. Its setup operation

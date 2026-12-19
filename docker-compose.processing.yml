@@ -27,6 +27,13 @@ services:
       - "${DATA_ROOT}/lexicon:/live:ro"
       - "${DATA_ROOT}/backups:/backups:ro"
       - "${DATA_ROOT}/processing/state:/state"
+  antigravity:
+    <<: *processing
+    # Optional installer and interactive Google login: no dictionary, book,
+    # workspace or OpenCode credential mounts.
+    volumes:
+      - "${DATA_ROOT}/processing/state/antigravity:/state/antigravity"
+
   rehearsal:
     <<: *processing
     # Disposable stress tests: no network, no AI credentials, no live writes.
@@ -50,8 +57,8 @@ services:
       - "${DATA_ROOT}/source-media:/media"
 
   state-init:
-    # Run only when OpenCode state needs initialization or repair.
-    # Root can repair the processing directory and private OpenCode state only.
+    # Run only when private AI state needs initialization or repair.
+    # Root can repair the processing directory and private AI state only.
     image: "${PROCESSING_IMAGE:-ruslex-processing:local}"
     build:
       context: .
@@ -69,10 +76,10 @@ services:
       - |
         set -eu
         umask 077
-        mkdir -p /processing/status /processing/state/config /processing/state/data /processing/state/cache
+        mkdir -p /processing/status /processing/state/config /processing/state/data /processing/state/cache /processing/state/antigravity
         chown "${PUID}:${PGID}" /processing /processing/status
         chmod 750 /processing
         chown -R "${PUID}:${PGID}" /processing/state
-        chmod 700 /processing/state /processing/state/config /processing/state/data /processing/state/cache
+        chmod 700 /processing/state /processing/state/config /processing/state/data /processing/state/cache /processing/state/antigravity
         touch /processing/state/.ruslex-ready-${PUID}
         chown "${PUID}:${PGID}" /processing/state/.ruslex-ready-${PUID}

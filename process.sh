@@ -80,6 +80,20 @@ case "$command" in
     ensure_state
     compose run --rm --no-deps --entrypoint opencode worker auth login
     ;;
+  antigravity)
+    case "${1:-}" in
+      install)
+        # Older state markers predate the dedicated Google profile.
+        state_directory >/dev/null
+        setup_state
+        ;;
+      auth|status|models|version)
+        ensure_state
+        ;;
+      *) echo 'Use ./process.sh antigravity {install|auth|status|models|version}' >&2; exit 2 ;;
+    esac
+    compose run --rm --no-deps antigravity python -m processing.antigravity "$@"
+    ;;
   version)
     ensure_state
     compose run --rm --no-deps --entrypoint opencode worker --version

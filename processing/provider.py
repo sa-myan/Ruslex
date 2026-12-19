@@ -1,4 +1,4 @@
-"""Isolated OpenCode calls with shared, persistent provider-limit cooldowns."""
+"""Isolated AI calls with shared, persistent provider-limit cooldowns."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ import threading
 import time
 
 from .storage import atomic_json
-from . import monitor
+from . import monitor, antigravity
 
 
 class ProviderLimit(RuntimeError):
@@ -35,7 +35,7 @@ class ContextLimit(RuntimeError):
     """This input needs a smaller batch, rather than a provider cooldown."""
 
 
-def _error(value) -> RuntimeError:
+def _error(value, provider_name="OpenCode") -> RuntimeError:
     """Recognize structured and textual limits without retrying invalid credentials."""
     text = (
         json.dumps(value, ensure_ascii=False) if not isinstance(value, str) else value
@@ -56,7 +56,7 @@ def _error(value) -> RuntimeError:
         )
     )
     if not limited:
-        return RuntimeError("OpenCode error: " + text[:1000])
+        return RuntimeError(provider_name + " error: " + text[:1000])
     delay = None
 
     # Retry-After may be seconds, an HTTP date, or a provider retryDelay duration.
@@ -135,22 +135,27 @@ def model_response(stdout: str):
         if isinstance(event, dict) and event.get("type") == "error":
             raise _error(event.get("error"))
     raw = "".join(chunks).strip() if chunks else stdout.strip()
+    return _parse_model_json(raw, "OpenCode", inspect_errors=not chunks)
+
+
+def _parse_model_json(raw: str, provider_name: str, *, inspect_errors=False):
+    raw = raw.strip()
     if raw.startswith("```"):
         raw = re.sub(r"\A```(?:json)?\s*|\s*```\Z", "", raw)
     try:
         parsed = json.loads(raw)
-        if not chunks and isinstance(parsed, dict) and parsed.get("error"):
+        if inspect_errors and isinstance(parsed, dict) and parsed.get("error"):
             problem = _error(parsed["error"])
             if isinstance(problem, ProviderLimit):
                 raise problem
         return parsed
     except json.JSONDecodeError as exc:
-        if not chunks:
+        if inspect_errors:
             problem = _error(raw)
             if isinstance(problem, ProviderLimit):
                 raise problem from exc
         raise ModelResponseError(
-            f"OpenCode returned incomplete or invalid JSON ({len(raw)} characters; {exc.msg} at line {exc.lineno}, column {exc.colno})."
+            f"{provider_name} returned incomplete or invalid JSON ({len(raw)} characters; {exc.msg} at line {exc.lineno}, column {exc.colno})."
         ) from exc
 
 
@@ -339,8 +344,76 @@ def _opencode_once(prompt: str, model: str, executable: str, timeout: int):
         return model_response(result.stdout)
 
 
+def _antigravity_once(prompt: str, model: str, timeout: int):
+    slug = model.partition("/")[2]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", slug):
+        raise ValueError("Use antigravity/<slug from agy models>")
+    executable, env = antigravity.prepare()
+    with tempfile.TemporaryDirectory(prefix="lexicon-enrichment-") as temp:
+        env["PWD"] = temp
+        try:
+            result = subprocess.run(
+                [
+                    executable,
+                    "--print", prompt,
+                    "--model", slug,
+                    "--output-format", "json",
+                    "--print-timeout", f"{timeout}s",
+                ],
+                cwd=temp,
+                env=env,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=timeout + 5,
+                check=False,
+                stdin=subprocess.DEVNULL,
+            )
+        except FileNotFoundError as exc:
+            raise RuntimeError(
+                "Antigravity is not installed; run ./process.sh antigravity install"
+            ) from exc
+        except subprocess.TimeoutExpired as exc:
+            raw = "\n".join(
+                x.decode(errors="replace") if isinstance(x, bytes) else x or ""
+                for x in (exc.stdout, exc.stderr)
+            )
+            problem = _error(raw, "Antigravity")
+            if isinstance(problem, (ProviderLimit, ContextLimit)):
+                raise problem from exc
+            raise RuntimeError(
+                "Antigravity request timed out. Saved batches are retained for resumption."
+            ) from exc
+    try:
+        envelope = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        envelope = None
+    if isinstance(envelope, dict) and envelope.get("status"):
+        if result.returncode or envelope["status"] != "SUCCESS" or envelope.get("error"):
+            # Never inspect successful model text for rate-limit keywords.
+            failure = {
+                "status": envelope["status"],
+                "error": envelope.get("error"),
+                "stderr": result.stderr[-2000:],
+            }
+            raise _error(failure, "Antigravity")
+        response = envelope.get("response")
+        if not isinstance(response, str):
+            raise ModelResponseError("Antigravity returned no textual response.")
+        return _parse_model_json(response, "Antigravity")
+    if result.returncode:
+        raise _error((result.stdout + "\n" + result.stderr)[-3000:], "Antigravity")
+    # A CLI-level error may be printed without a complete envelope.
+    problem = _error(result.stderr, "Antigravity")
+    if isinstance(problem, (ProviderLimit, ContextLimit)):
+        raise problem
+    raise ModelResponseError("Antigravity returned an invalid JSON envelope.")
+
+
 def opencode(prompt: str, model: str, executable: str, timeout: int):
+    """Call the selected model; legacy name kept for existing workflow callers."""
     scope = _scope(model)
+    provider_name = "Antigravity" if scope == "antigravity" else "OpenCode"
     with _guard:
         probe_lock = _probe_locks.setdefault(scope, threading.Lock())
     attempts = 0
@@ -353,7 +426,10 @@ def opencode(prompt: str, model: str, executable: str, timeout: int):
             _wait(scope)
             observed = _deadline(scope)
             try:
-                response = _opencode_once(request_prompt, model, executable, timeout)
+                if scope == "antigravity":
+                    response = _antigravity_once(request_prompt, model, timeout)
+                else:
+                    response = _opencode_once(request_prompt, model, executable, timeout)
             except ProviderLimit as exc:
                 monitor.publish(
                     state="waiting",
@@ -372,7 +448,7 @@ def opencode(prompt: str, model: str, executable: str, timeout: int):
                 invalid_responses += 1
                 if invalid_responses >= 3:
                     raise ModelResponseError(
-                        f"OpenCode returned incomplete or invalid JSON after 3 attempts ({exc}); saved batches are retained."
+                        f"{provider_name} returned incomplete or invalid JSON after 3 attempts ({exc}); saved batches are retained."
                     ) from exc
                 print(
                     f"[AI provider] {exc} Retry {invalid_responses}/2 with a complete, concise response.",
