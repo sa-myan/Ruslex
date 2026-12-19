@@ -157,6 +157,37 @@ class ProcessingTest(unittest.TestCase):
             kinds["прочитанный/PRTF"]["reason"],
             "participial_headword_needs_lexical_verification")
 
+    def test_parallel_ocr_uses_multiple_ai_calls_but_serial_db_updates(self):
+        import threading
+        self.import_page()
+        live_bytes = self.live.read_bytes()
+        gate = threading.Barrier(2, timeout=5)
+
+        def model(prompt, name, executable, timeout):
+            batch = json.loads(prompt.split("INPUT:\n", 1)[1])
+            gate.wait()
+            return {"results": [
+                {"id": item["id"], "decision": "review",
+                 "confidence": "low", "entries": [],
+                 "reason": "Synthetic ambiguous input"}
+                for item in batch
+            ]}
+
+        with patch("processing.forms.opencode", side_effect=model) as mock:
+            from processing.forms import resolve as resolve_forms
+            with write_database(self.workspace / "candidate.db") as db:
+                result = resolve_forms(
+                    db, workspace=self.workspace, book="Book Two",
+                    model="fake", batch_size=1, max_batches=2, workers=2,
+                )
+                self.assertEqual(result["batches"], 2)
+                self.assertEqual(db.execute(
+                    "SELECT COUNT(*) FROM reviews WHERE status='needs_review'"
+                ).fetchone()[0], 2)
+            self.assertEqual(mock.call_count, 2)
+        self.assertEqual(self.live.read_bytes(), live_bytes)
+        self.assertEqual(len(list((self.workspace / "form_reviews").glob("*.json"))), 2)
+
     def test_book_status_summarizes_pending_forms_without_writing(self):
         self.import_page()
         candidate = self.workspace / "candidate.db"

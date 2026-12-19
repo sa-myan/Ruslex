@@ -2,8 +2,9 @@
 """Build and deploy only Ruslex; never modify shared Caddy or other apps.
 
 Uses the current Git working tree. Default deploy requires a clean tree.
-Database migrations apply only to Django's admin DB, never the lexicon DB.
+Deploy coordinates the versioned lexicon upgrade and Django admin migrations.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -16,12 +17,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 
 def call(*command: str, capture: bool = False) -> str:
     print("+", " ".join(command), flush=True)
-    result = subprocess.run(command, cwd=ROOT, text=True, check=True,
-                            stdout=subprocess.PIPE if capture else None)
+    result = subprocess.run(
+        command,
+        cwd=ROOT,
+        text=True,
+        check=True,
+        stdout=subprocess.PIPE if capture else None,
+    )
     return result.stdout.strip() if capture else ""
 
 
@@ -40,12 +47,21 @@ def preflight(allow_dirty=False):
     if not (ROOT / ".env").is_file():
         raise RuntimeError("Missing .env; run ./manage.sh init")
     if not allow_dirty and call("git", "status", "--porcelain", capture=True):
-        raise RuntimeError("Uncommitted code changes; commit first or explicitly use --allow-dirty")
+        raise RuntimeError(
+            "Uncommitted code changes; commit first or explicitly use --allow-dirty"
+        )
     compose("config", "--quiet")
     call("docker", "network", "inspect", "proxy", capture=True)
     from install import validate_database
-    data_root = next((line.split("=", 1)[1] for line in (ROOT / ".env").read_text().splitlines()
-                      if line.startswith("DATA_ROOT=")), "/srv/data/ruslex")
+
+    data_root = next(
+        (
+            line.split("=", 1)[1]
+            for line in (ROOT / ".env").read_text().splitlines()
+            if line.startswith("DATA_ROOT=")
+        ),
+        "/srv/data/ruslex",
+    )
     validate_database(Path(data_root) / "lexicon" / "lexicon.db")
     return Path(data_root)
 
@@ -65,13 +81,22 @@ def healthcheck():
 
 def migrate():
     for command in (
+        ("repair_lexicon", "--apply"),
         ("check_lexicon",),
         ("migrate", "--database=default", "--noinput"),
         ("initialize_roles",),
         ("check",),
     ):
-        compose("run", "--rm", "--no-deps", "--entrypoint", "python",
-                "web", "manage.py", *command)
+        compose(
+            "run",
+            "--rm",
+            "--no-deps",
+            "--entrypoint",
+            "python",
+            "web",
+            "manage.py",
+            *command,
+        )
 
 
 def build():
@@ -112,18 +137,61 @@ def preserve_previous_image() -> str:
     return ""
 
 
+def schema_upgrade_pending(root):
+    import sqlite3
+    from lexicon_core.repair import VERSION
+
+    path = root / "lexicon" / "lexicon.db"
+    if not path.is_file():
+        return False  # preflight validates real deployments
+    with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='_rx_versions'"
+        ).fetchone():
+            return True
+        return not db.execute(
+            "SELECT 1 FROM _rx_versions WHERE version=?", (VERSION,)
+        ).fetchone()
+
+
 def deploy(*, allow_dirty=False):
     root = preflight(allow_dirty)
+    (root / "processing" / "status").mkdir(parents=True, exist_ok=True)
+    (root / "source-media").mkdir(parents=True, exist_ok=True)
     previous_image = preserve_previous_image()
     build()
-    # Back up both databases before any admin migration or service replacement.
+    upgrading = schema_upgrade_pending(root)
+    if upgrading:
+        running = call(
+            "docker",
+            "ps",
+            "-q",
+            "--filter",
+            "label=com.docker.compose.project=ruslex-processing",
+            capture=True,
+        )
+        if running.strip():
+            raise RuntimeError(
+                "Processing is running. Stop or finish it before the core migration; saved batches are retained."
+            )
+    compose("stop", "web")
+    # Capture the last web edit, after writers stop and before either migration.
     call(sys.executable, "scripts/backup.py")
-    migrate()
     try:
+        migrate()
         compose("up", "-d", "--no-deps", "--force-recreate", "web")
         healthcheck()
     except Exception:
-        print("Deployment failed; attempting to restore the previous web image", file=sys.stderr)
+        if upgrading:
+            print(
+                "Core upgrade failed. Web remains stopped: restore the coordinated database backup and matching code before rollback. See docs/CORE_REPAIR_RELEASE.md.",
+                file=sys.stderr,
+            )
+            raise
+        print(
+            "Deployment failed; attempting to restore the previous web image",
+            file=sys.stderr,
+        )
         if previous_image:
             # The saved tag is the verified rollback image, even if Docker
             # changed other tags or removed the original ID during the build.
@@ -138,9 +206,12 @@ def deploy(*, allow_dirty=False):
             )
         # Admin DB migration rollback requires an explicit restore procedure.
         raise
-    output = {"timestamp": datetime.now(timezone.utc).isoformat(),
-              "commit": commit(), "image": compose("images", "-q", "web", capture=True),
-              "previous_image": previous_image}
+    output = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "commit": commit(),
+        "image": compose("images", "-q", "web", capture=True),
+        "previous_image": previous_image,
+    }
     directory = root / "releases"
     directory.mkdir(exist_ok=True, parents=True)
     with (directory / "deployments.jsonl").open("a", encoding="utf-8") as handle:
@@ -150,7 +221,9 @@ def deploy(*, allow_dirty=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("preflight", "build", "migrate", "deploy", "health"))
+    parser.add_argument(
+        "command", choices=("preflight", "build", "migrate", "deploy", "health")
+    )
     parser.add_argument("--allow-dirty", action="store_true")
     args = parser.parse_args()
     if args.command == "preflight":
@@ -159,8 +232,7 @@ def main():
         preflight(allow_dirty=True)
         build()
     elif args.command == "migrate":
-        preflight(allow_dirty=True)
-        migrate()
+        raise RuntimeError("Use ./manage.sh deploy for the coordinated database upgrade")
     elif args.command == "deploy":
         deploy(allow_dirty=args.allow_dirty)
     else:

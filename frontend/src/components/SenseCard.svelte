@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { readState, writeState } from '../lib/pageState';
+  import OriginBadge from './OriginBadge.svelte';
   import { mutate } from '../lib/http';
   import { errorMessage } from '../lib/errors';
   import { editMode } from '../lib/session';
@@ -17,12 +20,39 @@
     onSaveStart: () => void;
   }
 
-  let { entry, sense, refresh, availableTags = [], reloadTags, onSaved, onSaveStart }: Props = $props();
+  let {
+    entry,
+    sense,
+    refresh,
+    availableTags = [],
+    reloadTags,
+    onSaved,
+    onSaveStart,
+  }: Props = $props();
 
   let editing = $state(false);
   let meaning = $state('');
   let description = $state('');
+  let saving = $state(false);
   let busyTag = $state(false);
+  $effect(() => {
+    if (editing) writeState(`sense:${sense.id}`, { meaning, description });
+  });
+  onMount(() => {
+    const saved = readState<{ meaning: string; description: string } | null>(
+      `sense:${sense.id}`,
+      null,
+    );
+    if (saved) {
+      meaning = saved.meaning;
+      description = saved.description;
+      editing = true;
+    }
+  });
+  function discard() {
+    editing = false;
+    writeState(`sense:${sense.id}`, null);
+  }
   let error = $state('');
 
   function start() {
@@ -33,16 +63,20 @@
   }
 
   async function save() {
+    if (saving) return;
+    saving = true;
     onSaveStart();
     error = '';
     try {
       await mutate(`/api/lexemes/${entry.id}/senses/${sense.id}`, 'PUT', { meaning, description });
       if (await refresh()) {
-        editing = false;
+        discard();
         onSaved();
       }
     } catch (err) {
       error = errorMessage(err);
+    } finally {
+      saving = false;
     }
   }
 
@@ -50,7 +84,9 @@
     onSaveStart();
     error = '';
     try {
-      await mutate(`/api/lexemes/${entry.id}/records/senses/${sense.id}/active`, 'PATCH', { active: !sense.active });
+      await mutate(`/api/lexemes/${entry.id}/records/senses/${sense.id}/active`, 'PATCH', {
+        active: !sense.active,
+      });
       if (await refresh()) onSaved();
     } catch (err) {
       error = errorMessage(err);
@@ -64,7 +100,7 @@
     try {
       await mutate(`/api/lexemes/${entry.id}/senses/${sense.id}/tags`, 'POST', {
         name,
-        category: selectedCategory
+        category: selectedCategory,
       });
       if (await refresh()) {
         onSaved();
@@ -105,11 +141,14 @@
     <div class="flex gap-2 items-start">
       <span class="text-xs badge badge-ghost">#{sense.id}</span>
       <h3 class="text-xl font-semibold">{sense.meaning}</h3>
+      <OriginBadge origin={sense.origin} reviewed={sense.reviewed} />
     </div>
     {#if $editMode}
       <div class="flex gap-1">
         <button class="btn btn-xs btn-outline" onclick={start}>Edit</button>
-        <button class="btn btn-xs btn-ghost" onclick={active}>{sense.active ? 'Archive' : 'Restore'}</button>
+        <button class="btn btn-xs btn-ghost" onclick={active}
+          >{sense.active ? 'Delete' : 'Restore'}</button
+        >
       </div>
     {/if}
   </div>
@@ -123,7 +162,12 @@
         <span class="badge badge-outline badge-sm">
           {tag.name}
           {#if $editMode}
-            <button class="ml-1" aria-label={`Remove ${tag.name} tag`} disabled={busyTag} onclick={() => removeTag(tag.id)}>×</button>
+            <button
+              class="ml-1"
+              aria-label={`Remove ${tag.name} tag`}
+              disabled={busyTag}
+              onclick={() => removeTag(tag.id)}>×</button
+            >
           {/if}
         </span>
       {/each}
@@ -131,27 +175,60 @@
   {/if}
 
   {#if editing && $editMode}
-    <form class="bg-base-200 p-3 rounded-lg mt-3 space-y-2" onsubmit={(event) => { event.preventDefault(); void save(); }}>
-      <label class="field"><span>Meaning (English)</span><textarea bind:value={meaning} required></textarea></label>
-      <label class="field"><span>Description</span><textarea bind:value={description}></textarea></label>
-      <button class="btn btn-primary btn-sm">Save</button>
-      <button type="button" class="btn btn-sm ml-2" onclick={() => editing = false}>Cancel</button>
+    <form
+      class="bg-base-200 p-3 rounded-lg mt-3 space-y-2"
+      onsubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <label class="field"
+        ><span>Meaning (English)</span><textarea disabled={saving} bind:value={meaning} required
+        ></textarea></label
+      >
+      <label class="field"
+        ><span>Description</span><textarea disabled={saving} bind:value={description}
+        ></textarea></label
+      >
+      <button class="btn btn-primary btn-sm" disabled={saving}>Save</button>
+      <button type="button" class="btn btn-sm ml-2" disabled={saving} onclick={discard}
+        >Discard draft</button
+      >
     </form>
   {/if}
 
   {#if $editMode}
-    <TagPicker
-      {sense}
-      {availableTags}
-      busy={busyTag}
-      onAttach={attachTag}
-      onCreate={createTag}
-    />
+    <TagPicker {sense} {availableTags} busy={busyTag} onAttach={attachTag} onCreate={createTag} />
   {/if}
 
-  <RecordList wordId={entry.id} senseId={sense.id} kind="patterns" items={sense.patterns} {refresh} {onSaved} {onSaveStart} />
-  <RecordList wordId={entry.id} senseId={sense.id} kind="examples" items={sense.examples} {refresh} {onSaved} {onSaveStart} />
-  <RelationList {entry} scope={sense.id} {refresh} {onSaved} {onSaveStart} />
+  <RecordList
+    wordId={entry.id}
+    senseId={sense.id}
+    kind="patterns"
+    items={sense.patterns}
+    examples={sense.examples}
+    {refresh}
+    {onSaved}
+    {onSaveStart}
+  />
+  <RecordList
+    wordId={entry.id}
+    senseId={sense.id}
+    kind="examples"
+    items={sense.examples}
+    patterns={sense.patterns}
+    {refresh}
+    {onSaved}
+    {onSaveStart}
+  />
+  <RelationList
+    {entry}
+    scope={sense.id}
+    {refresh}
+    {onSaved}
+    {onSaveStart}
+    aspectPairs={entry.pos === 'VERB' || entry.pos === 'INFN' ? 'exclude' : undefined}
+  />
 
   {#if error}<p class="text-error text-sm mt-2">{error}</p>{/if}
 </article>

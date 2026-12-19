@@ -2,11 +2,14 @@
 
 Corrections are transacted under an online backup. No existing lexeme/sense/
 pronunciation is deleted. On a duplicate canonical lemma, content is COPIED
-to the real verb entry and the legacy record is hidden with a redirect note.
+to the real verb entry and the legacy record is removed with recovery/redirect. Historical pre-upgrade snapshots retain their old archive representation.
 Ambiguous links, additional foreign-key dependents or incompatible metadata
 block the proposed action. This is intentionally not a general-purpose merger.
 """
+
 from __future__ import annotations
+
+from lexicon_core import repair
 
 from collections import Counter
 from pathlib import Path
@@ -19,8 +22,12 @@ BAD_VERB_POS = {"PRTF", "PRTS", "GRND"}
 
 # Optional tables in older Ruslex snapshots are deliberately supported.
 ALLOWED_REFERENCES = {
-    "senses", "lexeme_pages", "lexeme_pronunciations", "lexeme_forms",
-    "external_links", "pronunciation_review_candidates",
+    "senses",
+    "lexeme_pages",
+    "lexeme_pronunciations",
+    "lexeme_forms",
+    "external_links",
+    "pronunciation_review_candidates",
     "expression_components",
 }
 # The source must not be referenced by a relation, expression component,
@@ -39,9 +46,9 @@ _BLOCK_ASSOCIATIONS = (
 
 
 def _tables(db) -> set[str]:
-    return {r[0] for r in db.execute(
-        "SELECT name FROM sqlite_master WHERE type='table'"
-    )}
+    return {
+        r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
 
 
 def _unexpected_references(db, tables: set[str], source_id: int) -> list[str]:
@@ -77,7 +84,8 @@ def _proposals(db, *, book: str | None = None):
     tables = _tables(db)
     if book is not None:
         matched = db.execute(
-            "SELECT id FROM books WHERE title=?", (book,),
+            "SELECT id FROM books WHERE title=?",
+            (book,),
         ).fetchall()
         if len(matched) != 1:
             raise ValueError(f"Expected one edition of {book!r}")
@@ -85,7 +93,8 @@ def _proposals(db, *, book: str | None = None):
             """SELECT DISTINCT l.* FROM lexemes l
                JOIN lexeme_pages lp ON lp.lexeme_id=l.id
                JOIN pages p ON p.id=lp.page_id
-               WHERE p.book_id=? ORDER BY l.id""", (matched[0][0],),
+               WHERE p.book_id=? ORDER BY l.id""",
+            (matched[0][0],),
         )
     else:
         rows = db.execute("SELECT * FROM lexemes ORDER BY id")
@@ -102,28 +111,39 @@ def _proposals(db, *, book: str | None = None):
         if target:
             if target["entry_type"] != "word" or target["human_status"] == "hidden":
                 blockers.append("target_unusable")
-            if (row["aspect"] is not None and target["aspect"] is not None
-                    and row["aspect"] != target["aspect"]):
+            if (
+                row["aspect"] is not None
+                and target["aspect"] is not None
+                and row["aspect"] != target["aspect"]
+            ):
                 blockers.append("aspect_conflict")
-            if (row["animacy"] is not None and target["animacy"] is not None
-                    and row["animacy"] != target["animacy"]):
+            if (
+                row["animacy"] is not None
+                and target["animacy"] is not None
+                and row["animacy"] != target["animacy"]
+            ):
                 blockers.append("animacy_conflict")
             for table, column in _BLOCK_ASSOCIATIONS:
-                if table in tables and db.execute(
-                    f'SELECT 1 FROM "{table}" WHERE "{column}"=? LIMIT 1',
-                    (row["id"],),
-                ).fetchone():
+                if (
+                    table in tables
+                    and db.execute(
+                        f'SELECT 1 FROM "{table}" WHERE "{column}"=? LIMIT 1',
+                        (row["id"],),
+                    ).fetchone()
+                ):
                     blockers.append(f"linked:{table}.{column}")
             if "lexeme_pronunciations" in tables:
                 src_primary = {
-                    r[0] for r in db.execute(
+                    r[0]
+                    for r in db.execute(
                         """SELECT stressed FROM lexeme_pronunciations
                            WHERE lexeme_id=? AND is_primary=1""",
                         (row["id"],),
                     )
                 }
                 dst_primary = {
-                    r[0] for r in db.execute(
+                    r[0]
+                    for r in db.execute(
                         """SELECT stressed FROM lexeme_pronunciations
                            WHERE lexeme_id=? AND is_primary=1""",
                         (target["id"],),
@@ -131,27 +151,37 @@ def _proposals(db, *, book: str | None = None):
                 }
                 if src_primary and dst_primary and src_primary != dst_primary:
                     blockers.append("conflicting_primary_pronunciations")
-            if "expression_components" in tables and db.execute(
-                "SELECT 1 FROM expression_components WHERE word_id=? AND expression_id=?",
-                (row["id"], target["id"]),
-            ).fetchone():
+            if (
+                "expression_components" in tables
+                and db.execute(
+                    "SELECT 1 FROM expression_components WHERE word_id=? AND expression_id=?",
+                    (row["id"], target["id"]),
+                ).fetchone()
+            ):
                 blockers.append("expression_self_reference")
             blockers.extend(_unexpected_references(db, tables, row["id"]))
         senses = db.execute(
-            "SELECT COUNT(*) FROM senses WHERE lexeme_id=?", (row["id"],),
-        ).fetchone()[0]
-        pronunciations = db.execute(
-            "SELECT COUNT(*) FROM lexeme_pronunciations WHERE lexeme_id=?",
+            "SELECT COUNT(*) FROM senses WHERE lexeme_id=?",
             (row["id"],),
-        ).fetchone()[0] if "lexeme_pronunciations" in tables else 0
+        ).fetchone()[0]
+        pronunciations = (
+            db.execute(
+                "SELECT COUNT(*) FROM lexeme_pronunciations WHERE lexeme_id=?",
+                (row["id"],),
+            ).fetchone()[0]
+            if "lexeme_pronunciations" in tables
+            else 0
+        )
         existing_senses = 0
         target_has_active_senses = False
         new_active_senses = 0
         if target:
-            target_has_active_senses = bool(db.execute(
-                "SELECT 1 FROM senses WHERE lexeme_id=? AND active=1 LIMIT 1",
-                (target["id"],),
-            ).fetchone())
+            target_has_active_senses = bool(
+                db.execute(
+                    "SELECT 1 FROM senses WHERE lexeme_id=? AND active=1 LIMIT 1",
+                    (target["id"],),
+                ).fetchone()
+            )
             existing_senses = db.execute(
                 """SELECT COUNT(*) FROM senses s
                    WHERE s.lexeme_id=? AND EXISTS(
@@ -175,19 +205,26 @@ def _proposals(db, *, book: str | None = None):
                          )""",
                     (row["id"], target["id"]),
                 ).fetchone()[0]
-        result.append({
-            "id": row["id"], "lemma": row["lemma"],
-            "old_pos": row["pos"], "correct_pos": pos,
-            "target_id": target["id"] if target else None,
-            "action": ("blocked" if blockers else "copy_and_archive" if target
-                       else "relabel"),
-            "blockers": blockers,
-            "senses": senses, "exact_senses_already_at_target": existing_senses,
-            "distinct_senses_to_copy": senses - existing_senses if target else 0,
-            "new_senses_kept_active": new_active_senses,
-            "new_senses_staged_inactive": (
-                db.execute(
-                    """SELECT COUNT(*) FROM senses s
+        result.append(
+            {
+                "id": row["id"],
+                "lemma": row["lemma"],
+                "old_pos": row["pos"],
+                "correct_pos": pos,
+                "target_id": target["id"] if target else None,
+                "action": (
+                    "blocked"
+                    if blockers
+                    else "copy_and_archive" if target else "relabel"
+                ),
+                "blockers": blockers,
+                "senses": senses,
+                "exact_senses_already_at_target": existing_senses,
+                "distinct_senses_to_copy": senses - existing_senses if target else 0,
+                "new_senses_kept_active": new_active_senses,
+                "new_senses_staged_inactive": (
+                    db.execute(
+                        """SELECT COUNT(*) FROM senses s
                        WHERE s.lexeme_id=? AND s.active=1
                          AND NOT EXISTS(
                              SELECT 1 FROM senses other
@@ -195,12 +232,15 @@ def _proposals(db, *, book: str | None = None):
                                AND other.description=s.description
                                AND other.active=s.active
                          )""",
-                    (row["id"], target["id"]),
-                ).fetchone()[0] - new_active_senses
-                if target else 0
-            ),
-            "pronunciations": pronunciations,
-        })
+                        (row["id"], target["id"]),
+                    ).fetchone()[0]
+                    - new_active_senses
+                    if target
+                    else 0
+                ),
+                "pronunciations": pronunciations,
+            }
+        )
     return result
 
 
@@ -211,22 +251,27 @@ def plan(live: Path, *, book: str | None = None, limit: int = 30) -> dict:
         _check(db)
         proposals = _proposals(db, book=book)
     return {
-        "book": book, "candidates": len(proposals),
+        "book": book,
+        "candidates": len(proposals),
         "actions": dict(Counter(p["action"] for p in proposals)),
         "exact_senses_already_at_targets": sum(
-            p["exact_senses_already_at_target"] for p in proposals
+            p["exact_senses_already_at_target"]
+            for p in proposals
             if p["action"] == "copy_and_archive"
         ),
         "distinct_senses_to_copy": sum(
-            p["distinct_senses_to_copy"] for p in proposals
+            p["distinct_senses_to_copy"]
+            for p in proposals
             if p["action"] == "copy_and_archive"
         ),
         "new_senses_kept_active": sum(
-            p["new_senses_kept_active"] for p in proposals
+            p["new_senses_kept_active"]
+            for p in proposals
             if p["action"] == "copy_and_archive"
         ),
         "new_senses_staged_inactive": sum(
-            p["new_senses_staged_inactive"] for p in proposals
+            p["new_senses_staged_inactive"]
+            for p in proposals
             if p["action"] == "copy_and_archive"
         ),
         "sample": proposals[:limit],
@@ -238,18 +283,22 @@ def plan(live: Path, *, book: str | None = None, limit: int = 30) -> dict:
 
 def _copy_children(db, source: int, destination: int, tables: set[str]) -> Counter:
     from .sense_cleanup import register
+
     changes = Counter()
     sense_id_map = {}
     # A canonical entry that already has published meanings must not
     # suddenly acquire dozens of near-duplicate public senses. Keep the
     # original meanings intact in the archived source, and copy new meanings
     # to the canonical entry as inactive proposals for editor review.
-    destination_has_active_sense = bool(db.execute(
-        "SELECT 1 FROM senses WHERE lexeme_id=? AND active=1 LIMIT 1",
-        (destination,),
-    ).fetchone())
+    destination_has_active_sense = bool(
+        db.execute(
+            "SELECT 1 FROM senses WHERE lexeme_id=? AND active=1 LIMIT 1",
+            (destination,),
+        ).fetchone()
+    )
     for old in db.execute(
-        "SELECT * FROM senses WHERE lexeme_id=? ORDER BY id", (source,),
+        "SELECT * FROM senses WHERE lexeme_id=? ORDER BY id",
+        (source,),
     ).fetchall():
         # Only collapse EXACT duplicate senses. Similar translations with
         # different descriptions/statuses are intentionally left distinct.
@@ -270,9 +319,14 @@ def _copy_children(db, source: int, destination: int, tables: set[str]) -> Count
                 (destination, old["meaning"], new_active, old["description"]),
             ).lastrowid
             changes["senses_copied"] += 1
-            register(db, new_sense_id=new_id, old_sense_id=old["id"],
-                     word_id=destination, old_word_id=source,
-                     inherited_active=old["active"])
+            register(
+                db,
+                new_sense_id=new_id,
+                old_sense_id=old["id"],
+                word_id=destination,
+                old_word_id=source,
+                inherited_active=old["active"],
+            )
             changes["semantic_reviews_created"] += 1
             if old["active"] and not new_active:
                 changes["new_senses_staged_inactive"] += 1
@@ -307,7 +361,8 @@ def _copy_children(db, source: int, destination: int, tables: set[str]) -> Count
                 )
                 changes["patterns_copied"] += 1
         for tag in db.execute(
-            "SELECT tag_id FROM sense_tags WHERE sense_id=?", (old["id"],),
+            "SELECT tag_id FROM sense_tags WHERE sense_id=?",
+            (old["id"],),
         ).fetchall():
             db.execute(
                 "INSERT OR IGNORE INTO sense_tags(sense_id,tag_id) VALUES(?,?)",
@@ -328,7 +383,8 @@ def _copy_children(db, source: int, destination: int, tables: set[str]) -> Count
 
     if "external_links" in tables:
         for ref in db.execute(
-            "SELECT label,url FROM external_links WHERE lexeme_id=?", (source,),
+            "SELECT label,url FROM external_links WHERE lexeme_id=?",
+            (source,),
         ).fetchall():
             cur = db.execute(
                 "INSERT OR IGNORE INTO external_links(lexeme_id,label,url) VALUES(?,?,?)",
@@ -376,8 +432,10 @@ def _copy_children(db, source: int, destination: int, tables: set[str]) -> Count
             else:
                 cols = [col for col in record.keys() if col not in {"id", "lexeme_id"}]
                 params = [destination] + [record[col] for col in cols]
-                sql = (f"INSERT INTO lexeme_pronunciations(lexeme_id,{','.join(cols)})"
-                       f" VALUES({','.join('?' for _ in params)})")
+                sql = (
+                    f"INSERT INTO lexeme_pronunciations(lexeme_id,{','.join(cols)})"
+                    f" VALUES({','.join('?' for _ in params)})"
+                )
                 new_id = db.execute(sql, params).lastrowid
                 changes["pronunciations_copied"] += 1
             if "sense_pronunciations" in tables:
@@ -395,16 +453,19 @@ def _copy_children(db, source: int, destination: int, tables: set[str]) -> Count
     return changes
 
 
-def apply(live: Path, backups: Path, *, book: str | None = None,
-          confirmed: bool = False) -> dict:
+def apply(
+    live: Path, backups: Path, *, book: str | None = None, confirmed: bool = False
+) -> dict:
     if not confirmed:
         raise ValueError("Explicit --confirm required")
     with read_database(live) as db:
         _check(db)
         proposed = _proposals(db, book=book)
         if not any(p["action"] != "blocked" for p in proposed):
-            return {"actions": dict(Counter(p["action"] for p in proposed)),
-                    "data_mutation": "none"}
+            return {
+                "actions": dict(Counter(p["action"] for p in proposed)),
+                "data_mutation": "none",
+            }
     backup = _backup(live, backups, "pos-repair")
     changes = Counter()
     with write_database(live) as db:
@@ -412,13 +473,15 @@ def apply(live: Path, backups: Path, *, book: str | None = None,
         tables = _tables(db)
         relabelled_ids = set()
         from .sense_cleanup import install_in_transaction
+
         install_in_transaction(db)
         for item in _proposals(db, book=book):
             if item["action"] == "blocked":
                 changes["blocked"] += 1
                 continue
             source = db.execute(
-                "SELECT * FROM lexemes WHERE id=?", (item["id"],),
+                "SELECT * FROM lexemes WHERE id=?",
+                (item["id"],),
             ).fetchone()
             if item["action"] == "relabel":
                 db.execute(
@@ -429,34 +492,63 @@ def apply(live: Path, backups: Path, *, book: str | None = None,
                 relabelled_ids.add(item["id"])
                 continue
             target = db.execute(
-                "SELECT * FROM lexemes WHERE id=?", (item["target_id"],),
+                "SELECT * FROM lexemes WHERE id=?",
+                (item["target_id"],),
             ).fetchone()
             changes.update(_copy_children(db, source["id"], target["id"], tables))
             if source["notes"].strip():
                 separator = "\n\n" if target["notes"].strip() else ""
-                note = (f"Legacy {source['pos']} entry #{source['id']} notes:\n"
-                        f"{source['notes']}")
+                note = (
+                    f"Legacy {source['pos']} entry #{source['id']} notes:\n"
+                    f"{source['notes']}"
+                )
                 db.execute(
                     "UPDATE lexemes SET notes=? WHERE id=?",
                     (target["notes"] + separator + note, target["id"]),
                 )
             if source["aspect"] and not target["aspect"]:
-                db.execute("UPDATE lexemes SET aspect=? WHERE id=?",
-                           (source["aspect"], target["id"]))
-            # Archive rather than delete: stable IDs and original data survive.
-            archive_note = f"POS duplicate archived; canonical entry #{target['id']}."
-            db.execute(
-                """UPDATE lexemes SET human_status='hidden',notes=?
-                   WHERE id=?""",
-                (source["notes"] + ("\n\n" if source["notes"] else "")
-                 + archive_note, source["id"]),
-            )
-            changes["duplicates_archived"] += 1
+                db.execute(
+                    "UPDATE lexemes SET aspect=? WHERE id=?",
+                    (source["aspect"], target["id"]),
+                )
+            if repair.installed(db):
+                repair.remove(
+                    db,
+                    "lexemes",
+                    "id=?",
+                    (source["id"],),
+                    actor="pos-repair",
+                    reason="Merged malformed POS into canonical entry",
+                )
+                db.execute(
+                    "INSERT INTO lexeme_redirects VALUES(?,?)",
+                    (source["id"], target["id"]),
+                )
+                changes["duplicates_removed_with_recovery"] += 1
+            else:
+                # Historical snapshots retain their original pre-upgrade format.
+                archive_note = (
+                    f"POS duplicate archived; canonical entry #{target['id']}."
+                )
+                db.execute(
+                    "UPDATE lexemes SET human_status='hidden',notes=? WHERE id=?",
+                    (
+                        source["notes"]
+                        + ("\n\n" if source["notes"] else "")
+                        + archive_note,
+                        source["id"],
+                    ),
+                )
+                changes["duplicates_archived"] += 1
         from .paradigms import for_new_lexemes
+
         # Newly canonicalized headwords need paradigms tied to the new POS.
         # Old rows remain historical, but no longer match pos_at_generation.
         generated_forms = for_new_lexemes(db, relabelled_ids)
         _check(db)
-    return {"changes": dict(changes), "generated_forms": generated_forms,
-            "backup": str(backup),
-            "data_mutation": "guarded_pos_repair"}
+    return {
+        "changes": dict(changes),
+        "generated_forms": generated_forms,
+        "backup": str(backup),
+        "data_mutation": "guarded_pos_repair",
+    }

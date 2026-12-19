@@ -2,7 +2,12 @@
 import type { WordForm } from './types';
 
 export interface FormRow { label: string; cells: string[][] }
-export interface FormTable { title: string; columns: string[]; rows: FormRow[] }
+export interface FormTable {
+  title: string;
+  columns: string[];
+  rows: FormRow[];
+  group?: 'participles';
+}
 export interface OrganizedForms {
   tables: FormTable[];
   spellingCount: number;
@@ -43,13 +48,13 @@ export function organizeWordForms(forms: WordForm[], pos: string): OrganizedForm
     return Array.from(new Set(rows.map(row => row.form.stressed || row.form.form)))
       .sort((a, b) => a.localeCompare(b, 'ru'));
   }
-  function add(title: string, columns: string[], definitions: RowDefinition[]): void {
+  function add(title: string, columns: string[], definitions: RowDefinition[], group?: 'participles'): void {
     const rows = definitions.map(([label, predicates]) => ({
       label, cells: predicates.map(cell),
     })).filter(row => row.cells.some(values => values.length));
-    if (rows.length) tables.push({ title, columns, rows });
+    if (rows.length) tables.push({ title, columns, rows, group });
   }
-  function declension(title: string, prefix: Predicate, adjective = false): void {
+  function declension(title: string, prefix: Predicate, adjective = false, group?: 'participles'): void {
     const columns = adjective ? ['Masculine', 'Feminine', 'Neuter', 'Plural'] : ['Singular', 'Plural'];
     add(title, columns, CASES.map(([label, tag]) => [
       label,
@@ -57,29 +62,30 @@ export function organizeWordForms(forms: WordForm[], pos: string): OrganizedForm
         ? [...GENDERS.map(([, gender]) => both(prefix, has(tag, 'sing', gender))),
             both(prefix, has(tag, 'plur'))]
         : [both(prefix, has(tag, 'sing')), both(prefix, has(tag, 'plur'))],
-    ]));
+    ]), group);
   }
-  function short(title: string, prefix: Predicate): void {
-    add(title, ['Form'], [
-      ...GENDERS.map(([label, gender]): RowDefinition =>
-        [label, [both(prefix, has('sing', gender))]]),
-      ['Plural', [both(prefix, has('plur'))]],
-    ]);
+  function short(title: string, prefix: Predicate, group?: 'participles'): void {
+    add(title, [...GENDERS.map(([label]) => label), 'Plural'], [
+      ['Form', [
+        ...GENDERS.map(([, gender]) => both(prefix, has('sing', gender))),
+        both(prefix, has('plur')),
+      ]],
+    ], group);
   }
   function participles(): void {
     for (const [tense, tenseLabel] of [['pres', 'Present'], ['past', 'Past'], ['futr', 'Future']]) {
       for (const [voice, voiceLabel] of [['actv', 'active'], ['pssv', 'passive']]) {
-        declension(`${tenseLabel} ${voiceLabel} participles`, has('PRTF', tense, voice), true);
-        short(`${tenseLabel} ${voiceLabel} short participles`, has('PRTS', tense, voice));
+        declension(`${tenseLabel} ${voiceLabel} participles`, has('PRTF', tense, voice), true, 'participles');
+        short(`${tenseLabel} ${voiceLabel} short participles`, has('PRTS', tense, voice), 'participles');
       }
     }
     // Not all analyzers attach both voice and tense to participles.
     const remainingFull: Predicate = tags => tags.has('PRTF') &&
       ![...assigned].some(id => parsed[id].tags === tags);
-    declension('Additional full participles', remainingFull, true);
+    declension('Additional full participles', remainingFull, true, 'participles');
     const remainingShort: Predicate = tags => tags.has('PRTS') &&
       ![...assigned].some(id => parsed[id].tags === tags);
-    short('Additional short participles', remainingShort);
+    short('Additional short participles', remainingShort, 'participles');
   }
 
   if (pos === 'NOUN' || pos === 'NPRO' || pos === 'NUMR') {

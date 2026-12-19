@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import EvidenceText from '../components/EvidenceText.svelte';
+  import { evidenceHref } from '../lib/evidence';
+  import { readState, writeState } from '../lib/pageState';
+  import { onMount, untrack } from 'svelte';
   import { request } from '../lib/http';
   import { navigate } from '../lib/navigation';
   import { errorMessage } from '../lib/errors';
@@ -14,9 +17,14 @@
   let entry = $state<Entry | null>(null);
   let pages = $state<Page<RefPage> | null>(null);
   let sources = $state<Page<Source> | null>(null);
-  let pageNumber = $state(1);
-  let sourcePageNumber = $state(1);
-  let selected = $state<RefPage | null>(null);
+  let pageNumber = $state(untrack(() => readState(`refs-page:${wordId}`, 1)));
+  let sourcePageNumber = $state(untrack(() => readState(`refs-source:${wordId}`, 1)));
+  let selected = $state<RefPage | null>(untrack(() => readState(`refs-selected:${wordId}`, null)));
+  $effect(() => {
+    writeState(`refs-page:${wordId}`, pageNumber);
+    writeState(`refs-source:${wordId}`, sourcePageNumber);
+    writeState(`refs-selected:${wordId}`, selected);
+  });
   let error = $state('');
   let sourceSequence = 0;
   let pageSequence = 0;
@@ -69,12 +77,22 @@
   }
 </script>
 
-<button class="btn btn-ghost btn-sm mb-5" onclick={() => navigate(`/word/${wordId}`)}>← Entry</button>
+<svelte:head
+  ><title
+    >{entry
+      ? `${entry.stressed_lemma ?? entry.lemma} · References | Ruslex`
+      : 'References | Ruslex'}</title
+  ></svelte:head
+>
+
+<button class="btn btn-ghost btn-sm mb-5" onclick={() => navigate(`/word/${wordId}`)}
+  >← Entry</button
+>
 <p class="kicker">Source evidence</p>
 <h2 class="text-3xl font-bold mt-2 mb-2">References</h2>
 {#if entry}
   <p class="mb-6 opacity-65">
-    <strong class="russian">{entry.lemma}</strong> · {entry.sources_total} references on
+    <strong class="russian">{entry.lemma}</strong> · {entry.sources_total} evidence excerpts on
     {entry.source_page_count} pages
   </p>
 {/if}
@@ -93,34 +111,74 @@
       >
         <strong class="block">{page.title}</strong>
         <small>PDF {page.pdf_page} · printed {page.printed_page}</small>
-        <small class="block opacity-50">{page.occurrence_count} occurrences</small>
+
+        <small class="block opacity-50">{page.occurrence_count} evidence excerpts</small>
       </button>
     {/each}
     {#if pages && pages.pages > 1}
       <div class="flex gap-2 mt-4 items-center">
-        <button class="btn btn-xs" disabled={pageNumber <= 1} onclick={() => { pageNumber--; void loadPages(); }}>←</button>
+        <button
+          class="btn btn-xs"
+          disabled={pageNumber <= 1}
+          onclick={() => {
+            pageNumber--;
+            void loadPages();
+          }}>←</button
+        >
         {pageNumber}/{pages.pages}
-        <button class="btn btn-xs" disabled={pageNumber >= pages.pages} onclick={() => { pageNumber++; void loadPages(); }}>→</button>
+        <button
+          class="btn btn-xs"
+          disabled={pageNumber >= pages.pages}
+          onclick={() => {
+            pageNumber++;
+            void loadPages();
+          }}>→</button
+        >
       </div>
     {/if}
   </section>
   <section class="surface p-5">
-    <h3 class="font-bold mb-3">Occurrences ({sources?.total ?? 0})</h3>
+    <h3 class="font-bold mb-3">Evidence excerpts ({sources?.total ?? 0})</h3>
     {#each sources?.items ?? [] as item}
       <div class="py-4 border-b border-base-300">
         <small class="opacity-60">
-          {item.title} · PDF {item.pdf_page} · printed {item.printed_page} · {item.surface} × {item.count}
+          {item.title} · PDF {item.pdf_page} · printed {item.printed_page} · {item.surface}
         </small>
-        <p class="russian mt-2">{item.context}</p>
+        {#if item.page_id}<a
+            class="link link-primary text-xs"
+            href={evidenceHref(item.page_id, wordId, item.surface)}
+            target="_blank"
+            rel="noopener noreferrer">Full page ↗</a
+          >{/if}
+
+        <p class="russian mt-2"><EvidenceText text={item.context} surface={item.surface} /></p>
+        <details class="text-xs opacity-60 mt-2">
+          <summary>Raw OCR excerpt</summary>
+          <p class="whitespace-pre-wrap">{item.context}</p>
+        </details>
       </div>
     {/each}
     {#if sources && sources.pages > 1}
       <div class="flex gap-2 mt-4 items-center">
-        <button class="btn btn-sm" disabled={sourcePageNumber <= 1} onclick={() => { sourcePageNumber--; void loadSources(); }}>
+        <button
+          class="btn btn-sm"
+          disabled={sourcePageNumber <= 1}
+          onclick={() => {
+            sourcePageNumber--;
+            void loadSources();
+          }}
+        >
           ← Previous
         </button>
         {sourcePageNumber}/{sources.pages}
-        <button class="btn btn-sm" disabled={sourcePageNumber >= sources.pages} onclick={() => { sourcePageNumber++; void loadSources(); }}>
+        <button
+          class="btn btn-sm"
+          disabled={sourcePageNumber >= sources.pages}
+          onclick={() => {
+            sourcePageNumber++;
+            void loadSources();
+          }}
+        >
           Next →
         </button>
       </div>

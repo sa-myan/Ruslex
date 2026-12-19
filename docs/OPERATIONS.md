@@ -23,6 +23,67 @@ Use [VPS_FOUNDATIONS.md](VPS_FOUNDATIONS.md) for the underlying server layout.
 command. `./manage.sh update` remains as an alias for the old workflow but
 should not be used in scripts with ambiguous meaning.
 
+## Active AI jobs
+
+`./process.sh jobs` lists active Ruslex AI processing containers, including jobs
+launched with `background`, paronym `start`, and ordinary foreground commands
+that are still running. Each summary identifies the task, workspace, book/model
+when available, container state, current stage and latest batch counts from logs.
+Provider cooldowns are shown with the retry time. Jobs from before this command
+was introduced are discovered automatically.
+
+```sh
+./process.sh jobs
+watch -n 10 './process.sh jobs'
+./process.sh jobs --json
+docker logs -f CONTAINER_NAME
+```
+
+This command runs on the host using Python 3 and read-only Docker queries.
+Updating the checkout is sufficient; no image rebuild or job restart is needed.
+It never launches workers or changes their state. A Docker access failure is
+reported as an error, rather than as an empty job list. With no active jobs, it
+prints `No active Ruslex AI processing jobs.`
+
+This is an inventory of the processing worker containers, not a history of
+completed jobs or an inventory of unrelated AI programs on the host. Auto-removed
+containers disappear on completion. Progress is the latest logged stage count;
+stages without batch logging show only the task/state. A shared provider cooldown
+can affect the next request while an existing request is still finishing. If host
+permissions prevent reading saved settings or cooldowns, available container/log
+information is still shown. Use `--project NAME` for a custom Compose project name.
+
+## Persistent AI logs
+
+AI CLI runs started with the updated processing image write private logs and exit
+metadata to `${DATA_ROOT}/processing/logs`. This applies to foreground commands,
+`background`, and paronym `start`. Reading logs runs on the host and does not
+require a container or image rebuild. Recording new runs requires rebuilding the
+processing image once. Removed old containers' unsaved output cannot be recovered.
+
+```sh
+./process.sh logs                                  # recent runs/outcomes
+./process.sh logs book2_workspace --task book-run
+./process.sh logs book2_workspace --task book-run --follow
+./process.sh paronyms logs paronyms_all_v1
+./process.sh paronyms logs paronyms_all_v1 --runs
+./process.sh paronyms logs paronyms_all_v1 --run RUN_ID --tail 200
+```
+
+`logs` shows the most recent matching run; `--runs` lists IDs for earlier runs.
+`--follow` stops when that run ends. Ctrl+C stops following and leaves processing
+running. The log contains stdout/stderr; structured command stdout remains valid
+JSON. Run metadata records start/end times and the exit status. A forcibly killed
+process can leave its status unwritten; an OS lock distinguishes a live run from
+`terminated_without_exit_status` without claiming an exit code.
+
+Logs are owner-only, with three rotating segments of about 1 MiB per run and the
+ten most recent runs per task/workspace. Active runs are never pruned. Large
+outputs may discard earlier lines within a run, retaining the latest diagnostics.
+Logs can contain private dictionary results; they are outside Git and are not
+served by the public website. Permission/configuration commands do not write AI
+logs. Keep your existing manual `tee` log for runs predating this update.
+
 ## Backups
 
 `./manage.sh backup` uses SQLite's online backup API so an active WAL database
@@ -37,7 +98,7 @@ transaction. This is acceptable for the current app, but record the backup
 time, especially before changing admin permissions or restoring both DBs.
 
 **Backups on the same VPS do not protect against VPS loss.** Also copy backups,
-OCR originals, and the private `.env`/OpenCode credentials to a secure,
+OCR originals, and the private `.env`/AI provider credentials to a secure,
 encrypted off-server destination. A scheduled backup can invoke
 `cd /srv/apps/ruslex && ./manage.sh backup` as the deployment user; use your
 existing VPS guide for systemd timers and off-site synchronization.
@@ -83,9 +144,62 @@ restore only after confirming acceptable data loss.
 ./process.sh help
 ```
 
-Processing is not a daemon and does not need a Caddy site. Run it only when
-needed; do not overlap AI processing with a large web image build on a small
-VPS. See [BOOK_PROCESSING.md](BOOK_PROCESSING.md) for the complete workflow.
+Run processing on demand and schedule large image builds around AI jobs on a
+small VPS. Follow [Book automation](BOOK_AUTOMATION.md) for new imports and the
+[book processing reference](BOOK_PROCESSING.md) for individual commands. For
+the existing dictionary, see the [maintenance workflow](CORE_REPAIR_RELEASE.md#audit-existing-evidence-and-example-coverage).
+Its `maintain` command finishes evidence, examples, and provenance before it
+runs word-family discovery.
+
+### Optional Google Antigravity provider
+
+OpenCode remains the default and continues to use the existing login and
+model IDs. To use a signed-in Google account through the official headless
+Antigravity CLI instead, first finish or stop active jobs at a saved
+checkpoint. On the VPS, with this branch checked out:
+
+```bash
+./process.sh build
+./process.sh antigravity install
+./process.sh antigravity auth
+./process.sh antigravity status
+./process.sh antigravity models
+```
+
+Only `install` downloads Google's CLI (from its
+[official installer](https://antigravity.google/docs/getting-started/));
+`auth` uses Google's [SSH login flow](https://antigravity.google/docs/install/).
+Open the sign-in URL locally and paste the authorization code into your own
+SSH terminal. Do not share the code or credentials. There is no Gemini API
+key required for account login. The CLI and its dedicated profile persist in
+`$DATA_ROOT/processing/state/antigravity`, separate from OpenCode. Protect
+that directory like the other credentials. An image rebuild does not require
+reinstallation; rerun `install` explicitly to upgrade the CLI when no
+processing jobs are running.
+
+Select the provider with the model ID, for example:
+
+```bash
+./process.sh quality run google_evidence_trial --kind evidence --max-items 10 \
+  --model antigravity/gemini-4-hydrogen-medium
+./process.sh quality run openai_evidence_trial --kind evidence --max-items 10 \
+  --model openai/gpt-6.2-sol
+```
+
+Use a Gemini slug actually listed by `antigravity models` for your account.
+These sample audits only save review proposals; do not apply the sample
+audits. Compare their logged times, the actual proposals, and the amount of
+manual review needed. Start with one worker before testing concurrency.
+
+Every AI workflow uses the same provider selection and validation path.
+Google and OpenCode account quotas are independent; a Google cooldown does
+not pause OpenAI requests. There is deliberately no silent provider fallback:
+resume a partially completed audit with its original name and model. To
+compare or switch providers, start a distinct new audit/workspace, without
+discarding prior checkpoints. Do not run competing writers on the same
+workspace. Account eligibility, model availability, quotas and real response
+quality must be verified with the short VPS trial; the offline tests do not
+contact either account.
 
 ## Diagnosing common failures
 
@@ -100,6 +214,7 @@ VPS. See [BOOK_PROCESSING.md](BOOK_PROCESSING.md) for the complete workflow.
 | Promotion says live changed | A web user edited dictionary since workspace began | New workspace from fresh live snapshot |
 | OpenCode `EACCES` under `/state` | `./process.sh doctor` | `./process.sh repair-state`, then retry `version` |
 | OpenCode login/model fails | `./process.sh version`, `./process.sh auth`, model ID | Provider/CLI compatibility; test one small batch |
+| Antigravity login/model fails | `./process.sh antigravity version`, `status`, `models` (same prefix) | Authenticate again with `./process.sh antigravity auth`; use a listed slug; retry a small audit |
 | Restore refuses `-wal` or `-shm` | SQLite sidecar left after stop | Diagnose journal state before manual intervention |
 
 ## Maintenance schedule

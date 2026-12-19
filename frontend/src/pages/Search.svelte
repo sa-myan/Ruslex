@@ -1,25 +1,34 @@
 <script lang="ts">
+  import { isPlainClick } from '../lib/navigation';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { request } from '../lib/http';
-  import { navigate } from '../lib/navigation';
+  import { rememberPosition, restorePosition, navigate } from '../lib/navigation';
   import { editMode, reviewMode } from '../lib/session';
   import { errorMessage, isAbortError } from '../lib/errors';
   import { effectiveReviewStatus } from '../lib/searchFilters';
   import type { Book, Metadata, Page, Summary, Tag } from '../lib/types';
 
-  const statuses = ['visible', 'all', 'unreviewed', 'kept', 'followup', 'hidden'];
+  const statuses = ['visible', 'all', 'unreviewed', 'kept', 'followup'];
+  const initial = new URLSearchParams(window.location.search);
   const tagCategories = ['grammatical', 'semantic', 'usage'];
 
   let query = $state(new URLSearchParams(window.location.search).get('q') ?? '');
-  let status = $state('visible');
-  let page = $state(1);
-  let pos = $state('');
-  let kind = $state('');
-  let bookId = $state('');
-  let pageFrom = $state('');
-  let pageTo = $state('');
-  let pageKind = $state('pdf');
-  let selectedTags = $state<number[]>([]);
+  let status = $state(initial.get('status') ?? 'visible');
+  let page = $state(Math.max(1, Number(initial.get('page')) || 1));
+  let pos = $state(initial.get('pos') ?? '');
+  let kind = $state(initial.get('entry_type') ?? '');
+  let bookId = $state(initial.get('book_id') ?? '');
+  let pageFrom = $state(initial.get('pdf_page_min') ?? initial.get('printed_page_min') ?? '');
+  let pageTo = $state(initial.get('pdf_page_max') ?? initial.get('printed_page_max') ?? '');
+  let pageKind = $state(
+    initial.has('printed_page_min') || initial.has('printed_page_max') ? 'printed' : 'pdf',
+  );
+  let selectedTags = $state<number[]>(
+    initial
+      .getAll('tag_id')
+      .map(Number)
+      .filter((id) => Number.isSafeInteger(id) && id > 0),
+  );
 
   let tags = $state<Tag[]>([]);
   let books = $state<Book[]>([]);
@@ -27,7 +36,7 @@
   let results = $state<Page<Summary> | null>(null);
   let busy = $state(false);
   let error = $state('');
-  let advanced = $state(false);
+  let advanced = $state(initial.size > 1);
 
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   let controller: AbortController | undefined;
@@ -103,9 +112,10 @@
 
       results = value;
       const url = new URL(window.location.href);
-      if (query) url.searchParams.set('q', query);
-      else url.searchParams.delete('q');
+      url.search = searchParameters().toString();
       window.history.replaceState({}, '', url.pathname + url.search);
+      rememberPosition();
+      restorePosition();
     } catch (err) {
       if (version === requestVersion && !isAbortError(err)) error = errorMessage(err);
     } finally {
@@ -136,6 +146,11 @@
   }
 </script>
 
+<svelte:head
+  ><title>{query.trim() ? `Search · ${query.trim()} | Ruslex` : 'Dictionary | Ruslex'}</title
+  ></svelte:head
+>
+
 <div class="mb-7">
   <p class="kicker">Dictionary</p>
   <h2 class="text-3xl md:text-4xl font-bold mt-2">
@@ -159,13 +174,22 @@
       {#each statuses as option}
         <button
           class={`btn btn-sm ${status === option ? 'btn-primary' : 'btn-ghost'}`}
-          onclick={() => { status = option; schedule(); }}
-        >{option}</button>
+          onclick={() => {
+            status = option;
+            schedule();
+          }}>{option}</button
+        >
       {/each}
     </div>
   {/if}
 
-  <button class="btn btn-sm btn-ghost" aria-expanded={advanced} onclick={() => { advanced = !advanced; }}>
+  <button
+    class="btn btn-sm btn-ghost"
+    aria-expanded={advanced}
+    onclick={() => {
+      advanced = !advanced;
+    }}
+  >
     {advanced ? '▾' : '▸'} Filters: book, page, tags, grammar
   </button>
   {#if advanced}
@@ -174,7 +198,8 @@
         <span>Book</span>
         <select class="select select-bordered" bind:value={bookId} onchange={schedule}>
           <option value="">Any book</option>
-          {#each books as book}<option value={String(book.id)}>{book.title} {book.edition}</option>{/each}
+          {#each books as book}<option value={String(book.id)}>{book.title} {book.edition}</option
+            >{/each}
         </select>
       </label>
       <label class="field">
@@ -219,8 +244,8 @@
           {#each tags.filter((tag) => tag.category === category) as tag}
             <button
               class={`badge cursor-pointer ${selectedTags.includes(tag.id) ? 'badge-primary' : 'badge-outline'}`}
-              onclick={() => toggleTag(tag.id)}
-            >{tag.name} · {tag.word_count}</button>
+              onclick={() => toggleTag(tag.id)}>{tag.name} · {tag.word_count}</button
+            >
           {/each}
         </div>
       </div>
@@ -255,13 +280,22 @@
   {#each results?.items ?? [] as word (word.id)}
     <a
       href={`/word/${word.id}`}
+      onpointerdown={rememberPosition}
       class="block p-4 md:p-5 hover:bg-base-200/50 transition-colors"
-      onclick={(event) => { event.preventDefault(); navigate(`/word/${word.id}`); }}
+      onclick={(event) => {
+        if (!isPlainClick(event)) return;
+        event.preventDefault();
+        navigate(`/word/${word.id}`);
+      }}
     >
       <div class="flex gap-3 items-center flex-wrap">
         <strong class="russian text-xl">{word.stressed_lemma ?? word.lemma}</strong>
-        <span class="badge badge-ghost">{metadata?.parts_of_speech.find((part) => part.code === word.pos)?.label ?? word.pos}</span>
-        {#if word.entry_type === "abbreviation"}<span class="badge badge-outline">Abbreviation</span>{/if}
+        <span class="badge badge-ghost"
+          >{metadata?.parts_of_speech.find((part) => part.code === word.pos)?.label ??
+            word.pos}</span
+        >
+        {#if word.entry_type === 'abbreviation'}<span class="badge badge-outline">Abbreviation</span
+          >{/if}
         {#if word.aspect}<span class="badge badge-outline">{word.aspect}</span>{/if}
         {#if $reviewMode}<span class="badge badge-warning">{word.human_status}</span>{/if}
       </div>
@@ -278,11 +312,25 @@
 
 {#if results && results.pages > 1}
   <div class="join flex justify-center mt-5">
-    <button class="btn join-item" disabled={page <= 1} onclick={() => { page--; void load(); }}>
+    <button
+      class="btn join-item"
+      disabled={page <= 1}
+      onclick={() => {
+        page--;
+        void load();
+      }}
+    >
       Previous
     </button>
     <button class="btn join-item btn-disabled">{page} / {results.pages}</button>
-    <button class="btn join-item" disabled={page >= results.pages} onclick={() => { page++; void load(); }}>
+    <button
+      class="btn join-item"
+      disabled={page >= results.pages}
+      onclick={() => {
+        page++;
+        void load();
+      }}
+    >
       Next
     </button>
   </div>

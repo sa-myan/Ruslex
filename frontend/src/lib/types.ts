@@ -6,6 +6,8 @@ export interface User {
   username: string | null;
   can_review: boolean;
   can_edit: boolean;
+  can_query: boolean;
+  can_operations?: boolean;
   is_staff: boolean;
   registration_open: boolean;
   csrf_token: string;
@@ -24,6 +26,19 @@ export interface Book {
   title: string;
   edition: string;
   page_count: number;
+}
+
+export interface BookPage {
+  page_id: number;
+  pdf_page: number;
+  printed_page: number;
+}
+
+export interface BookContents {
+  id: number;
+  title: string;
+  edition: string;
+  pages: BookPage[];
 }
 
 export interface POS {
@@ -63,9 +78,16 @@ export interface Summary {
 }
 
 /** Enough information to select an entry without inventing a full Summary object. */
-export type EntryReference = Pick<Summary, 'id' | 'lemma' | 'pos'> & Partial<Pick<Summary, 'stressed_lemma'>>;
+export type EntryReference = Pick<Summary, 'id' | 'lemma' | 'pos'> &
+  Partial<Pick<Summary, 'stressed_lemma'>>;
 
-export interface Example {
+export interface Origin {
+  origin?: 'ai' | 'human' | 'source' | 'unknown';
+  reviewed?: boolean;
+}
+
+export interface Example extends Origin {
+  pattern_ids?: number[];
   id: number;
   sense_id: number;
   russian: string;
@@ -73,14 +95,14 @@ export interface Example {
   active: number;
 }
 
-export interface Pattern {
+export interface Pattern extends Origin {
   id: number;
   sense_id: number;
   pattern: string;
   active: number;
 }
 
-export interface Sense {
+export interface Sense extends Origin {
   id: number;
   lexeme_id: number;
   meaning: string;
@@ -92,12 +114,16 @@ export interface Sense {
 }
 
 export interface Relation {
+  origin?: string;
+  reviewed?: boolean;
   id: number;
   source_lexeme_id: number;
   target_lexeme_id: number;
   relation_type: string;
   source_sense_id: number | null;
   target_sense_id: number | null;
+  explanation?: string;
+  ai_explanation?: string;
   direction: 'incoming' | 'outgoing';
   notes: string;
   other_id: number;
@@ -178,6 +204,19 @@ export interface ParticipleData {
 }
 
 export interface Entry extends Summary {
+  families?: {
+    id: number;
+    family_id: number;
+    label: string;
+    branch: string;
+    prefix: string;
+    usage_note: string;
+    origin: string;
+    reviewed: number;
+  }[];
+  constructions?: { id: number; pattern: string; meaning: string }[];
+  lexical_category?: string;
+  metadata?: { category: string; expansion: string; reading: string };
   participial?: ParticipleData | null;
   pronunciations: Pronunciation[];
   word_forms: WordForm[];
@@ -222,15 +261,23 @@ export interface Stats {
   review_status: Record<string, number>;
 }
 
-export interface Construction {
+export interface Construction extends Origin {
   id: number;
   pattern: string;
   meaning: string;
   grammar: string;
   human_status: Status;
   notes: string;
-  examples: { russian: string; english: string }[];
-  sources: { page_id: number; title: string; edition: string; pdf_page: number; printed_page: number; surface: string }[];
+  examples: ({ russian: string; english: string } & Origin)[];
+  sources: {
+    page_id: number;
+    title: string;
+    edition: string;
+    pdf_page: number;
+    printed_page: number;
+    surface: string;
+    context?: string;
+  }[];
   expressions: { id: number; lemma: string; evidence: string }[];
 }
 export interface ConstructionReviewNext {
@@ -243,16 +290,67 @@ export interface ConstructionPage extends Page<Construction> {
 }
 
 export interface SenseCleanupItem {
-  sense_id: number; lexeme_id: number;
-  source_lexeme_id: number | null; source_sense_id: number | null;
-  lemma: string; pos: string;
+  sense_id: number;
+  lexeme_id: number;
+  source_lexeme_id: number | null;
+  source_sense_id: number | null;
+  lemma: string;
+  pos: string;
   status: 'pending' | 'deferred' | 'kept' | 'merged' | 'rejected';
-  notes: string; merge_target_id: number | null;
-  suggested_action: string; suggested_target_id: number | null;
-  suggested_reason: string; suggested_model: string;
-  candidate: Sense; existing_senses: Sense[]; mergeable_ids: number[]; sources: Source[];
+  notes: string;
+  merge_target_id: number | null;
+  suggested_action: string;
+  suggested_target_id: number | null;
+  suggested_reason: string;
+  suggested_model: string;
+  candidate: Sense;
+  existing_senses: Sense[];
+  mergeable_ids: number[];
+  sources: Source[];
 }
 export interface SenseCleanupResponse {
-  installed: boolean; item: SenseCleanupItem | null; total: number;
+  installed: boolean;
+  item: SenseCleanupItem | null;
+  total: number;
   counts: Partial<Record<SenseCleanupItem['status'], number>>;
+}
+
+export interface WordFamily {
+  origin?: string;
+  model?: string;
+  id: number;
+  family_key: string;
+  label: string;
+  description: string;
+  member_count?: number;
+  revision?: string;
+}
+export interface FamilyMember {
+  id: number;
+  family_id: number;
+  lexeme_id: number;
+  branch: string;
+  prefix: string;
+  usage_note: string;
+  origin: string;
+  model: string;
+  reviewed: number;
+  revision: string;
+  lemma: string;
+  pos: string;
+  aspect: string | null;
+  senses: { id: number; meaning: string }[];
+}
+export interface FamilyDetail extends WordFamily {
+  members: FamilyMember[];
+  relations: {
+    id: number;
+    source_lexeme_id: number;
+    target_lexeme_id: number;
+    relation_type: string;
+    origin?: string;
+    reviewed?: boolean;
+    source_lemma: string;
+    target_lemma: string;
+  }[];
 }

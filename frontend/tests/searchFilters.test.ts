@@ -9,7 +9,7 @@ describe('dictionary visibility', () => {
   });
 
   it('allows review filters only in review mode', () => {
-    expect(effectiveReviewStatus(true, 'hidden')).toBe('hidden');
+    expect(effectiveReviewStatus(true, 'hidden')).toBe('visible');
     expect(effectiveReviewStatus(true, 'all')).toBe('all');
   });
 });

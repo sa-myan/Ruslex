@@ -1,0 +1,222 @@
+"""Public family browsing; all edits and AI decisions require Editor."""
+
+import json
+from django.db import connections, transaction
+from django.views.decorators.http import require_http_methods
+from lexicon_core import families, repair
+from .api import api_errors, data, respond, require, paging
+from .query_helpers import LEXICON, paginate
+
+
+def db():
+    conn = connections[LEXICON]
+    conn.ensure_connection()
+    if not families.installed(conn.connection):
+        raise ValueError("Deploy the word-family upgrade first")
+    return conn.connection
+
+
+@api_errors
+@require_http_methods(["GET", "POST"])
+def catalogue(request):
+    if request.method == "GET":
+        page, size = paging(request)
+        return respond(
+            paginate(
+                families.catalogue(db(), request.GET.get("q", "")[:200]), page, size
+            )
+        )
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    with transaction.atomic(using=LEXICON):
+        fid = families.save_family(db(), data(request))
+        return respond(families.detail(db(), fid), 201)
+
+
+@api_errors
+@require_http_methods(["GET", "PUT"])
+def detail(request, family_id):
+    if request.method == "GET":
+        return respond(families.detail(db(), family_id))
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    with transaction.atomic(using=LEXICON):
+        families.save_family(db(), data(request), family_id)
+        return respond(families.detail(db(), family_id))
+
+
+@api_errors
+@require_http_methods(["POST", "PUT", "DELETE"])
+def member(request, family_id, member_id=None):
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    with transaction.atomic(using=LEXICON):
+        connection = db()
+        if request.method == "DELETE":
+            if member_id is None:
+                raise ValueError("A membership ID is required")
+            event = repair.remove(
+                connection,
+                "family_members",
+                "id=? AND family_id=?",
+                (member_id, family_id),
+                actor=request.user.username,
+                reason="Removed word-family membership",
+            )
+            return respond({"removed": True, "undo_id": event})
+        if (request.method == "POST") != (member_id is None):
+            raise ValueError("Incorrect membership URL")
+        mid = families.save_member(connection, family_id, data(request), member_id)
+        return respond({"id": mid}, 201 if member_id is None else 200)
+
+
+def review_counts(connection):
+    return {
+        r["status"]: r["n"]
+        for r in repair.rows(
+            connection,
+            """SELECT r.status,COUNT(*) n FROM family_review_items r
+        JOIN lexemes l ON l.id=r.lexeme_id WHERE l.human_status!='hidden' GROUP BY r.status""",
+        )
+    }
+
+
+def stale(connection, item):
+    source = json.loads(item["source_snapshot"])
+    try:
+        if families.revision(connection, item["lexeme_id"]) != source["word"]:
+            return True
+        proposal = json.loads(item["payload"])
+        parent = proposal["parent_id"]
+        if parent is not None and families.word(connection, parent) != next(
+            w for w in source["candidates"] if w["id"] == parent
+        ):
+            return True
+        old = next(
+            (
+                f
+                for f in source["families"]
+                if f["family_key"] == proposal["family_key"]
+            ),
+            None,
+        )
+        if old is not None and repair.rows(
+            connection, "SELECT * FROM word_families WHERE id=?", (old["id"],)
+        ) != [old]:
+            return True
+        return False
+    except (ValueError, LookupError):
+        return True
+
+
+@api_errors
+@require_http_methods(["GET"])
+def review_next(request):
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    queues = {
+        "pending": ("pending",),
+        "deferred": ("deferred",),
+        "done": ("approved", "rejected", "auto_applied"),
+    }
+    queue = request.GET.get("queue", "pending")
+    if queue not in queues:
+        raise ValueError("Unknown family queue")
+    try:
+        after = int(request.GET.get("after", "0"))
+    except ValueError:
+        raise ValueError("Invalid family cursor")
+    if after < 0:
+        raise ValueError("Invalid family cursor")
+    connection = db()
+    counts = review_counts(connection)
+    statuses = queues[queue]
+    marks = ",".join("?" for _ in statuses)
+    sql = f"""SELECT r.*,l.lemma,l.pos FROM family_review_items r JOIN lexemes l ON l.id=r.lexeme_id
+        WHERE l.human_status!='hidden' AND r.status IN ({marks})"""
+    found = repair.rows(
+        connection, sql + " AND r.id>? ORDER BY r.id LIMIT 1", (*statuses, after)
+    ) or repair.rows(connection, sql + " ORDER BY r.id LIMIT 1", statuses)
+    item = found[0] if found else None
+    if item:
+        item["source_pages"] = repair.rows(
+            connection,
+            """SELECT p.id page_id,p.pdf_page,b.title,lp.surface,lp.context
+            FROM lexeme_pages lp JOIN pages p ON p.id=lp.page_id JOIN books b ON b.id=p.book_id
+            WHERE lp.lexeme_id=? ORDER BY lp.count DESC,p.id,lp.surface LIMIT 6""",
+            (item["lexeme_id"],),
+        )
+        item["stale"] = item["status"] in {"pending", "deferred"} and stale(
+            connection, item
+        )
+        item["proposal"] = json.loads(item.pop("payload"))
+        item["source"] = json.loads(item.pop("source_snapshot"))
+        item.pop("created_records")
+    return respond(
+        {
+            "item": item,
+            "counts": counts,
+            "total": sum(counts.get(s, 0) for s in statuses),
+        }
+    )
+
+
+@api_errors
+@require_http_methods(["PATCH"])
+def review_decide(request, review_id):
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    changes = data(request)
+    if set(changes) - {"action", "proposal"}:
+        raise ValueError("Unknown family decision fields")
+    action = changes.get("action")
+    if action not in ("approve", "reject", "defer", "undo"):
+        raise ValueError("Invalid family decision")
+    with transaction.atomic(using=LEXICON):
+        connection = db()
+        found = repair.rows(
+            connection, "SELECT * FROM family_review_items WHERE id=?", (review_id,)
+        )
+        if not found:
+            raise LookupError("Family suggestion no longer exists")
+        item = found[0]
+        if action == "undo":
+            if item["status"] not in ("approved", "auto_applied", "rejected"):
+                raise ValueError("No final decision to undo")
+            families.undo_proposal(connection, item)
+            return respond({"status": "pending"})
+        if item["status"] not in ("pending", "deferred"):
+            raise ValueError("Undo the recorded decision before reviewing again")
+        created = []
+        if action == "approve":
+            if stale(connection, item):
+                raise ValueError("Word or family changed; rescan before approving")
+            original = json.loads(item["payload"])
+            proposal = changes.get("proposal", original)
+            created = families.apply_proposal(
+                connection,
+                json.loads(item["source_snapshot"]),
+                proposal,
+                item["model"],
+                reviewed=True,
+                origin="manual" if proposal != original else "ai",
+            )
+        status = {"approve": "approved", "reject": "rejected", "defer": "deferred"}[
+            action
+        ]
+        connection.execute(
+            "UPDATE family_review_items SET status=?,created_records=?,reviewer=?,reviewed_at=? WHERE id=?",
+            (
+                status,
+                json.dumps(created, ensure_ascii=False),
+                request.user.username,
+                repair.now(),
+                review_id,
+            ),
+        )
+        return respond({"status": status})

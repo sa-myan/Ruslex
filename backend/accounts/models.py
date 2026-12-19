@@ -1,4 +1,5 @@
 """Only administrative data lives here, on Django's default database."""
+
 from django.db import models
 
 
@@ -12,7 +13,9 @@ class SiteOptions(models.Model):
         permissions = [
             ("review_lexicon", "Review lexicon entries"),
             ("edit_lexicon", "Edit lexicon entries"),
+            ("view_processing", "View sanitized processing status"),
             ("run_pipeline", "Run lexicon processing pipelines"),
+            ("query_lexicon", "Run read-only lexicon SQL queries"),
         ]
 
     @classmethod

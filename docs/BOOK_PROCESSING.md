@@ -1,4 +1,4 @@
-# Book ingestion and AI enrichment — complete VPS workflow
+# Book processing reference
 
 This pipeline is **separate from the public Django/Svelte website**. All commands
 run on the VPS and use the second, *on-demand* Compose project defined in
@@ -10,93 +10,19 @@ checks. The old v3 corpus import and OCR form classification were adapted;
 the unsafe replacement-style enrichment DB rebuild has been removed from the
 public CLI.
 
-## Recommended workflow: one workspace, one promotion
+## For a new book
 
-This supersedes the older, multi-command procedure below for **new books**.
-The older commands remain available for diagnosis, exceptional correction,
-or existing workspaces.
+Follow [Book automation](BOOK_AUTOMATION.md#processing-a-new-book) for the
+standard `book-start`, `book-run`, and `book-finish` workflow. This reference
+covers OCR setup, individual processing commands, and diagnosis.
 
-1. Place your Mistral OCR export in `/srv/data/ruslex/ocr` (ZIP, JSON,
-   page folder or marked Markdown).
-2. Create an isolated workspace and import the entire detected OCR page range:
+The importer distinguishes words, abbreviations, and expressions. It
+recognizes familiar initialisms and dotted abbreviations and flags unfamiliar
+uppercase strings for AI interpretation. See [Abbreviations](ABBREVIATIONS.md)
+for schema setup on older installations.
 
-   ~~~sh
-   ./process.sh book-start book3 --input /ocr/book3.zip --book 'Book Three'
-   ~~~
-
-   Use `--edition`, `--first`, `--last`, or `--offset` only when the
-   specific edition or page numbering needs them.
-
-3. Process OCR forms and missing senses (AI batches are resumable):
-
-   ~~~sh
-   ./process.sh book-run book3 --model 'provider/model-id' --max-batches 1
-   ./process.sh book-run book3
-   ~~~
-
-   Every AI stage now streams live progress to the terminal: `[AI forms]`
-   for OCR classifications, `[AI lexemes]` for vocabulary, `[AI pages]`
-   for expression extraction, and `[AI stress]` for pronunciation
-   exceptions. Messages show the batch/ID range, completed and remaining
-   items, validation retries, and elapsed time. They are flushed before
-   provider calls; on resume previously saved batches count toward progress.
-   An in-flight provider request has no artificial percentage estimate.
-   Final JSON output remains unchanged.
-
-   The first invocation is a small provider trial. On later invocations
-   the book title, model, verifier and expression setting are remembered.
-   Continue only if the report says more work remains. Without
-   `--max-batches`, the command processes all remaining batches.
-
-   Optional: use `--verify-model 'provider/second-id'` for independent
-   checks, and `--expressions` to analyze textbook pages for idioms.
-   Expression scanning can be expensive, so it is opt-in.
-Productive, reusable grammar/discourse patterns are extracted **separately**
-rather than inserted as lexical expressions; use
-[Constructions](CONSTRUCTIONS.md) to audit stored textbook pages and existing
-expressions after processing. The construction scan is independent, can run
-without changing the dictionary, and requires explicit approval before saving
-any new construction.
-
-4. Check the single final change plan and promote once:
-
-   ~~~sh
-   ./process.sh book-status book3 --book 'Book Three'
-   ./process.sh plan book3
-   ./process.sh book-promote book3 --confirm
-   ~~~
-
-   The promoter runs without network access, creates its own verified
-   database backup, refuses changes to existing curated records, rejects
-   unfinished mandatory form decisions, and promotes **only additional rows**.
-   Existing reviewed words keep their senses, tags, relationships and notes.
-
-The normal pipeline distinguishes words, abbreviations and expressions. Familiar
-initialisms and dotted abbreviations are recognized during OCR; unfamiliar
-uppercase strings are flagged for AI interpretation instead of being silently
-added as ordinary nouns. Run the one-time abbreviation schema migration before
-importing a new book (see [ABBREVIATIONS.md](ABBREVIATIONS.md)).
-
-The normal pipeline adds senses to *newly admitted* lexemes before their
-first promotion, so the historical "promote → manually mark all kept →
-create a new enrichment workspace → promote again" cycle is no longer
-necessary. New words remain individually reviewable after promotion.
-Items that AI cannot classify may remain `needs_review`; they do not
-prevent other valid textbook vocabulary from being imported.
-
-OpenRussian automatically supplies safe stressed headwords during promotion.
-Afterwards, an optional **book-scoped AI pronunciation exception pass**
-can process the small number still missing or ambiguous (see below).
-If the versioned form schema is installed, new words also receive
-morphologically generated inflection paradigms without a second run
-(see [WORD_FORMS.md](WORD_FORMS.md)).
-
-**Development safety:** test this workflow and the forms migration using
-`sh scripts/verify_book_pipeline.sh` in an isolated Git worktree before
-deploying. Neither a regular web request nor the AI worker ever receives
-permission to edit the live database.
-
----
+To rehearse the pipeline and forms migration on disposable data, run
+`sh scripts/verify_book_pipeline.sh` in an isolated Git worktree.
 
 ## Lexical identity and morphological-form POS (import integrity)
 
@@ -243,7 +169,9 @@ cd /srv/apps/ruslex
 
 Do not store API credentials in Git or the public website `.env`. OpenCode
 state lives on the VPS under `/srv/data/ruslex/processing/state`; protect and
-back it up. The process image uses OpenCode v2.4.0; account connection, model
+back it up. The process image uses OpenCode v2.4.0 by default; optionally
+[install and authenticate Antigravity](OPERATIONS.md#optional-google-antigravity-provider)
+for a separate Google account. Account connection, model
 IDs, quotas, and billing remain provider-specific. AI **calls have not been
 verified against your provider** in the development environment; do a
 `--max-batches 1` trial first.
@@ -568,17 +496,14 @@ AI text is untrusted source content. The model receives selected OCR text and
 is configured with denied tool permissions; it does not get database write
 access. Enforced boundaries are Docker's filesystem mounts and a separate,
 network-disabled promotion operation. The OpenCode configuration denies tools at both the agent-permissions and
-policy levels; this is additional defense, not a substitute for filesystem
+policy levels; the optional Antigravity profile uses its own denied tool
+permissions and an isolated working directory. These are additional defenses,
+not a substitute for filesystem
 mount boundaries and a network-disabled promoter.
 
 Workspaces and original OCR are private data; they can grow substantially.
 Model use may incur charges and outbound data transfer. Do not send material
 to an external AI provider unless you have the necessary rights.
-
-Remember: **importing OCR**, **resolving word forms**, **enriching vocabulary**,
-**promoting data**, **AI pronunciation exception review**, and **editing on the website**
-are separate, guarded stages. The normal case follows OpenRussian automatically;
-the exception stage is small, reusable and optional.
 
 ## Optional OpenRussian headword reference (no AI and no promotion)
 

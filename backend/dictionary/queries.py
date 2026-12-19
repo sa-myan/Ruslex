@@ -16,7 +16,12 @@ from .query_search import search, summaries
 
 
 def _check_entry_exists(word_id: int) -> None:
-    if not Lexeme.objects.using(LEXICON).filter(pk=word_id).exists():
+    if (
+        not Lexeme.objects.using(LEXICON)
+        .filter(pk=word_id)
+        .exclude(human_status="hidden")
+        .exists()
+    ):
         raise LookupError("Entry not found")
 
 
@@ -54,7 +59,7 @@ def reference_pages(word_id: int, page: int = 1, size: int = 60) -> dict:
     _check_entry_exists(word_id)
     rows = legacy_rows(
         """SELECT b.id book_id, b.title, b.edition, p.id page_id, p.pdf_page,
-                  p.printed_page, SUM(lp.count) occurrence_count
+                  p.printed_page, COUNT(*) occurrence_count
            FROM lexeme_pages lp
            JOIN pages p ON p.id = lp.page_id
            JOIN books b ON b.id = p.book_id
@@ -82,18 +87,14 @@ def books() -> list[dict]:
 
 
 def tags() -> list[dict]:
-    counts = {
-        row["id"]: row
-        for row in legacy_rows(
-            """SELECT t.id,
-                      COUNT(DISTINCT CASE WHEN s.active=1 THEN s.lexeme_id END) word_count,
-                      COUNT(st.sense_id) sense_count
+    counts = {row["id"]: row for row in legacy_rows("""SELECT t.id,
+                      COUNT(DISTINCT CASE WHEN l.id IS NOT NULL THEN s.lexeme_id END) word_count,
+                      COUNT(CASE WHEN l.id IS NOT NULL THEN st.sense_id END) sense_count
                FROM tags t
                LEFT JOIN sense_tags st ON st.tag_id=t.id
-               LEFT JOIN senses s ON s.id=st.sense_id
-               GROUP BY t.id"""
-        )
-    }
+               LEFT JOIN senses s ON s.id=st.sense_id AND s.active=1
+               LEFT JOIN lexemes l ON l.id=s.lexeme_id AND l.human_status!='hidden'
+               GROUP BY t.id""")}
     return [
         {
             "id": tag.id,
@@ -107,9 +108,20 @@ def tags() -> list[dict]:
 
 
 def stats() -> dict:
-    tables = ("books", "pages", "lexemes", "senses", "examples", "patterns")
+    tables = ("books", "pages")
+    counts = {table: one(f"SELECT COUNT(*) n FROM {table}")["n"] for table in tables}
+    counts["lexemes"] = one(
+        "SELECT COUNT(*) n FROM lexemes WHERE human_status!='hidden'"
+    )["n"]
+    counts["senses"] = one(
+        "SELECT COUNT(*) n FROM senses s JOIN lexemes l ON l.id=s.lexeme_id WHERE s.active=1 AND l.human_status!='hidden'"
+    )["n"]
+    for table in ("examples", "patterns"):
+        counts[table] = one(
+            f"SELECT COUNT(*) n FROM {table} r JOIN senses s ON s.id=r.sense_id JOIN lexemes l ON l.id=s.lexeme_id WHERE r.active=1 AND s.active=1 AND l.human_status!='hidden'"
+        )["n"]
     return {
-        "counts": {table: one(f"SELECT COUNT(*) n FROM {table}")["n"] for table in tables},
+        "counts": counts,
         "entry_types": {
             row["entry_type"]: row["n"]
             for row in legacy_rows(
@@ -119,20 +131,24 @@ def stats() -> dict:
         },
         "word_status": {
             row["human_status"]: row["n"]
-            for row in legacy_rows("SELECT human_status, COUNT(*) n FROM lexemes GROUP BY human_status")
+            for row in legacy_rows(
+                "SELECT human_status, COUNT(*) n FROM lexemes WHERE human_status!='hidden' GROUP BY human_status"
+            )
         },
         "review_status": {
             row["status"]: row["n"]
-            for row in legacy_rows("SELECT status, COUNT(*) n FROM reviews GROUP BY status")
+            for row in legacy_rows(
+                "SELECT status, COUNT(*) n FROM reviews GROUP BY status"
+            )
         },
     }
 
 
 def next_review(status: str = "unreviewed", after: int = 0) -> dict:
-    if status not in (STATUSES | {"all"}):
+    if status not in ((STATUSES - {"hidden"}) | {"all"}):
         raise ValueError("Invalid review status")
 
-    queryset = Lexeme.objects.using(LEXICON)
+    queryset = Lexeme.objects.using(LEXICON).exclude(human_status="hidden")
     if status != "all":
         queryset = queryset.filter(human_status=status)
     total = queryset.count()

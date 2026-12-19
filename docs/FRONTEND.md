@@ -49,7 +49,7 @@ compiler and fails if legacy component syntax returns.
 | `src/components/RecordList.svelte` | Patterns and examples |
 | `src/components/RelationList.svelte` | Whole-entry/sense-level relationships |
 
-`src/lib/api.ts` reexports older imports for compatibility. New code should import from
+Import directly from
 `http`, `session` or `navigation` directly, not add new responsibilities to `api.ts`.
 
 ## Editing rules

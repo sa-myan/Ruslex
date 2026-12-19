@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from . import models
 from .catalog import RELATIONS, STATUSES, SYMMETRIC, TAG_CATEGORIES
+from lexicon_core import repair
 from .validation import (
     BadRequest,
     external_url,
@@ -21,7 +22,6 @@ from .validation import (
     identity,
     string,
 )
-
 
 LEXICON = "lexicon"
 RECORD_MODELS = {
@@ -35,11 +35,7 @@ RECORD_FIELDS = {
     "patterns": ("pattern",),
 }
 IDENTITY_FIELDS = {"lemma", "pos", "entry_type", "aspect", "animacy"}
-EDITABLE_WORD_FIELDS = IDENTITY_FIELDS | {"human_status", "notes"}
-
-# Keep the historical names available to callers which import these constants.
-TABLE = RECORD_MODELS
-ALLOWED = RECORD_FIELDS
+EDITABLE_WORD_FIELDS = IDENTITY_FIELDS | {"human_status", "notes", "metadata"}
 
 
 def word(word_id: int) -> models.Lexeme:
@@ -50,9 +46,7 @@ def word(word_id: int) -> models.Lexeme:
 
 
 def sense(word_id: int, sense_id: int, active: bool = False) -> models.Sense:
-    matches = models.Sense.objects.using(LEXICON).filter(
-        pk=sense_id, lexeme_id=word_id
-    )
+    matches = models.Sense.objects.using(LEXICON).filter(pk=sense_id, lexeme_id=word_id)
     if active:
         matches = matches.filter(active=1)
 
@@ -90,19 +84,25 @@ def _check_aspect_links(entry: models.Lexeme, values: dict) -> None:
             else relation.source_lexeme_id
         )
         other = word(other_id)
-        if (
-            values["aspect"] not in {"perfective", "imperfective"}
-            or {values["aspect"], other.aspect} != {"perfective", "imperfective"}
-        ):
+        if values["aspect"] not in {"perfective", "imperfective"} or {
+            values["aspect"],
+            other.aspect,
+        } != {"perfective", "imperfective"}:
             fail("New aspect conflicts with an aspect pair")
 
 
 @transaction.atomic(using=LEXICON)
 def create_word(data: dict) -> dict:
     values = identity(data)
-    existing = models.Lexeme.objects.using(LEXICON).filter(
-        lemma=values["lemma"], pos=values["pos"]
-    ).first()
+    conn = connections[LEXICON]
+    conn.ensure_connection()
+    if repair.suppressed(conn.connection, values["lemma"], values["pos"]):
+        fail("This entry was deleted. Use Undo before adding it again")
+    existing = (
+        models.Lexeme.objects.using(LEXICON)
+        .filter(lemma=values["lemma"], pos=values["pos"])
+        .first()
+    )
 
     if existing is not None:
         if existing.entry_type != values["entry_type"]:
@@ -127,13 +127,20 @@ def update_word(word_id: int, data: dict) -> dict:
 
     if IDENTITY_FIELDS.intersection(data):
         values = identity(data, entry)
+        conn = connections[LEXICON]
+        conn.ensure_connection()
+        if repair.suppressed(conn.connection, values["lemma"], values["pos"]):
+            fail("This identity was deleted. Use Undo first")
         _check_entry_type_change(entry, values)
         _check_aspect_links(entry, values)
         for name, value in values.items():
             setattr(entry, name, value)
 
     if "human_status" in data:
-        if not isinstance(data["human_status"], str) or data["human_status"] not in STATUSES:
+        if (
+            not isinstance(data["human_status"], str)
+            or data["human_status"] not in STATUSES
+        ):
             fail("Invalid review status")
         entry.human_status = data["human_status"]
 
@@ -143,6 +150,21 @@ def update_word(word_id: int, data: dict) -> dict:
             fail("Notes cannot be null")
         entry.notes = notes
 
+    if "metadata" in data:
+        metadata = data["metadata"]
+        fields(metadata, {"category", "expansion", "reading"})
+        conn = connections[LEXICON]
+        conn.ensure_connection()
+        if not repair.installed(conn.connection):
+            fail("Run the core upgrade first")
+        values = {
+            key: string(metadata, key, required=False, maxlen=500) or ""
+            for key in ("category", "expansion", "reading")
+        }
+        conn.connection.execute(
+            "INSERT INTO lexeme_metadata VALUES(?,?,?,?) ON CONFLICT(lexeme_id) DO UPDATE SET category=excluded.category,expansion=excluded.expansion,reading=excluded.reading",
+            (word_id, values["category"], values["expansion"], values["reading"]),
+        )
     entry.save(using=LEXICON)
     return {
         "id": entry.id,
@@ -173,13 +195,21 @@ def save_record(
     *,
     record_id: int | None = None,
     sense_id: int | None = None,
+    actor: str = "manual",
 ) -> dict:
     word(word_id)
     if table not in RECORD_MODELS:
         fail("Unknown record type")
 
     columns = RECORD_FIELDS[table]
-    fields(data, columns)
+    fields(data, (*columns, "pattern_ids") if table == "examples" else columns)
+    coverage = data.get("pattern_ids") if table == "examples" else None
+    if coverage is not None and (
+        not isinstance(coverage, list)
+        or any(type(i) is not int or i < 1 for i in coverage)
+        or len(set(coverage)) != len(coverage)
+    ):
+        fail("Pattern IDs must be distinct positive integers")
     values = {
         column: string(data, column, required=index == 0) or ""
         for index, column in enumerate(columns)
@@ -197,11 +227,45 @@ def save_record(
             setattr(record, name, value)
         record.save(using=LEXICON)
 
+    conn = connections[LEXICON]
+    conn.ensure_connection()
+    if repair.installed(conn.connection):
+        repair.set_origin(conn.connection, table, record.id, "human")
+        if coverage is not None:
+            selected = list(
+                models.Pattern.objects.using(LEXICON)
+                .filter(id__in=coverage, sense_id=sense_id, active=1)
+                .values("id", "pattern")
+            )
+            if len(selected) != len(coverage):
+                fail("Patterns must belong to the same active meaning")
+            conn.connection.execute(
+                "DELETE FROM example_patterns WHERE example_id=?", (record.id,)
+            )
+            for item in selected:
+                conn.connection.execute(
+                    "INSERT INTO example_patterns VALUES(?,?,?,?,?)",
+                    (
+                        record.id,
+                        item["id"],
+                        repair.fingerprint(
+                            {"russian": record.russian, "english": record.english}
+                        ),
+                        repair.fingerprint({"pattern": item["pattern"]}),
+                        "manual",
+                    ),
+                )
+        conn.connection.execute(
+            "UPDATE content_origins SET reviewed_hash=content_hash,reviewed_by=?,reviewed_at=? WHERE record_type=? AND record_id=?",
+            (actor, repair.now(), table, record.id),
+        )
     return {"id": record.id, **parent, **values, "active": record.active}
 
 
 @transaction.atomic(using=LEXICON)
-def set_active(word_id: int, table: str, record_id: int, active: bool) -> dict:
+def set_active(
+    word_id: int, table: str, record_id: int, active: bool, *, actor="manual"
+) -> dict:
     if table not in RECORD_MODELS:
         fail("Invalid record type")
     if type(active) is not bool:
@@ -212,11 +276,24 @@ def set_active(word_id: int, table: str, record_id: int, active: bool) -> dict:
     if table == "senses":
         records = records.filter(lexeme_id=word_id)
     else:
-        sense_ids = models.Sense.objects.using(LEXICON).filter(
-            lexeme_id=word_id
-        ).values("id")
+        sense_ids = (
+            models.Sense.objects.using(LEXICON).filter(lexeme_id=word_id).values("id")
+        )
         records = records.filter(sense_id__in=sense_ids)
 
+    if not active and records.filter(pk=record_id).exists():
+        conn = connections[LEXICON]
+        conn.ensure_connection()
+        if repair.installed(conn.connection):
+            event = repair.remove(
+                conn.connection,
+                table,
+                "id=?",
+                (record_id,),
+                actor=actor,
+                reason=f"Deleted {table} record",
+            )
+            return {"id": record_id, "active": 0, "deleted": True, "undo_id": event}
     if not records.filter(pk=record_id).update(active=int(active)):
         raise LookupError("Record not found under this entry")
     return {"id": record_id, "active": int(active)}
@@ -290,7 +367,14 @@ def _relation_endpoints(
 def save_relation(word_id: int, data: dict, relation_id: int | None = None) -> dict:
     fields(
         data,
-        {"target_lexeme_id", "relation_type", "source_sense_id", "target_sense_id", "notes"},
+        {
+            "target_lexeme_id",
+            "relation_type",
+            "source_sense_id",
+            "target_sense_id",
+            "notes",
+            "explanation",
+        },
     )
     own = word(word_id)
     other = word(identifier(data, "target_lexeme_id"))
@@ -320,6 +404,9 @@ def save_relation(word_id: int, data: dict, relation_id: int | None = None) -> d
         if old is None or word_id not in (old.source_lexeme_id, old.target_lexeme_id):
             raise LookupError("Relationship not attached to this entry")
 
+    explanation = string(data, "explanation", required=False, maxlen=3000)
+    if explanation and kind != "paronym":
+        fail("A difference in usage belongs to a paronym relationship")
     source, target, source_sense, target_sense = _relation_endpoints(
         word_id, other.id, own_sense, other_sense, kind, old
     )
@@ -331,6 +418,13 @@ def save_relation(word_id: int, data: dict, relation_id: int | None = None) -> d
         "target_sense_id": target_sense,
         "notes": string(data, "notes", required=False, maxlen=3000) or "",
     }
+    duplicate = models.Relation.objects.using(LEXICON).filter(
+        **{k: v for k, v in values.items() if k != "notes"}
+    )
+    if old is not None:
+        duplicate = duplicate.exclude(pk=old.id)
+    if duplicate.exists():
+        fail("This relationship and meaning scope already exist")
     if old is None:
         relation = models.Relation.objects.using(LEXICON).create(**values)
     else:
@@ -339,7 +433,11 @@ def save_relation(word_id: int, data: dict, relation_id: int | None = None) -> d
         old.save(using=LEXICON)
         relation = old
 
-    return {"id": relation.id, **values}
+    # Older clients may omit this field; keep the saved explanation on edits.
+    if "explanation" in data or old is None:
+        relation.explanation = explanation or ""
+        relation.save(using=LEXICON, update_fields=["explanation"])
+    return {"id": relation.id, **values, "explanation": relation.explanation}
 
 
 @transaction.atomic(using=LEXICON)
@@ -359,7 +457,10 @@ def save_component(word_id: int, data: dict, component_id: int | None = None) ->
     fields(data, {"word_id", "position", "surface", "notes"})
     expression = word(word_id)
     target = word(identifier(data, "word_id"))
-    if expression.entry_type != "expression" or target.entry_type not in {"word", "abbreviation"}:
+    if expression.entry_type != "expression" or target.entry_type not in {
+        "word",
+        "abbreviation",
+    }:
         fail("An expression can only contain words or abbreviations")
 
     values = {
@@ -385,9 +486,11 @@ def save_component(word_id: int, data: dict, component_id: int | None = None) ->
 
 @transaction.atomic(using=LEXICON)
 def remove_component(word_id: int, component_id: int) -> dict:
-    component = models.ExpressionComponent.objects.using(LEXICON).filter(
-        pk=component_id, expression_id=word_id
-    ).first()
+    component = (
+        models.ExpressionComponent.objects.using(LEXICON)
+        .filter(pk=component_id, expression_id=word_id)
+        .first()
+    )
     if component is None:
         raise LookupError("Constituent not attached to this expression")
     component.delete(using=LEXICON)
@@ -418,9 +521,11 @@ def save_external_link(word_id: int, data: dict, link_id: int | None = None) -> 
 
 @transaction.atomic(using=LEXICON)
 def remove_external_link(word_id: int, link_id: int) -> dict:
-    link = models.ExternalLink.objects.using(LEXICON).filter(
-        pk=link_id, lexeme_id=word_id
-    ).first()
+    link = (
+        models.ExternalLink.objects.using(LEXICON)
+        .filter(pk=link_id, lexeme_id=word_id)
+        .first()
+    )
     if link is None:
         raise LookupError("Link not attached to entry")
     link.delete(using=LEXICON)

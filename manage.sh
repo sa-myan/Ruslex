@@ -10,7 +10,11 @@ case "$command" in
   unpublish) python3 scripts/proxy.py unpublish "$@" ;;
   doctor|preflight) python3 scripts/release.py preflight --allow-dirty "$@" ;;
   build) python3 scripts/release.py build "$@" ;;
-  migrate) python3 scripts/release.py migrate "$@" ;;
+  migrate) echo "Use ./manage.sh deploy for the coordinated database upgrade." >&2; exit 2 ;;
+  repair)
+    case " $* " in *" --apply "*) echo 'Use ./manage.sh deploy for the checked maintenance upgrade.' >&2; exit 2 ;; esac
+    docker compose run --rm --no-deps --entrypoint python web manage.py repair_lexicon "$@"
+    ;;
   deploy|update) python3 scripts/release.py deploy "$@" ;;
   health) python3 scripts/release.py health ;;
   lock) docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/frontend:/frontend" -w /frontend node:22-alpine npm install --package-lock-only --ignore-scripts --no-audit --no-fund ;;
@@ -44,5 +48,5 @@ case "$command" in
       -e DJANGO_SECRET_KEY=isolated-smoke-test-only \
       --entrypoint python ruslex:local /app/scripts/smoke_test.py
     ;;
-  *) printf '%s\n' 'Usage: ./manage.sh {init|publish|unpublish|doctor|lock|build|migrate|deploy|health|status|logs|check|backup|restore|start|stop|disable|remove-containers|admin|shell|test}';;
+  *) printf '%s\n' 'Usage: ./manage.sh {init|publish|unpublish|doctor|lock|build|migrate|repair|deploy|health|status|logs|check|backup|restore|start|stop|disable|remove-containers|admin|shell|test}';;
 esac

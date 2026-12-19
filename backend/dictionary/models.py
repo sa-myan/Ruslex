@@ -85,6 +85,8 @@ class Relation(LegacyModel):
     source_lexeme = models.ForeignKey(Lexeme, on_delete=models.DO_NOTHING, db_column="source_lexeme_id", related_name="outgoing_relations")
     target_lexeme = models.ForeignKey(Lexeme, on_delete=models.DO_NOTHING, db_column="target_lexeme_id", related_name="incoming_relations")
     relation_type = models.TextField()
+    explanation = models.TextField(default="")
+    ai_explanation = models.TextField(default="")
     source_sense = models.ForeignKey(Sense, on_delete=models.DO_NOTHING, db_column="source_sense_id", null=True, related_name="+")
     target_sense = models.ForeignKey(Sense, on_delete=models.DO_NOTHING, db_column="target_sense_id", null=True, related_name="+")
     notes = models.TextField(default="")

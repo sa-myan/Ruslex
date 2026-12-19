@@ -15,6 +15,8 @@ services:
     volumes:
       - "${DATA_ROOT}/lexicon:/data/lexicon"
       - "${DATA_ROOT}/admin:/data/admin"
+      - "${DATA_ROOT}/source-media:/data/source-media:ro"
+      - "${DATA_ROOT}/processing/status:/data/processing-status:ro"
     networks:
       default: {}
       proxy:

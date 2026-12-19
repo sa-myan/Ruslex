@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isPlainClick } from '../lib/navigation';
   import { currentPath, navigate } from '../lib/navigation';
 
   interface Props {
@@ -9,7 +10,6 @@
   }
 
   let { href, title, onNavigate = () => {}, symbol = '•' }: Props = $props();
-
 </script>
 
 <a
@@ -17,6 +17,7 @@
   aria-current={$currentPath === href ? 'page' : undefined}
   class={`flex items-center gap-3 rounded-lg px-4 py-3 hover:bg-base-200 transition-colors ${$currentPath === href ? 'bg-primary/10 font-semibold' : ''}`}
   onclick={(event) => {
+    if (!isPlainClick(event)) return;
     event.preventDefault();
     onNavigate();
     navigate(href);
