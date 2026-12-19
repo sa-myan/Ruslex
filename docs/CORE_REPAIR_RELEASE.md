@@ -67,6 +67,12 @@ After deployment, this foreground command performs guarded deterministic POS rep
 
 Run it in a persistent terminal such as an existing tmux session if it should continue after SSH disconnects. Rerun the exact same command/name/model after interruption. Completed unchanged units are reused; changes in source/meaning invalidate only affected units. Provider quota recovery waits and retries; malformed output is retried with bounds, and evidence batches split when necessary. Terminal failures leave saved work and logs available.
 
+If an evidence item still fails the excerpt check after retries, the audit
+logs its key, saves the unresolved result, and continues. Existing evidence
+for that item stays in place. For a new book, the proposal stays in the private
+audit files. Check the `unresolved_excerpt` count with
+`./process.sh quality plan AUDIT_NAME-evidence` for a maintenance run.
+
 To inspect before applying, or try a small sample instead:
 
 ```bash

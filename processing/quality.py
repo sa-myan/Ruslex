@@ -27,6 +27,10 @@ EXAMPLES = (
 )
 
 
+class EvidenceExcerptError(ValueError):
+    """The model proposed keeping evidence without a usable source excerpt."""
+
+
 def plain(text):
     return re.sub(r"\s+", " ", text).strip()
 
@@ -146,7 +150,9 @@ def validate(item, result, kind):
         if result["decision"] == "keep" and (
             len(excerpt) < 15 or plain(excerpt) not in plain(item["page"])
         ):
-            raise ValueError("Kept evidence needs a verbatim contextual excerpt")
+            raise EvidenceExcerptError(
+                "Kept evidence needs a verbatim contextual excerpt"
+            )
         if result["decision"] == "keep":
 
             def tokens(value):
@@ -164,7 +170,9 @@ def validate(item, result, kind):
                 quoted[i : i + len(target)] == target
                 for i in range(len(quoted) - len(target) + 1)
             ):
-                raise ValueError("Kept excerpt must contain the attested surface form")
+                raise EvidenceExcerptError(
+                    "Kept excerpt must contain the attested surface form"
+                )
         return result
     patterns = {p["id"] for p in item["patterns"]}
     examples = {e["id"] for e in item["examples"]}
@@ -379,6 +387,7 @@ def run(
             )
             try:
                 result = None
+                excerpt_error = None
                 for attempt in range(3):
                     try:
                         result = validate(
@@ -387,7 +396,16 @@ def run(
                         break
                     except (ValueError, ModelResponseError) as exc:
                         if attempt == 2:
-                            raise
+                            if not isinstance(exc, EvidenceExcerptError):
+                                raise
+                            excerpt_error = str(exc)
+                            result = {
+                                "decision": "uncertain",
+                                "confidence": "low",
+                                "excerpt": "",
+                                "reason": f"Excerpt validation failed after retries: {exc}",
+                            }
+                            break
                         prompt += (
                             "\nRepair the schema/validation error: " + str(exc)[:180]
                         )
@@ -443,10 +461,18 @@ def run(
                         "result": result,
                         "model": model,
                         "kind": kind,
+                        "excerpt_validation_failed": excerpt_error is not None,
                     },
                 )
                 new += 1
-                progress.saved(1)
+                progress.saved(
+                    1,
+                    extra=(
+                        f"unresolved evidence {item['key']}: {excerpt_error}"
+                        if excerpt_error
+                        else ""
+                    ),
+                )
             except Exception as exc:
                 progress.failure(exc)
                 raise
@@ -504,7 +530,12 @@ def plan(source, work):
     for value in valid:
         result = value["result"]
         if manifest["kind"] == "evidence":
-            counts[result["decision"]] += 1
+            decision = (
+                "unresolved_excerpt"
+                if value.get("excerpt_validation_failed")
+                else result["decision"]
+            )
+            counts[decision] += 1
         else:
             counts["new_examples"] += len(result["new_examples"])
             counts["pattern_links"] += sum(
@@ -524,13 +555,16 @@ def apply(source, work, backups, *, confirmed):
     if not confirmed:
         raise ValueError("Explicit --confirm required")
     preview = plan(source, work)
-    if not preview["valid_units"]:
+    manifest, valid, _ = proposals(source, work)
+    only_candidates = manifest.get("only_candidates", False)
+    if not only_candidates:
+        valid = [unit for unit in valid if not unit.get("excerpt_validation_failed")]
+    if not valid:
         return {**preview, "applied": {}, "backup": None}
     backups.mkdir(parents=True, exist_ok=True)
     backup = backups / ("before-quality-" + repair.now().replace(":", "-") + ".db")
     snapshot(source, backup)
     backup.chmod(0o600)
-    manifest, valid, stale = proposals(source, work)
     changed = Counter()
     applied_keys = set()
     post_items = {}
@@ -575,7 +609,7 @@ def apply(source, work, backups, *, confirmed):
                         (*key, result["excerpt"]),
                     )
                     changed["supported_links"] += 1
-                elif existing:
+                elif existing and not unit.get("excerpt_validation_failed"):
                     repair.remove(
                         db,
                         "lexeme_pages",

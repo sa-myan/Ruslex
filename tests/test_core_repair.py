@@ -257,6 +257,90 @@ class CoreRepairTests(unittest.TestCase):
                 "evidence",
             )
 
+    def test_bad_excerpt_is_deferred_and_the_evidence_audit_can_finish(self):
+        with self.db:
+            self.db.execute(
+                "INSERT INTO pages VALUES(2,1,2,2,'Я вижу книгу на полке.','fixture')"
+            )
+            self.db.execute(
+                "INSERT INTO lexeme_pages VALUES(3,2,'книгу','Я вижу книгу.',2)"
+            )
+        work = self.root / "quality"
+        calls = []
+
+        def provider(prompt, *_):
+            item, _ = json.JSONDecoder().raw_decode(prompt.split("INPUT:\n", 1)[1])
+            word_id = item["word"]["id"]
+            calls.append(word_id)
+            return {
+                "decision": "keep",
+                "confidence": "high",
+                "excerpt": (
+                    "Я читаю длинную книгу." if word_id == 1 else "Я вижу книгу на полке."
+                ),
+                "reason": "Test excerpt",
+            }
+
+        result = quality.run(
+            self.path, work, kind="evidence", model="test/model", provider=provider
+        )
+        self.assertEqual(result["remaining"], 0)
+        self.assertEqual(calls, [1, 1, 1, 3])
+        quality.run(
+            self.path, work, kind="evidence", model="test/model", provider=provider
+        )
+        self.assertEqual(calls, [1, 1, 1, 3])
+        self.assertEqual(
+            quality.plan(self.path, work)["proposals"],
+            {"unresolved_excerpt": 1, "keep": 1},
+        )
+
+        quality.apply(self.path, work, self.root / "backups", confirmed=True)
+        links = self.db.execute(
+            "SELECT context,count FROM lexeme_pages ORDER BY lexeme_id"
+        )
+        self.assertEqual(
+            [tuple(row) for row in links],
+            [("Я читаю книгу.", 1), ("Я вижу книгу на полке.", 1)],
+        )
+        self.assertEqual(
+            quality.plan(self.path, work)["proposals"], {"unresolved_excerpt": 1}
+        )
+
+    def test_bad_excerpt_for_staged_book_evidence_stays_private(self):
+        with self.db:
+            self.db.execute(
+                "INSERT INTO _rx_evidence_candidates VALUES(3,1,'книгу','Я читаю книгу.',1)"
+            )
+        work = self.root / "book-quality"
+        quality.run(
+            self.path,
+            work,
+            kind="evidence",
+            model="test/model",
+            only_candidates=True,
+            provider=lambda *_: {
+                "decision": "keep",
+                "confidence": "high",
+                "excerpt": "Я читаю совсем другую книгу.",
+                "reason": "Test excerpt",
+            },
+        )
+        result = quality.apply(self.path, work, self.root / "backups", confirmed=True)
+        self.assertEqual(result["proposals"], {"unresolved_excerpt": 1})
+        published = self.db.execute(
+            "SELECT 1 FROM lexeme_pages WHERE lexeme_id=3"
+        ).fetchone()
+        pending = self.db.execute(
+            "SELECT 1 FROM _rx_evidence_candidates WHERE lexeme_id=3"
+        ).fetchone()
+        decision = self.db.execute(
+            "SELECT decision FROM _rx_evidence WHERE lexeme_id=3"
+        ).fetchone()
+        self.assertIsNone(published)
+        self.assertIsNone(pending)
+        self.assertEqual(decision[0], "uncertain")
+
     def test_quality_stale_meaning_cannot_be_applied(self):
         self.db.commit()
         work = self.root / "quality"
