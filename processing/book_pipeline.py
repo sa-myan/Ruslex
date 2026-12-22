@@ -80,6 +80,9 @@ def start(
     if first < 1 or last < first:
         raise ValueError("Invalid physical PDF page range after OCR page shift")
     create_workspace(live, workspace)
+    from .book_finish import enroll
+
+    enroll(workspace, book)
     with write_database(workspace / "candidate.db") as db:
         imported = import_book(
             db,
@@ -126,6 +129,9 @@ def retrospective(live: Path, workspace: Path, *, book: str) -> dict:
         if not pages:
             raise ValueError("Stored textbook has no pages")
     create_workspace(live, workspace)
+    from .book_finish import enroll
+
+    enroll(workspace, book)
     atomic_json(
         workspace / "book-import.json",
         {
@@ -591,6 +597,9 @@ def finalize(
             atomic_json(media_marker, media_report)
     if not complete:
         return {**result, "book_pipeline": True}
+    from .book_finish import enroll_unfinished
+
+    enroll_unfinished(workspace, recorded["book"])
     from .constructions import (
         initialize as construction_init,
         stage as construction_stage,

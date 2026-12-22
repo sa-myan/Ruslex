@@ -126,6 +126,29 @@ def _live_relation(db, key: tuple) -> bool:
     return False
 
 
+def existing_paronym_review(db, key: tuple, *, generic=False, dedicated=False) -> bool:
+    """Preserve existing human decisions and avoid a second card for the same scope."""
+    a, b, kind, sid1, sid2 = key
+    if kind != "paronym":
+        return False
+    for table, enabled, extra in (
+        ("relationship_review_items", generic, "relation_type='paronym' AND "),
+        ("paronym_review_items", dedicated, ""),
+    ):
+        if enabled and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+        ).fetchone() and db.execute(
+            f"""SELECT 1 FROM {table} WHERE {extra}
+                ((source_lexeme_id=? AND target_lexeme_id=?
+                    AND source_sense_id IS ? AND target_sense_id IS ?)
+                 OR (source_lexeme_id=? AND target_lexeme_id=?
+                    AND source_sense_id IS ? AND target_sense_id IS ?)) LIMIT 1""",
+            (a, b, sid1, sid2, b, a, sid2, sid1),
+        ).fetchone():
+            return True
+    return False
+
+
 def preview(live: Path, report_file: Path) -> dict:
     data = json.loads(report_file.read_text(encoding="utf-8"))
     if not isinstance(data.get("needs_review"), list):
@@ -143,7 +166,7 @@ def preview(live: Path, report_file: Path) -> dict:
                 rejected += 1
                 continue
             key = _canonical(row)
-            if key in seen or _live_relation(db, key):
+            if key in seen or _live_relation(db, key) or existing_paronym_review(db, key, dedicated=True):
                 continue
             seen.add(key)
             valid.append(row)
@@ -173,7 +196,7 @@ def stage(live: Path, report_file: Path, backups: Path, *, confirmed: bool) -> d
             if not _valid(db, row, report["book_id"]):
                 raise RuntimeError("Relationship proposal changed during staging")
             key = _canonical(row)
-            if _live_relation(db, key):
+            if _live_relation(db, key) or existing_paronym_review(db, key, dedicated=True):
                 continue
             why = row.get("review_reason") or row.get("reason", "")
             if not isinstance(why, str):

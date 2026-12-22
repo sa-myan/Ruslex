@@ -164,6 +164,15 @@ def main(argv=None):
         family_book.add_argument("--confirm", action="store_true")
         family_book.add_argument("--max-items", type=int)
 
+    book_paronym_run = commands.add_parser(
+        "book-paronyms-run", help="Resume incremental paronym review for newly imported words")
+    add_workspace(book_paronym_run)
+    book_paronym_run.add_argument("--max-batches", type=int)
+    book_paronym_apply = commands.add_parser(
+        "book-paronyms-apply", help="Stage saved book paronym decisions offline")
+    add_workspace(book_paronym_apply)
+    book_paronym_apply.add_argument("--confirm", action="store_true")
+
     paronym_cmd = commands.add_parser(
         "paronyms", help="Whole-dictionary paronym audit and review"
     )
@@ -720,6 +729,15 @@ def main(argv=None):
                     BACKUP_ROOT,
                     confirmed=args.confirm,
                 )
+        elif args.command in ("book-paronyms-run", "book-paronyms-apply"):
+            from . import book_paronyms
+
+            if args.command == "book-paronyms-run":
+                result = book_paronyms.run(
+                    LIVE_DB, workspace_dir(args.name), max_batches=args.max_batches)
+            else:
+                result = book_paronyms.apply(
+                    LIVE_DB, workspace_dir(args.name), BACKUP_ROOT, confirmed=args.confirm)
         elif args.command == "paronyms":
             if args.paronym_action == "init":
                 result = paronyms.initialize(LIVE_DB, BACKUP_ROOT)

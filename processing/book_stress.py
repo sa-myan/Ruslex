@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import stress_ai
+from . import stress_ai, book_finish, book_stress_suggestions
 from .form_stress import apply as apply_form_stress
 from .pronunciations import installed as pronunciation_installed
 from .storage import atomic_json, read_database
@@ -107,6 +107,28 @@ def plan(live: Path, reference: Path, workspace: Path) -> dict:
     return report
 
 
+def _stage_suggestions(live, reference, workspace, backups, settings, *, applied=None):
+    book = settings["book"]
+    if not book_finish.required(workspace, book):
+        return
+    if book_finish.receipt(workspace, book_finish.STRESS_SUGGESTIONS, book):
+        return
+    if applied and applied.get("pronunciations_inserted", 0):
+        # A pre-upgrade interrupted run may have invalidated its original evidence.
+        # Never replay those paid votes or stage unverifiable advice.
+        if applied.get("manual_exceptions", 0):
+            result = {"legacy_not_recorded": True, "new_model_calls": 0,
+                      "reason": "Headwords were applied before advisory staging was introduced; saved votes retained."}
+        else:
+            result = {"new_suggestions": 0, "new_model_calls": 0}
+    else:
+        result = book_stress_suggestions.stage(
+            live, reference, workspace, backups, confirmed=True, before_apply=True,
+        )
+    atomic_json(workspace / book_finish.STRESS_SUGGESTIONS,
+                {"book": book, "completed": True, **result})
+
+
 def apply(live: Path, reference: Path, workspace: Path, backups: Path, *,
           confirmed: bool) -> dict:
     if not confirmed:
@@ -114,17 +136,21 @@ def apply(live: Path, reference: Path, workspace: Path, backups: Path, *,
     settings = _context(live, workspace)
     done = workspace / DONE_FILE
     if done.is_file():
-        return {**json.loads(done.read_text(encoding="utf-8")),
+        saved = json.loads(done.read_text(encoding="utf-8"))
+        _stage_suggestions(live, reference, workspace, backups, settings, applied=saved)
+        return {**saved,
                 "already_completed": True, "data_mutation": "none"}
     checkpoint = workspace / HEADWORD_APPLIED_FILE
     if checkpoint.is_file():
         saved = json.loads(checkpoint.read_text(encoding="utf-8"))
         if saved.get("book") != settings["book"]:
             raise RuntimeError("Headword checkpoint belongs to a different book")
+        _stage_suggestions(live, reference, workspace, backups, settings, applied=saved)
     else:
         report = stress_ai.plan(live, reference, workspace, RUN_NAME)
         if report.get("book") != settings["book"] or report["remaining"]:
             raise RuntimeError("Finish all book stress AI batches before applying")
+        _stage_suggestions(live, reference, workspace, backups, settings)
         # The underlying promoter independently revalidates all source references,
         # senses, lexemes, and AI decisions under its SQLite write transaction.
         applied = stress_ai.apply(live, reference, workspace, backups, RUN_NAME)

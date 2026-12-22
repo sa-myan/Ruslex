@@ -21,7 +21,7 @@ from .progress import AIProgress
 from .job_logs import latest as latest_run
 from .provider import response_model, cooldown_deadline, opencode, ModelResponseError, ContextLimit
 from .relation_schema import rebuild, needs_upgrade
-from .relationship_review import _live_relation
+from .relationship_review import _live_relation, existing_paronym_review
 from .storage import atomic_json, read_database, write_database, snapshot
 
 PROMPT = """Review EACH supplied Russian dictionary word for established paronyms.
@@ -41,6 +41,18 @@ Return JSON with exactly one result per input source ID, including no-match word
 "reason":"Explain the distinction in one concise English sentence (at most 350 characters)"}]}]}
 No transliteration. INPUT:\n"""
 POLICY = "whole_dictionary_paronyms_v1"
+BOOK_POLICY = "book_new_words_paronyms_v1"
+
+
+def _scope(record: dict, ids: set[int]) -> set[int]:
+    if record.get("policy") == POLICY:
+        return ids
+    sources = record.get("source_ids")
+    if (record.get("policy") != BOOK_POLICY or not isinstance(sources, list)
+            or any(type(wid) is not int for wid in sources)
+            or sources != sorted(set(sources)) or not set(sources) <= ids):
+        raise ValueError("Invalid incremental paronym source scope")
+    return set(sources)
 
 
 def query_for(db):
@@ -231,7 +243,7 @@ def _validate(payload, batch: list[dict], words: list[dict], *, known=None) -> l
 
 def _load(work: Path) -> tuple[dict, list[dict], list[dict]]:
     record = json.loads((work / "manifest.json").read_text(encoding="utf-8"))
-    if record.get("policy") != POLICY or hashlib.sha256(
+    if hashlib.sha256(
         (work / "source.db").read_bytes()
     ).hexdigest() != record.get("snapshot"):
         raise RuntimeError("Paronym audit snapshot or manifest changed")
@@ -239,11 +251,12 @@ def _load(work: Path) -> tuple[dict, list[dict], list[dict]]:
         words = _inputs(db)
     cached = []
     by_id = {w["id"]: w for w in words}
+    scope = _scope(record, set(by_id))
     known = _known_words(words)
     for path in sorted((work / "results").glob("*.json")):
         raw = json.loads(path.read_text(encoding="utf-8"))
         wid = raw.get("id")
-        if type(wid) is not int or wid not in by_id or path.stem != f"{wid:08d}":
+        if type(wid) is not int or wid not in scope or path.stem != f"{wid:08d}":
             raise ValueError("Unexpected cached paronym source ID")
         checked = _validate({"results": [raw]}, [by_id[wid]], words, known=known)
         for row in checked:
@@ -261,6 +274,7 @@ def scan(
     max_batches: int | None = None,
     timeout: int = 300,
     provider=opencode,
+    source_ids: set[int] | None = None,
 ) -> dict:
     if not model.strip() or type(batch_size) is not int or not 1 <= batch_size <= 30:
         raise ValueError("Provide a model and batch size between 1 and 30")
@@ -274,10 +288,13 @@ def scan(
             raise RuntimeError("This paronym audit is already running") from exc
         manifest = work / "manifest.json"
         settings = {"policy": POLICY, "model": model}
+        if source_ids is not None:
+            settings = {"policy": BOOK_POLICY, "model": model,
+                        "source_ids": sorted(source_ids)}
         if manifest.exists():
             record, words, cached = _load(work)
             if any(record.get(k) != v for k, v in settings.items()):
-                raise ValueError("Resume this audit with its original model")
+                raise ValueError("Resume this audit with its original model and source scope")
         else:
             source = work / "source.db"
             if not source.exists():
@@ -285,6 +302,8 @@ def scan(
                 source.chmod(0o600)
             with read_database(source) as db:
                 _check(db)
+                _scope(settings, {r[0] for r in db.execute(
+                    "SELECT id FROM lexemes WHERE entry_type='word'")})
             atomic_json(
                 manifest,
                 {
@@ -294,11 +313,13 @@ def scan(
             )
             record, words, cached = _load(work)
         done = {r["id"] for r in cached}
+        ids = {w["id"] for w in words}
+        scope = _scope(record, ids)
         with read_database(work / "source.db") as db:
-            pending = _candidate_inputs(db, words, skip_ids=done)
+            pending = _candidate_inputs(db, words, skip_ids=done | (ids - scope)) if scope - done else []
         progress = AIProgress(
             "paronyms",
-            total=len(words),
+            total=len(scope),
             completed=len(done),
             batch_size=batch_size,
             max_batches=max_batches,
@@ -374,7 +395,8 @@ def scan(
     return plan(live, work)
 
 
-def status(work: Path, *, provider_state: Path | None = None) -> dict:
+def status(work: Path, *, provider_state: Path | None = None,
+           job_workspace: str | None = None) -> dict:
     """Read checkpoint coverage and the actual scanner lock, without loading proposals."""
     running = False
     try:
@@ -387,8 +409,8 @@ def status(work: Path, *, provider_state: Path | None = None) -> dict:
         pass
     run = latest_run(
         Path(os.environ.get("RUSLEX_JOB_LOG_DIR", str(work.parent / "logs"))),
-        "paronyms",
-        work.name,
+        "book-paronyms-run" if job_workspace else "paronyms",
+        job_workspace or work.name,
     )
     if run and run["active"]:
         running = True
@@ -417,12 +439,11 @@ def status(work: Path, *, provider_state: Path | None = None) -> dict:
         record = json.loads((work / "manifest.json").read_text(encoding="utf-8"))
     except FileNotFoundError:
         return result
-    if record.get("policy") != POLICY:
-        raise ValueError("Unrecognized paronym audit manifest")
     with read_database(work / "source.db") as db:
         ids = {
             r[0] for r in db.execute("SELECT id FROM lexemes WHERE entry_type='word'")
         }
+    ids = _scope(record, ids)
     completed = set()
     last_saved = None
     for path in (work / "results").glob("*.json"):
@@ -548,11 +569,12 @@ def plan(live: Path, work: Path) -> dict:
             row[0]
             for row in db.execute("SELECT id FROM lexemes WHERE entry_type='word'")
         }
+    total = len(_scope(record, set(by_id)))
     return {
-        "total_words": len(words),
+        "total_words": total,
         "reviewed_words": len(rows),
-        "remaining_words": len(words) - len(rows),
-        "complete": len(words) == len(rows),
+        "remaining_words": total - len(rows),
+        "complete": total == len(rows),
         "new_words_since_snapshot": len(current - set(by_id)),
         "proposals": list(proposals.values()),
         "data_mutation": "none",
@@ -642,9 +664,17 @@ def stage(live: Path, work: Path, backups: Path, *, confirmed: bool) -> dict:
     if not confirmed:
         raise ValueError("Explicit --confirm required")
     report = plan(live, work)
+    incremental = json.loads((work / "manifest.json").read_text())["policy"] == BOOK_POLICY
+    if incremental and not report["complete"]:
+        raise RuntimeError("Complete all new-word paronym batches before staging")
+    if incremental and not report["proposals"]:
+        return {"new_items": 0, "stale_proposals": 0, "hidden_endpoints": 0,
+                "existing_paronyms": 0, "existing_reviews": 0,
+                "reviewed_words": report["reviewed_words"], "remaining_words": 0,
+                "backup": None, "data_mutation": "none"}
     initialize(live, backups)
     backup = _backup(live, backups, "paronym-proposals")
-    count, stale, hidden, existing = 0, 0, 0, 0
+    count, stale, hidden, existing, reviews = 0, 0, 0, 0, 0
     with write_database(live) as db:
         db.execute("BEGIN IMMEDIATE")
         query = query_for(db)
@@ -661,6 +691,12 @@ def stage(live: Path, work: Path, backups: Path, *, confirmed: bool) -> dict:
                 db, (a, b, "paronym", item["source_sense_id"], item["target_sense_id"])
             ):
                 existing += 1
+                continue
+            if incremental and existing_paronym_review(
+                db, (a, b, "paronym", item["source_sense_id"], item["target_sense_id"]),
+                generic=True, dedicated=True,
+            ):
+                reviews += 1
                 continue
             key = digest(
                 [a, b, item["source_sense_id"], item["target_sense_id"], current]
@@ -689,6 +725,7 @@ def stage(live: Path, work: Path, backups: Path, *, confirmed: bool) -> dict:
         "stale_proposals": stale,
         "hidden_endpoints": hidden,
         "existing_paronyms": existing,
+        **({"existing_reviews": reviews} if incremental else {}),
         "reviewed_words": report["reviewed_words"],
         "remaining_words": report["remaining_words"],
         "backup": str(backup),

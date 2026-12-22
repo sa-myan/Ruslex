@@ -111,6 +111,52 @@ class StressAITests(unittest.TestCase):
         self.assertNotEqual(before_headwords, self.live.read_bytes())
         self.assertTrue(list(self.backups.glob("before-stress-ai-headwords-*.db")))
 
+    def test_book_finish_stages_unresolved_before_verified_readings_change_evidence(self):
+        from processing import book_finish, book_stress, book_stress_suggestions
+        from processing.storage import atomic_json
+        with sqlite3.connect(self.live) as db:
+            db.execute("""INSERT INTO lexeme_pages VALUES(
+                3,8,'Мне нужно лекарство для моего друга.',1)""")
+        for filename, record in {
+            "book-run-settings.json": {"book": "Test Book", "model": "provider/model-a",
+                                        "verify_model": "provider/model-b"},
+            "book_completion.json": {"book": "Test Book", "expressions_scanned": True,
+                                     "relationships_completed": True, "constructions_completed": True},
+            "promotion.json": {"promoted": True},
+            "book_aftercare_completion.json": {"book": "Test Book", "all_stages_completed": True},
+        }.items():
+            atomic_json(self.work / filename, record)
+        book_finish.enroll(self.work, "Test Book")
+        first = self.vote(1, "писа́ть", "10", [4])
+        second = self.vote(3, "лека́рство", "50", [6])
+        response = {"results": first["results"] + second["results"]}
+        with patch("processing.stress_ai.opencode", return_value=response) as provider:
+            book_stress.run(self.live, self.reference, self.work)
+            self.assertEqual(provider.call_count, 2)
+        batches = {p: p.read_bytes() for p in (self.work / "stress_ai" / "headwords" / "batches").glob("*.json")}
+        def verified_apply(*args, **kwargs):
+            # Advisory suggestions must be staged *before* any verified readings.
+            with sqlite3.connect(self.live) as db:
+                self.assertEqual(db.execute("SELECT lexeme_id FROM pronunciation_ai_suggestions").fetchall(), [(3,)])
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM lexeme_pronunciations").fetchone()[0], 0)
+            return apply(*args, **kwargs)
+        with patch("processing.book_stress.stress_ai.apply", side_effect=verified_apply) as ai_apply, patch(
+                "processing.book_stress.apply_form_stress", side_effect=[RuntimeError("interrupted"), {"inserted": 0}]), patch(
+                "processing.stress_ai.opencode", side_effect=AssertionError("Unexpected new model call")):
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                book_stress.apply(self.live, self.reference, self.work, self.backups, confirmed=True)
+            self.assertTrue((self.work / book_finish.STRESS_SUGGESTIONS).is_file())
+            result = book_stress.apply(self.live, self.reference, self.work, self.backups, confirmed=True)
+            self.assertEqual(result["pronunciations_inserted"], 1)
+            self.assertEqual(ai_apply.call_count, 1)
+            self.assertTrue(book_stress_suggestions.preview(
+                self.live, self.reference, self.work)["already_staged"])
+        self.assertEqual({p: p.read_bytes() for p in batches}, batches)
+        with sqlite3.connect(self.live) as db:
+            self.assertEqual(db.execute("SELECT lexeme_id FROM lexeme_pronunciations").fetchall(), [(1,)])
+            self.assertEqual(db.execute("SELECT lexeme_id FROM pronunciation_ai_suggestions").fetchall(), [(3,)])
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_invalid_model_json_is_retried_without_losing_work(self):
         good = self.vote(1, "писа́ть", "10", [4])
         malformed = {"results": [{"id": 1, "action": "select"}]}

@@ -87,11 +87,27 @@ On core schema version 3, `book-finish` runs these steps in order.
 1. Promote the book with a backup, generate inflections and link attested
    participles. Stage relationship and construction proposals for review.
 2. Analyze unresolved headword stress and ё for words attested in the book.
-   Apply eligible source-backed readings and fill supported stress on
-   inflected forms.
+   Stage saved unresolved stress suggestions in the pronunciation editor
+   (no additional AI calls), then apply eligible source-backed readings and
+   fill supported stress on inflected forms.
 3. Discover [word families](WORD_FAMILIES.md#future-books) using the saved book
    model and the existing dictionary. Save clear assignments and queue doubtful
    proposals for review.
+4. Run dedicated paronym discovery for newly promoted word entries only,
+   using all stored words (including older books) as possible targets.
+   Stage validated proposals in the existing paronym inbox; existing exact
+   review scopes and decisions are retained. No synonym is removed until
+   approved in the paronym review.
+
+New and unfinished book workspaces use versioned finish requirements.
+A book with no new word entries completes paronyms with zero AI calls.
+The audit lives under `BOOK_WORKSPACE/book_paronym_audit`, not in a previous
+whole-dictionary audit; each validated source checkpoint is retained.
+The existing historical finished books are not enrolled or re-audited
+automatically. A pre-upgrade interrupted book with already applied stress
+readings may be unable to revalidate old unresolved votes: the raw votes
+are kept, and status explicitly reports `legacy_not_recorded` rather than
+replaying AI or staging stale evidence.
 
 If interrupted, rerun the same `book-finish` command after investigating the
 error. It reuses the saved checkpoints.
@@ -139,7 +155,7 @@ This confirmed operation runs in the network-disabled rehearsal container, saves
 
 ## Reuse completed single-model stress AI suggestions in the review editor
 
-When `book-finish` has completed with no independent verifier, the saved stress results are still **advisory**. They must not become dictionary pronunciations merely because Sol labeled them high confidence. To see the existing decisions and attach them to the website's ordinary pronunciation editor, without another model call:
+New imports stage these suggestions automatically during `book-finish`. For a historically completed single-model workspace, the commands below remain available. When `book-finish` has completed with no independent verifier, the saved stress results are still **advisory**. They must not become dictionary pronunciations merely because Sol labeled them high confidence. To see the existing decisions and attach them to the website's ordinary pronunciation editor, without another model call:
 
 ```sh
 ./process.sh book-stress-suggestions book2_completion_1
@@ -149,7 +165,21 @@ When `book-finish` has completed with no independent verifier, the saved stress 
 
 The first command is read-only with respect to the live dictionary. The second uses the network-disabled, backup-backed promoter and creates a separate `pronunciation_ai_suggestions` table with book provenance, model, action, reading, confidence and rationale. Only currently unresolved, non-hidden headwords attested in that book are staged. Repeated staging is idempotent and does not overwrite reviewer decisions. **No pronunciation record is created by staging.** The website's `Stress and ё` review UI displays the Sol suggestion with an unverified warning; a human must select and save a reading. Existing OpenRussian source alternatives stay separate.
 
-All completed AI batches are retained. This command may follow a completed `book-finish`, including a run where zero stress readings were automatically applied. The UI change requires a tested website release before it becomes visible to reviewers.
+All completed AI batches are retained. This command may follow a completed
+`book-finish`, including a run where zero stress readings were automatically
+applied. For new finishes its receipt avoids trying to revalidate evidence
+changed by the application of verified readings.
+
+The incremental paronym stage can also be resumed individually if necessary:
+
+```sh
+./process.sh book-paronyms-run book3
+./process.sh book-paronyms-apply book3 --confirm
+```
+
+Normally just rerun `book-finish book3 --confirm`; no separate invocation
+or whole-dictionary paronym scan is required. `book-status` reports advisory
+stress staging, paronym progress and completed application.
 
 ## The review inbox
 

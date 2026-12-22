@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .pronunciations import _backup, _check
 from .storage import read_database, write_database
-from . import stress_ai
+from . import stress_ai, book_finish
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS pronunciation_ai_suggestions(
@@ -40,8 +40,8 @@ def installed(db) -> bool:
     ).fetchone() is not None
 
 
-def _proposals(live: Path, reference: Path, workspace: Path):
-    if not (workspace / "headword_ai_completion.json").exists():
+def _proposals(live: Path, reference: Path, workspace: Path, *, before_apply=False):
+    if not before_apply and not (workspace / "headword_ai_completion.json").exists():
         raise RuntimeError("Finish book-stress-apply before staging AI suggestions")
     manifest_file = workspace / "stress_ai" / "headwords" / "manifest.json"
     if not manifest_file.exists():
@@ -61,15 +61,26 @@ def _proposals(live: Path, reference: Path, workspace: Path):
     return book_id, manifest["model"], report["review_preview"]
 
 
+def _completed_stage(workspace: Path) -> dict | None:
+    book = json.loads((workspace / "book-run-settings.json").read_text())["book"]
+    return book_finish.receipt(workspace, book_finish.STRESS_SUGGESTIONS, book)
+
+
 def preview(live: Path, reference: Path, workspace: Path) -> dict:
-    book_id, model, proposals = _proposals(live, reference, workspace)
+    prior = _completed_stage(workspace)
+    if prior and not prior.get("legacy_not_recorded"):
+        return {**prior, "already_staged": True, "data_mutation": "none"}
+    return _preview(live, workspace, *_proposals(live, reference, workspace))
+
+
+def _preview(live, workspace, book_id, model, proposals):
     counts = Counter(x["first"]["action"] for x in proposals)
     confidence = Counter(x["first"]["confidence"] for x in proposals)
     with read_database(live) as db:
-        existing = db.execute(
-            "SELECT COUNT(*) FROM pronunciation_ai_suggestions WHERE book_id=?",
+        existing = {r[0] for r in db.execute(
+            "SELECT lexeme_id FROM pronunciation_ai_suggestions WHERE book_id=?",
             (book_id,),
-        ).fetchone()[0] if installed(db) else 0
+        )} if installed(db) else set()
         active = {}
         for row in db.execute(
             """SELECT l.id,l.human_status,l.entry_type,
@@ -81,19 +92,20 @@ def preview(live: Path, reference: Path, workspace: Path) -> dict:
                     JOIN pages p ON p.id=lp.page_id WHERE p.book_id=?)""", (book_id,)
         ):
             active[row["id"]] = dict(row)
-        eligible = sum(
-            1 for x in proposals if x["id"] in active
+        eligible = {
+            x["id"] for x in proposals if x["id"] in active
             and active[x["id"]]["human_status"] != "hidden"
             and active[x["id"]]["entry_type"] in ("word", "abbreviation")
             and not active[x["id"]]["verified"]
-        )
+        }
     return {
         "book": json.loads((workspace / "book-run-settings.json").read_text())["book"],
         "model": model, "total_ai_cases": len(proposals),
         "by_action": dict(sorted(counts.items())),
         "by_confidence": dict(sorted(confidence.items())),
-        "eligible_unresolved": eligible,
-        "previously_staged": existing,
+        "eligible_unresolved": len(eligible),
+        "previously_staged": len(existing),
+        "unstaged_eligible": len(eligible - existing),
         "source": "saved_AI_batches_not_independent_evidence",
         "new_model_calls": 0,
         "data_mutation": "none",
@@ -101,12 +113,15 @@ def preview(live: Path, reference: Path, workspace: Path) -> dict:
 
 
 def stage(live: Path, reference: Path, workspace: Path, backups: Path,
-          *, confirmed: bool) -> dict:
+          *, confirmed: bool, before_apply=False) -> dict:
     if not confirmed:
         raise ValueError("Explicit --confirm required")
-    plan = preview(live, reference, workspace)
-    book_id, model, proposals = _proposals(live, reference, workspace)
-    if installed_for_book(live, book_id) and plan["previously_staged"] == len(proposals):
+    prior = _completed_stage(workspace)
+    if prior and not prior.get("legacy_not_recorded"):
+        return {**prior, "already_staged": True, "new_suggestions": 0, "data_mutation": "none"}
+    book_id, model, proposals = _proposals(live, reference, workspace, before_apply=before_apply)
+    plan = _preview(live, workspace, book_id, model, proposals)
+    if not plan["unstaged_eligible"]:
         return {**plan, "new_suggestions": 0, "already_staged": True,
                 "data_mutation": "none"}
     backup = _backup(live, backups, "book-stress-suggestions")

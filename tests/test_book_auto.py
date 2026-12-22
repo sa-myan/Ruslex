@@ -108,7 +108,14 @@ class BookAutoTests(unittest.TestCase):
             "book": "Existing Book", "source_backed_only": True,
         }), encoding="utf-8")
         finished = status(target, "Existing Book")
+        self.assertFalse(finished["all_automatic_stages_complete"])
+        self.assertEqual(finished["stages"]["paronyms"], "awaiting_post_promotion")
+        from processing import book_finish
+        for filename in (book_finish.STRESS_SUGGESTIONS, book_finish.PARONYMS):
+            (target / filename).write_text(json.dumps({"book": "Existing Book", "completed": True}))
+        finished = status(target, "Existing Book")
         self.assertTrue(finished["all_automatic_stages_complete"])
+        self.assertEqual(finished["stages"]["paronyms"], "complete")
         self.assertEqual(finished["stages"]["inflected_form_stress"], "complete")
 
     def test_relationship_invalid_sense_cannot_be_admitted(self):

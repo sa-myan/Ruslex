@@ -119,7 +119,7 @@ case "$command" in
     esac
     shift
     case "${1:-}:${2:-}" in
-      book-run:*|book-stress-run:*|enrich-run:*|run:*|resolve:*|quality:run|families:run|paronyms:run|stress:ai-run|constructions:scan|sense-cleanup:suggest) ;;
+      book-run:*|book-stress-run:*|book-paronyms-run:*|enrich-run:*|run:*|resolve:*|quality:run|families:run|paronyms:run|stress:ai-run|constructions:scan|sense-cleanup:suggest) ;;
       *) echo 'Background jobs support AI analysis commands only.' >&2; exit 2 ;;
     esac
     ensure_state
@@ -159,8 +159,8 @@ case "$command" in
       *) echo 'Use ./process.sh families {run|plan|status|apply} NAME' >&2; exit 2 ;;
     esac
     ;;
-  book-families-run) ensure_state; compose run --rm --no-deps worker python -m processing.cli "$command" "$@" ;;
-  book-families-apply) compose run --rm --no-deps promoter python -m processing.cli "$command" "$@" ;;
+  book-paronyms-run|book-families-run) ensure_state; compose run --rm --no-deps worker python -m processing.cli "$command" "$@" ;;
+  book-paronyms-apply|book-families-apply) compose run --rm --no-deps promoter python -m processing.cli "$command" "$@" ;;
   paronyms)
     case "${1:-}" in
       init|stage) compose run --rm --no-deps promoter python -m processing.cli paronyms "$@" ;;
@@ -280,6 +280,8 @@ case "$command" in
     compose run --rm --no-deps promoter python -m processing.cli book-stress-apply "$name" --confirm
     compose run --rm --no-deps worker python -m processing.cli book-families-run "$name"
     compose run --rm --no-deps promoter python -m processing.cli book-families-apply "$name" --confirm
+    compose run --rm --no-deps worker python -m processing.cli book-paronyms-run "$name"
+    compose run --rm --no-deps promoter python -m processing.cli book-paronyms-apply "$name" --confirm
     echo 'Book finish succeeded. Review remaining human exceptions in the website.'
     ;;
   book-promote|book-aftercare)

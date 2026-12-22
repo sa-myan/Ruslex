@@ -27,6 +27,7 @@ KEEP_RUNS = 10
 TASKS = {
     ("families", "run"): "Word-family / prefix audit",
     ("book-families-run",): "Book word families",
+    ("book-paronyms-run",): "Book paronyms",
     ("quality", "run"): "Evidence / example quality audit",
     ("book-run",): "Book processing",
     ("book-stress-run",): "Book stress / yo review",

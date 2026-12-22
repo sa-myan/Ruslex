@@ -8,6 +8,8 @@ from pathlib import Path
 
 from .promotion import workspace_paths
 from .storage import read_database
+from . import book_finish, book_paronyms
+from .paronyms import status as paronym_status
 
 
 def status(workspace: Path, book: str) -> dict:
@@ -68,7 +70,19 @@ def status(workspace: Path, book: str) -> dict:
         family_marker = workspace / "family_completion.json"
         family_record = json.loads(family_marker.read_text()) if family_marker.is_file() else {}
         family_done = family_record.get("book") == book and bool(family_record.get("completed"))
+        extended = book_finish.required(workspace, book)
+        suggestions = book_finish.receipt(workspace, book_finish.STRESS_SUGGESTIONS, book)
+        paronyms = book_finish.receipt(workspace, book_finish.PARONYMS, book)
+        def extension_stage(record):
+            if record:
+                return "legacy_not_recorded" if record.get("legacy_not_recorded") else "complete"
+            if not extended and stress_ai_done and (family_done or not family_required):
+                return "legacy_not_required"
+            return "awaiting_post_promotion"
+        extensions_done = not extended or bool(suggestions and paronyms)
         stages = {
+            "stress_suggestions": extension_stage(suggestions),
+            "paronyms": extension_stage(paronyms),
             "word_families": ("complete" if family_done else
                               "awaiting_post_promotion" if family_required else "upgrade_required"),
             "ocr_forms": "needs_review" if remaining or uncertain else "complete",
@@ -84,7 +98,15 @@ def status(workspace: Path, book: str) -> dict:
             "inflected_form_stress": "complete" if stress_ai_done else "awaiting_post_promotion",
             "relationship_review_staging": "complete" if aftercare_done else "awaiting_post_promotion",
         }
-        if stress_ai_done and (family_done or not family_required):
+        paronym_progress = None
+        if extended and not paronyms and (workspace / book_paronyms.AUDIT / "manifest.json").is_file():
+            paronym_progress = paronym_status(workspace / book_paronyms.AUDIT,
+                                              job_workspace=workspace.name)
+            stages["paronyms"] = ("awaiting_review_staging" if paronym_progress["state"] == "complete"
+                                  else paronym_progress["state"])
+        if stress_ai_done and (family_done or not family_required) and not extensions_done:
+            next_step = "book-finish --confirm to finish stress suggestions and new-word paronyms"
+        elif stress_ai_done and (family_done or not family_required):
             next_step = "Automatic stages finished; check Review inbox for human exceptions"
         elif stress_ai_done and family_required and not family_done:
             next_step = "book-finish --confirm to complete word families"
@@ -97,13 +119,14 @@ def status(workspace: Path, book: str) -> dict:
             next_step = "Review plan, then book-finish --confirm"
         return {
             "stages": stages,
+            "paronym_progress": paronym_progress,
             "all_extraction_scans_complete": bool(completed and all(completed.get(x) for x in (
                 "expressions_scanned", "relationships_completed", "constructions_completed"))),
             "aftercare_complete": aftercare_done,
             "headword_ai_complete": stress_ai_done,
             "all_automatic_stages_complete": bool(completed and all(completed.get(x) for x in (
                 "expressions_scanned", "relationships_completed", "constructions_completed"))
-                and aftercare_done and stress_ai_done and (family_done or not family_required)),
+                and aftercare_done and stress_ai_done and (family_done or not family_required) and extensions_done),
             "manual_exceptions": uncertain + (completed.get("relationship_review", 0) if completed else 0),
             "workspace": workspace.name, "book": book, "edition": books[0]["edition"],
             "pages_imported": pages, "review_decisions": statuses,
