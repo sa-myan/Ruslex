@@ -18,6 +18,7 @@ import unicodedata
 from backend.dictionary.paronym_data import SCHEMA, digest, evidence, word
 from .pronunciations import _backup, _check
 from .progress import AIProgress
+from .parallel import checkpointed_batches, MAX_WORKERS
 from .job_logs import latest as latest_run
 from .provider import response_model, cooldown_deadline, opencode, ModelResponseError, ContextLimit
 from .relation_schema import rebuild, needs_upgrade
@@ -275,7 +276,10 @@ def scan(
     timeout: int = 300,
     provider=opencode,
     source_ids: set[int] | None = None,
+    workers: int = 1,
 ) -> dict:
+    if type(workers) is not int or not 1 <= workers <= MAX_WORKERS:
+        raise ValueError("workers must be 1..3")
     if not model.strip() or type(batch_size) is not int or not 1 <= batch_size <= 30:
         raise ValueError("Provide a model and batch size between 1 and 30")
     if max_batches is not None and (type(max_batches) is not int or max_batches < 1):
@@ -376,18 +380,17 @@ def scan(
             analyze(batch[:midpoint])
             analyze(batch[midpoint:])
 
+        def run_batch(task):
+            number, batch = task
+            progress.batch_start(number=number, first_id=batch[0]["id"],
+                                 last_id=batch[-1]["id"], count=len(batch))
+            analyze(batch)
+
         try:
-            for number, offset in enumerate(range(0, len(pending), batch_size), 1):
-                if max_batches is not None and number > max_batches:
-                    break
-                batch = pending[offset : offset + batch_size]
-                progress.batch_start(
-                    number=number,
-                    first_id=batch[0]["id"],
-                    last_id=batch[-1]["id"],
-                    count=len(batch),
-                )
-                analyze(batch)
+            from itertools import islice
+            tasks = enumerate((pending[offset:offset + batch_size]
+                               for offset in range(0, len(pending), batch_size)), 1)
+            checkpointed_batches(islice(tasks, max_batches), workers=workers, run=run_batch)
         except Exception as exc:
             progress.failure(exc)
             raise

@@ -8,15 +8,18 @@ successful responses before raising when safe. Ordered mode deliberately avoids\
 from __future__ import annotations
 
 from contextvars import copy_context
+from contextlib import contextmanager
+import fcntl
+from pathlib import Path
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from typing import Callable, Iterable, TypeVar
 import threading
 
-from .provider import cancellation_scope
+from .provider import cancellation_scope, MAX_AI_REQUESTS
 
 T = TypeVar("T")
 R = TypeVar("R")
-MAX_WORKERS = 3
+MAX_WORKERS = MAX_AI_REQUESTS
 
 
 def process_batches(tasks: Iterable[T], *, workers: int,
@@ -99,3 +102,29 @@ def process_batches(tasks: Iterable[T], *, workers: int,
     if failed is not None:
         raise failed
     return count
+
+
+def checkpointed_batches(tasks: Iterable[T], *, workers: int,
+                         run: Callable[[T], None]) -> int:
+    """Run disjoint file-only audit tasks under the same bounded scheduler.
+
+    Each task owns its immutable input and unique atomic checkpoint paths.
+    A recursive repair/split can checkpoint successful children immediately
+    without nesting another pool. Never use this for SQLite writes or shared
+    mutable audit state: use process_batches with a serial save callback there.
+    """
+    return process_batches(tasks, workers=workers, produce=run,
+                           save=lambda task, result: None)
+
+
+@contextmanager
+def workspace_writer(workspace: Path):
+    """Exclude overlapping mutation/analysis commands for one book workspace."""
+    if not workspace.is_dir():
+        raise FileNotFoundError(workspace)
+    with (workspace / ".workspace-writer.lock").open("a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("Another command is already working on this book workspace; resume it instead") from exc
+        yield

@@ -155,6 +155,18 @@ class ProcessingLauncherTest(unittest.TestCase):
         self.assertIn("worker python -m processing.cli book-paronyms-run test_book", calls[6])
         self.assertIn("promoter python -m processing.cli book-paronyms-apply test_book --confirm", calls[7])
 
+    def test_book_finish_worker_limit_only_passes_to_ai_stages(self):
+        result = self.run_command("book-finish", "test_book", "--confirm", "--workers", "4")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.log_lines(), [])
+        result = self.run_command("book-finish", "test_book", "--confirm", "--workers", "3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for line in self.log_lines():
+            if any(cmd in line for cmd in ("book-stress-run", "book-families-run", "book-paronyms-run")):
+                self.assertTrue(line.endswith("--workers 3"))
+            else:
+                self.assertNotIn("--workers", line)
+
     def test_family_jobs_are_logged_background_analysis_and_offline_application(self):
         result = self.run_command("background", "families_job", "families", "run", "families_all_v1", "--model", "test/model")
         self.assertEqual(result.returncode, 0, result.stderr)

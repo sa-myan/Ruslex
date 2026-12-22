@@ -356,7 +356,7 @@ def advance(
                 book=book,
                 max_items=max_batches,
                 timeout=timeout,
-                only_candidates=True,
+                only_candidates=True, workers=workers,
             )
             if progress["remaining"]:
                 return {
@@ -388,7 +388,7 @@ def advance(
                 example_work,
                 kind="examples",
                 model=model,
-                sense_ids=new_senses,
+                sense_ids=new_senses, workers=workers,
                 max_items=max_batches,
                 timeout=timeout,
             )

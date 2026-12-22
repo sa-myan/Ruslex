@@ -84,6 +84,32 @@ class StressAITests(unittest.TestCase):
                             "sense_ids": senses, "confidence": confidence,
                             "reason": "Reference gloss supports existing sense"}]}
 
+    def test_parallel_stress_batches_keep_primary_and_verifier_scopes_separate(self):
+        import json
+        import threading
+        gate = threading.Barrier(2, timeout=5)
+        votes = {1: self.vote(1, "писа́ть", "10", [4]),
+                 3: self.vote(3, "лека́рство", "50", [6])}
+        seen = []
+        before = self.live.read_bytes()
+        def provider(prompt, model, *args):
+            batch, _ = json.JSONDecoder().raw_decode(prompt.split("INPUT:\n", 1)[1])
+            wid = batch[0]["id"]
+            if model == "primary/model":
+                gate.wait()
+            seen.append((wid, model))
+            return votes[wid]
+        with patch("processing.stress_ai.opencode", side_effect=provider):
+            res = analyze(self.live, self.reference, self.work, name="parallel", model="primary/model",
+                          verify_model="verifier/model", batch_size=1, workers=2)
+        self.assertEqual(res["pending"], 0)
+        self.assertEqual(sorted(seen), [(1,"primary/model"), (1,"verifier/model"),
+                                        (3,"primary/model"), (3,"verifier/model")])
+        self.assertEqual(self.live.read_bytes(), before)
+        with patch("processing.stress_ai.opencode", side_effect=AssertionError("Replayed paid batch")):
+            self.assertEqual(analyze(self.live, self.reference, self.work, name="parallel",
+                model="primary/model", verify_model="verifier/model", batch_size=1, workers=3)["new_batches"], 0)
+
     def test_auto_apply_one_meaning_distinct_homograph(self):
         before_headwords = self.live.read_bytes()
         first = self.vote(1, "писа́ть", "10", [4])

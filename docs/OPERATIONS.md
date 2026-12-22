@@ -209,6 +209,28 @@ These sample audits only save review proposals; do not apply the sample
 audits. Compare their logged times, the actual proposals, and the amount of
 manual review needed. Start with one worker before testing concurrency.
 
+### Bounded processing concurrency
+
+All book AI analysis stages and the individual quality, families, paronyms,
+stress, OCR, enrichment and construction analysis commands accept
+`--workers 1|2|3`. The default is unchanged (one worker). E.g.:
+
+```sh
+./process.sh book-run book3 --workers 3
+./process.sh book-finish book3 --confirm --workers 3
+./process.sh quality run audit_name --kind evidence --model openai/gpt-6.2-sol --workers 3
+```
+
+New worker containers use a shared three-slot OS-lock limit under the private
+provider state directory, across both model providers and concurrent command
+invocations. No API slot is held while waiting on a quota cooldown. Shared
+SQLite promotion is not parallelized; competing mutation commands for the
+same book workspace are rejected. Do not launch two book coordinators for
+one workspace, or change the running image during a job. Stop/finish older
+workers before using this release: they do not participate in the new
+host-wide slots. Resuming with a different worker count is safe; keep
+audit names, models, verifier and original evidence unchanged.
+
 ### Optional quota-only dual-provider processing
 
 Single-provider processing remains the default. Once the short Gemini trial

@@ -10,7 +10,8 @@ from __future__ import annotations
 import argparse
 import json
 from datetime import datetime, timezone
-from contextlib import closing
+from contextlib import closing, ExitStack
+from .parallel import workspace_writer
 from pathlib import Path
 
 from .audit import connect_read_only, make_audit
@@ -143,6 +144,7 @@ def main(argv=None):
     quality.add_argument("--model", default="openai/gpt-6.1-sol")
     quality.add_argument("--book")
     quality.add_argument("--max-items", type=int)
+    quality.add_argument("--workers", type=int, choices=(1, 2, 3), default=1)
     quality.add_argument("--confirm", action="store_true")
 
     family_cmd = commands.add_parser(
@@ -153,6 +155,7 @@ def main(argv=None):
     family_cmd.add_argument("--model", default="openai/gpt-6.2-sol")
     family_cmd.add_argument("--book")
     family_cmd.add_argument("--max-items", type=int)
+    family_cmd.add_argument("--workers", type=int, choices=(1, 2, 3), default=1)
     family_cmd.add_argument("--batch-size", type=int, default=8)
     family_cmd.add_argument("--include-assigned", action="store_true")
     family_cmd.add_argument("--confirm", action="store_true")
@@ -163,11 +166,13 @@ def main(argv=None):
         add_workspace(family_book)
         family_book.add_argument("--confirm", action="store_true")
         family_book.add_argument("--max-items", type=int)
+        family_book.add_argument("--workers", type=int, choices=(1, 2, 3), default=1)
 
     book_paronym_run = commands.add_parser(
         "book-paronyms-run", help="Resume incremental paronym review for newly imported words")
     add_workspace(book_paronym_run)
     book_paronym_run.add_argument("--max-batches", type=int)
+    book_paronym_run.add_argument("--workers", type=int, choices=(1, 2, 3), default=1)
     book_paronym_apply = commands.add_parser(
         "book-paronyms-apply", help="Stage saved book paronym decisions offline")
     add_workspace(book_paronym_apply)
@@ -187,6 +192,7 @@ def main(argv=None):
     paronym_run.add_argument("--model", required=True)
     paronym_run.add_argument("--batch-size", type=int, default=8)
     paronym_run.add_argument("--max-batches", type=int)
+    paronym_run.add_argument("--workers", type=int, choices=(1, 2, 3), default=1)
     paronym_run.add_argument("--timeout", type=int, default=300)
     paronym_actions.add_parser(
         "plan", help="Show saved audit coverage and proposals"
@@ -290,6 +296,7 @@ def main(argv=None):
         "--last-page", type=int, help="Inclusive physical PDF page (with --first-page)"
     )
     scan_action.add_argument("--max-batches", type=int)
+    scan_action.add_argument("--workers", type=int, choices=(1, 2, 3), default=1)
     scan_action.add_argument("--timeout", type=int, default=300)
     scan_action.add_argument("--dry-run", action="store_true")
     view_pages = actions.add_parser(
@@ -380,6 +387,7 @@ def main(argv=None):
     ai_run.add_argument("--verify-model")
     ai_run.add_argument("--batch-size", type=int, default=8)
     ai_run.add_argument("--max-batches", type=int)
+    ai_run.add_argument("--workers", type=int, choices=(1, 2, 3), default=1)
     ai_run.add_argument("--timeout", type=int, default=240)
     ai_run.add_argument("--dry-run", action="store_true")
     ai_plan = stress_actions.add_parser(
@@ -529,6 +537,7 @@ def main(argv=None):
     )
     add_workspace(book_stress_run)
     book_stress_run.add_argument("--max-batches", type=int)
+    book_stress_run.add_argument("--workers", type=int, choices=(1, 2, 3), default=1)
     book_stress_run.add_argument("--timeout", type=int, default=240)
     book_stress_run.add_argument("--dry-run", action="store_true")
     book_stress_plan = commands.add_parser(
@@ -569,6 +578,7 @@ def main(argv=None):
     forms.add_argument("--model", required=True)
     forms.add_argument("--batch-size", type=int, default=24)
     forms.add_argument("--max-batches", type=int)
+    forms.add_argument("--workers", type=int, choices=(1, 2, 3), default=1)
     forms.add_argument("--timeout", type=int, default=240)
     forms.add_argument("--retry", action="store_true")
     forms.add_argument("--dry-run", action="store_true")
@@ -623,6 +633,7 @@ def main(argv=None):
     enrich.add_argument("--model", required=True)
     enrich.add_argument("--batch-size", type=int)
     enrich.add_argument("--max-batches", type=int)
+    enrich.add_argument("--workers", type=int, choices=(1, 2, 3), default=1)
     enrich.add_argument("--timeout", type=int, default=300)
     enrich.add_argument("--verify-model")
     enrich.add_argument("--dry-run", action="store_true")
@@ -646,7 +657,21 @@ def main(argv=None):
     promotion.add_argument("--confirm", action="store_true", required=True)
 
     args = parser.parse_args(argv)
+    stack = ExitStack()
     try:
+        # Separate CLI invocations must not become competing workspace writers.
+        # Read-only status/plan are still available during the run.
+        book_writers = {
+            "book-run", "book-promote", "book-aftercare", "book-stress-run",
+            "book-stress-apply", "book-families-run", "book-families-apply",
+            "book-paronyms-run", "book-paronyms-apply", "import-ocr", "resolve",
+            "reopen-excluded", "decide-form", "enrich-prepare", "enrich-run",
+            "enrich-apply", "promote",
+        }
+        if ((args.command in book_writers and not getattr(args, "dry_run", False))
+                or (args.command in ("book-stress-suggestions", "book-relations-triage")
+                    and args.confirm)):
+            stack.enter_context(workspace_writer(workspace_dir(args.name)))
         if args.command == "workspace-upgrade":
             from .workspace_upgrade import upgrade
 
@@ -679,6 +704,7 @@ def main(argv=None):
                     model=args.model,
                     book=args.book,
                     max_items=args.max_items,
+                    workers=args.workers,
                 )
             elif args.action == "plan":
                 result = quality.plan(LIVE_DB, work)
@@ -699,6 +725,7 @@ def main(argv=None):
                     max_items=args.max_items,
                     only_missing=not args.include_assigned,
                     batch_size=args.batch_size,
+                    workers=args.workers,
                 )
             elif args.action == "apply":
                 result = families.apply(
@@ -720,7 +747,7 @@ def main(argv=None):
 
             if args.command == "book-families-run":
                 result = families.book_run(
-                    LIVE_DB, workspace_dir(args.name), max_items=args.max_items
+                    LIVE_DB, workspace_dir(args.name), max_items=args.max_items, workers=args.workers
                 )
             else:
                 result = families.book_apply(
@@ -734,7 +761,7 @@ def main(argv=None):
 
             if args.command == "book-paronyms-run":
                 result = book_paronyms.run(
-                    LIVE_DB, workspace_dir(args.name), max_batches=args.max_batches)
+                    LIVE_DB, workspace_dir(args.name), max_batches=args.max_batches, workers=args.workers)
             else:
                 result = book_paronyms.apply(
                     LIVE_DB, workspace_dir(args.name), BACKUP_ROOT, confirmed=args.confirm)
@@ -749,6 +776,7 @@ def main(argv=None):
                     batch_size=args.batch_size,
                     max_batches=args.max_batches,
                     timeout=args.timeout,
+                    workers=args.workers,
                 )
             elif args.paronym_action == "plan":
                 result = paronyms.plan(LIVE_DB, workspace_dir(args.name))
@@ -792,6 +820,7 @@ def main(argv=None):
                     kind=args.kind,
                     first_page=args.first_page,
                     last_page=args.last_page,
+                    workers=args.workers,
                 )
             elif args.construction_action == "plan":
                 result = constructions_plan(workspace_dir(args.name))
@@ -873,6 +902,7 @@ def main(argv=None):
                     timeout=args.timeout,
                     dry_run=args.dry_run,
                     book=args.book,
+                    workers=args.workers,
                 )
             elif args.stress_action == "ai-plan":
                 result = stress_ai_plan(LIVE_DB, REFERENCE_DB, WORK_ROOT, args.name)
@@ -1058,6 +1088,7 @@ def main(argv=None):
                 max_batches=args.max_batches,
                 timeout=args.timeout,
                 dry_run=args.dry_run,
+                workers=args.workers,
             )
         elif args.command == "book-stress-plan":
             from .book_stress import plan as post_book_stress_plan
@@ -1152,6 +1183,7 @@ def main(argv=None):
                             timeout=args.timeout,
                             retry=args.retry,
                             dry_run=args.dry_run,
+                            workers=args.workers,
                         )
                 elif args.command == "review-forms":
                     if not 1 <= args.limit <= 100:
@@ -1219,6 +1251,7 @@ def main(argv=None):
                         dry_run=args.dry_run,
                         verify_model=args.verify_model,
                         book=args.book,
+                        workers=args.workers,
                     )
                 elif args.command == "enrich-report":
                     result = report(workspace / "enrichment", book=args.book)
@@ -1240,6 +1273,8 @@ def main(argv=None):
         )
     except (ValueError, RuntimeError, FileNotFoundError, FileExistsError) as exc:
         parser.exit(1, f"ERROR: {exc}\n")
+    finally:
+        stack.close()
 
 
 if __name__ == "__main__":

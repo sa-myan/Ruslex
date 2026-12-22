@@ -11,10 +11,11 @@ import json
 import re
 from collections import Counter
 from pathlib import Path
+from uuid import uuid4
 
 from .ocr import normalize
 from .lexical_pos import suspicious_identity, unverified_form_headword
-from .provider import opencode, response_model
+from .provider import opencode, response_model, ModelResponseError, ContextLimit
 from .parallel import process_batches, MAX_WORKERS
 from .progress import AIProgress
 from .storage import atomic_json
@@ -147,8 +148,8 @@ def reopen_excluded(db, book: str, *, confirmed: bool) -> dict:
     }
 
 
-def apply_decisions(db, batch: list[dict], response: dict, model: str) -> dict:
-    """Reject any malformed/partial batch *before* beginning a transaction."""
+def validate_decisions(batch: list[dict], response: dict) -> list:
+    """Pure validation; safe to run in a worker with no database connection."""
     proposals = response.get("results") if isinstance(response, dict) else None
     if not isinstance(proposals, list) or len(proposals) != len(batch):
         raise ValueError("AI must return one decision for every input form")
@@ -203,6 +204,12 @@ def apply_decisions(db, batch: list[dict], response: dict, model: str) -> dict:
                 entries if action == "admit" else [],
             )
         )
+    return decisions
+
+
+def apply_decisions(db, batch: list[dict], response: dict, model: str) -> dict:
+    """Revalidate the complete response before writing SQLite on the coordinator."""
+    decisions = validate_decisions(batch, response)
     counts = Counter()
     with db:
         for review_id, action, reason, entries in decisions:
@@ -343,44 +350,88 @@ def resolve(
             break  # Do not repeatedly classify the same unresolved form.
 
     def produce(task):
-        batch_number, batch = task
-        progress.batch_start(
-            number=min(progress.total_batches, batch_number),
-            first_id=batch[0]["id"],
-            last_id=batch[-1]["id"],
-            count=len(batch),
-        )
-        prompt = FORM_PROMPT + json.dumps(batch, ensure_ascii=False)
-        response = opencode(prompt, model, executable, timeout)
-        return response, response_model(model, opencode)
+        batch_number, original = task
+        parts = []
+
+        def analyze(batch):
+            first, last = batch[0]["id"], batch[-1]["id"]
+            progress.batch_start(number=min(progress.total_batches, batch_number),
+                                 first_id=first, last_id=last, count=len(batch))
+            base = FORM_PROMPT + json.dumps(batch, ensure_ascii=False)
+            prompt = base
+            last_error = None
+            for attempt in range(3):
+                response = None
+                actual = model
+                try:
+                    response = opencode(prompt, model, executable, timeout)
+                except (ModelResponseError, ContextLimit) as exc:
+                    last_error = exc
+                else:
+                    actual = response_model(model, opencode)
+                    try:
+                        validate_decisions(batch, response)
+                    except (ValueError, TypeError, KeyError) as exc:
+                        last_error = exc
+                    else:
+                        parts.append((batch, response, actual))
+                        return
+                atomic_json(
+                    workspace / "form_reviews" / "rejected" /
+                    f"{first:06d}-{last:06d}-{uuid4().hex}.json",
+                    {"model": model, "actual_model": actual,
+                     "input_ids": [b["id"] for b in batch],
+                     "response": response, "error": str(last_error)},
+                )
+                # The shared provider already retries malformed JSON; context
+                # errors cannot be repaired by repeating a larger prompt.
+                if isinstance(last_error, (ModelResponseError, ContextLimit)) or attempt == 2:
+                    break
+                progress.retry(first_id=first, last_id=last, attempt=attempt+1,
+                               error=str(last_error), phase="response")
+                prompt = base + "\nCorrect the rejected response: " + str(last_error)[:200] + (
+                    ". Return every supplied ID exactly once, with no extra IDs.")
+            if len(batch) == 1:
+                raise RuntimeError(
+                    f"Unable to validate OCR review ID {first} after bounded retries: {last_error}. "
+                    "No decision was invented; saved batches remain resumable."
+                ) from last_error
+            middle = len(batch) // 2
+            progress.line(f"IDs {first}-{last}: splitting invalid response into "
+                          f"{middle} + {len(batch)-middle} forms")
+            analyze(batch[:middle])
+            analyze(batch[middle:])
+
+        try:
+            analyze(original)
+        except Exception as error:
+            if not parts:
+                raise
+            # Commit only the validated prefix in the normal ordered writer.
+            return parts, error
+        return parts, None
 
     def save(task, result):
-        response, actual_model = result
         nonlocal completed
-        _, batch = task
-        start, end = batch[0]["id"], batch[-1]["id"]
-        path = workspace / "form_reviews" / f"{start:06d}-{end:06d}.json"
-        revision = 2
-        while path.exists():
-            path = (
-                workspace
-                / "form_reviews"
-                / (f"{start:06d}-{end:06d}-retry-{revision}.json")
-            )
-            revision += 1
-        atomic_json(
-            path,
-            {
-                "model": model,
-                "actual_model": actual_model,
-                "input_ids": [b["id"] for b in batch],
-                "response": response,
-            },
-        )
-        results = apply_decisions(db, batch, response, actual_model)
-        totals.update(results)
-        completed += 1
-        progress.saved(len(batch), extra=f"decisions {dict(results)}")
+        parts, error = result
+        for batch, response, actual_model in parts:
+            start, end = batch[0]["id"], batch[-1]["id"]
+            path = workspace / "form_reviews" / f"{start:06d}-{end:06d}.json"
+            revision = 2
+            while path.exists():
+                path = workspace / "form_reviews" / (
+                    f"{start:06d}-{end:06d}-retry-{revision}.json")
+                revision += 1
+            atomic_json(path, {
+                "model": model, "actual_model": actual_model,
+                "input_ids": [b["id"] for b in batch], "response": response,
+            })
+            results = apply_decisions(db, batch, response, actual_model)
+            totals.update(results)
+            completed += 1
+            progress.saved(len(batch), extra=f"decisions {dict(results)}")
+        if error is not None:
+            raise error
 
     try:
         process_batches(

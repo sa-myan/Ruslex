@@ -65,15 +65,44 @@ check persistent logs with `./process.sh logs book3 --task book-run --follow`.
 
 ### Optional parallel AI requests
 
-The default remains sequential for backwards compatibility. To perform up to three independent AI model requests concurrently in **one** coordinator, use:
+The default remains sequential for backwards compatibility. To perform up to
+three independent AI requests concurrently in **one** coordinator:
 
 ```sh
-./process.sh book-run book3 --workers 2
-# or, if API request/token limits and VPS memory permit:
 ./process.sh book-run book3 --workers 3
 ```
 
-This works when resuming an existing workspace; `--workers` is not part of its immutable model/edition settings. OCR classification responses are applied serially to the candidate SQLite database. Enrichment, relationship, and construction batches use saved per-batch files, and successfully finished batches are reused on the next invocation. Neither two `book-run` commands on the **same** workspace nor two independent operators writing that workspace at once are supported. Do not change branch/image while a processing command is actively running. A running invocation cannot be sped up in place: a later run uses the rebuilt processor image. Parallel requests may hit API rate/token limits and do not necessarily reduce cost; use 2 first, increasing to 3 only after testing. To verify performance, compare the logged start/saved batch times rather than assuming linear speedup. Completed batches are reused; do not change model or verifier for an existing active workspace.
+The worker count applies to OCR classification, word/meaning enrichment,
+expression extraction, evidence and example quality checks, relationships and
+constructions. On a 2 GB VPS, start with two if resource usage is unknown.
+Workers do not change the audit manifest or identity of saved results, so the
+same workspace can be resumed with another worker count. OCR validation retries
+an invalid batch twice, then splits it into smaller independent batches. Only
+validated decisions are committed in original batch order; rejected responses
+are kept under `form_reviews/rejected`. A persistent singleton failure stops
+safely and leaves that form pending, rather than inventing a decision.
+
+The same worker limit is available for finalization:
+
+```sh
+./process.sh book-finish book3 --confirm --workers 3
+```
+
+This forwards the limit to stress/ё, families and dedicated paronyms. Individual
+audit analysis commands also accept `--workers 1|2|3`; promotion, reference
+checks and SQLite application remain serialized. Independent file-only audits
+each own disjoint atomic checkpoint paths. A proposal and its required critic
+or verifier remain a single task; no nested worker pools are created. All new
+processing containers share three actual model-request slots; provider cooldown
+waits do not consume those slots. Do not run competing mutation commands for
+the same workspace, or apply unrelated live data while a book is being
+prepared. The workspace writer lock refuses overlapping book commands.
+
+Do not change the checkout or rebuild images while a processing command is
+actively running. Existing containers do not gain new code mid-run. To use
+a new version, first let the current invocation finish or stop it cleanly,
+then rebuild and resume with the same workspace/model. Parallel requests can
+still hit shared provider quotas; timing is not guaranteed to scale linearly.
 
 **Before changing live data**, examine the `plan` output and backup requirements. Once accepted:
 
@@ -83,6 +112,7 @@ This works when resuming an existing workspace; `--workers` is not part of its i
 ```
 
 On core schema version 3, `book-finish` runs these steps in order.
+The optional `--workers 3` affects only its AI analysis stages.
 
 1. Promote the book with a backup, generate inflections and link attested
    participles. Stage relationship and construction proposals for review.

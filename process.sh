@@ -269,18 +269,24 @@ case "$command" in
     case "$name" in
       ''|*[!a-zA-Z0-9_-]*) echo 'Provide a workspace name (letters, digits, _ or -).' >&2; exit 2 ;;
     esac
-    if [ "$confirm" != "--confirm" ] || [ "$#" -ne 2 ]; then
-      echo 'Usage: ./process.sh book-finish NAME --confirm' >&2
+    if [ "$confirm" != "--confirm" ] || { [ "$#" -ne 2 ] && [ "$#" -ne 4 ]; }; then
+      echo 'Usage: ./process.sh book-finish NAME --confirm [--workers 1|2|3]' >&2
       echo 'Review ./process.sh plan NAME first.' >&2
       exit 2
     fi
+    shift 2
+    if [ "$#" -ne 0 ]; then
+      case "${1:-}:${2:-}" in --workers:1|--workers:2|--workers:3) ;; *)
+        echo 'Workers must be 1, 2 or 3.' >&2; exit 2 ;;
+      esac
+    fi
     compose run --rm --no-deps promoter python -m processing.cli book-promote "$name" --confirm
     ensure_state
-    compose run --rm --no-deps worker python -m processing.cli book-stress-run "$name"
+    compose run --rm --no-deps worker python -m processing.cli book-stress-run "$name" "$@"
     compose run --rm --no-deps promoter python -m processing.cli book-stress-apply "$name" --confirm
-    compose run --rm --no-deps worker python -m processing.cli book-families-run "$name"
+    compose run --rm --no-deps worker python -m processing.cli book-families-run "$name" "$@"
     compose run --rm --no-deps promoter python -m processing.cli book-families-apply "$name" --confirm
-    compose run --rm --no-deps worker python -m processing.cli book-paronyms-run "$name"
+    compose run --rm --no-deps worker python -m processing.cli book-paronyms-run "$name" "$@"
     compose run --rm --no-deps promoter python -m processing.cli book-paronyms-apply "$name" --confirm
     echo 'Book finish succeeded. Review remaining human exceptions in the website.'
     ;;

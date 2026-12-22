@@ -88,6 +88,50 @@ class ParallelSchedulerTests(unittest.TestCase):
         finally:
             provider._deadlines.pop("cancel-test", None)
 
+    def test_workspace_writer_refuses_overlapping_commands(self):
+        from processing.parallel import workspace_writer
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            with workspace_writer(work):
+                with self.assertRaisesRegex(RuntimeError, "Another command"):
+                    with workspace_writer(work):
+                        self.fail("Second writer entered")
+            with workspace_writer(work):
+                pass
+
+    def test_shared_request_slots_limit_distinct_processes_and_release_on_exit(self):
+        import os
+        import subprocess
+        import sys
+        from contextlib import ExitStack
+        from unittest.mock import patch
+        from processing.provider import request_slot, MAX_AI_REQUESTS
+
+        code = """import threading
+from processing.provider import request_slot, cancellation_scope
+cancel = threading.Event()
+timer = threading.Timer(0.35, cancel.set)
+timer.start()
+try:
+    with cancellation_scope(cancel), request_slot():
+        print('acquired')
+except RuntimeError as exc:
+    print(str(exc))
+finally:
+    timer.cancel()
+"""
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"RUSLEX_AI_STATE_DIR": temp}):
+            with ExitStack() as stack:
+                for _ in range(MAX_AI_REQUESTS):
+                    stack.enter_context(request_slot())
+                blocked = subprocess.run([sys.executable, "-c", code], text=True,
+                                         capture_output=True, timeout=5, check=True)
+                self.assertIn("cancelled", blocked.stdout)
+                self.assertNotIn("acquired", blocked.stdout)
+            allowed = subprocess.run([sys.executable, "-c", code], text=True,
+                                     capture_output=True, timeout=5, check=True)
+            self.assertEqual(allowed.stdout.strip(), "acquired")
+
     def test_failed_request_keeps_successful_checkpoints(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

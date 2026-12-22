@@ -56,7 +56,7 @@ def _context(live: Path, workspace: Path) -> dict:
 
 def run(live: Path, reference: Path, workspace: Path, *,
         max_batches: int | None = None, timeout: int = 240,
-        dry_run: bool = False, executable: str = "opencode") -> dict:
+        dry_run: bool = False, executable: str = "opencode", workers: int = 1) -> dict:
     settings = _context(live, workspace)
     done = workspace / DONE_FILE
     if done.is_file():
@@ -79,7 +79,7 @@ def run(live: Path, reference: Path, workspace: Path, *,
         live, reference, workspace, name=RUN_NAME, model=model,
         verify_model=verifier, book=settings["book"],
         max_batches=max_batches, timeout=timeout, dry_run=dry_run,
-        executable=executable,
+        executable=executable, workers=workers,
     )
     return {**result,
             "requires_independent_verifier_for_automatic_approval": not bool(verifier),

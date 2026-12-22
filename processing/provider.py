@@ -266,6 +266,58 @@ def cancellation_scope(event: threading.Event):
         _cancellation.event = previous
 
 
+MAX_AI_REQUESTS = 3
+_local_request_slots = threading.BoundedSemaphore(MAX_AI_REQUESTS)
+
+
+@contextmanager
+def request_slot():
+    """Host-wide cap for actual model subprocesses, not cooldown sleepers.
+
+    Every processing container shares RUSLEX_AI_STATE_DIR. Separate flock
+    descriptors make slots exclusive across threads and containers; crashes
+    release the OS lock automatically. Local tests/non-container use fall
+    back to a process-wide semaphore.
+    """
+    cancellation = getattr(_cancellation, "event", None)
+    root = os.environ.get("RUSLEX_AI_STATE_DIR")
+
+    def check_cancelled():
+        if cancellation is not None and cancellation.is_set():
+            raise RuntimeError("AI request cancelled; saved batches are retained")
+
+    if not root:
+        while True:
+            check_cancelled()
+            if _local_request_slots.acquire(timeout=0.25):
+                try:
+                    check_cancelled()
+                    yield
+                finally:
+                    _local_request_slots.release()
+                return
+    directory = Path(root) / "request-slots"
+    directory.mkdir(parents=True, exist_ok=True)
+    while True:
+        check_cancelled()
+        for index in range(MAX_AI_REQUESTS):
+            with (directory / str(index)).open("a") as handle:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                try:
+                    check_cancelled()
+                    yield
+                finally:
+                    fcntl.flock(handle, fcntl.LOCK_UN)
+                return
+        if cancellation is None:
+            time.sleep(0.25)
+        elif cancellation.wait(0.25):
+            check_cancelled()
+
+
 def _scope(model: str) -> str:
     return model.split("/", 1)[0]
 
@@ -575,10 +627,16 @@ def opencode(prompt: str, model: str, executable: str, timeout: int):
                 print(f"[AI provider] {message}", file=sys.stderr, flush=True)
                 monitor.event(message)
             try:
-                if scope == "antigravity":
-                    response = _antigravity_once(request_prompt, actual, timeout)
-                else:
-                    response = _opencode_once(request_prompt, actual, executable, timeout)
+                with request_slot():
+                    # A different container may establish a cooldown while
+                    # this request is waiting for a shared slot.
+                    observed = _deadline(scope)
+                    if observed > time.time():
+                        continue
+                    if scope == "antigravity":
+                        response = _antigravity_once(request_prompt, actual, timeout)
+                    else:
+                        response = _opencode_once(request_prompt, actual, executable, timeout)
             except ProviderLimit as exc:
                 attempts[scope] += 1
                 _pause(

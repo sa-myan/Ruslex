@@ -188,6 +188,59 @@ class ProcessingTest(unittest.TestCase):
         self.assertEqual(self.live.read_bytes(), live_bytes)
         self.assertEqual(len(list((self.workspace / "form_reviews").glob("*.json"))), 2)
 
+    def test_ocr_retries_invalid_ids_and_splits_without_reopening_completed_forms(self):
+        from processing.forms import resolve
+        self.import_page()
+        before = self.live.read_bytes()
+        calls = []
+        def model(prompt, *args):
+            batch, _ = json.JSONDecoder().raw_decode(prompt.split("INPUT:\n", 1)[1])
+            ids = [item["id"] for item in batch]
+            calls.append(ids)
+            if len(ids) > 1:
+                # Deliberately repeat an ID while keeping the result count valid.
+                ids = [ids[0]] * len(ids)
+            return {"results": [{"id": wid, "decision": "review", "confidence": "low",
+                                 "entries": [], "reason": "Synthetic ambiguous input"} for wid in ids]}
+        with patch("processing.forms.opencode", side_effect=model):
+            with write_database(self.workspace / "candidate.db") as db:
+                first = resolve(db, workspace=self.workspace, book="Book Two",
+                                model="fake", batch_size=2, max_batches=1)
+                self.assertEqual(first["results"], {"needs_review": 2})
+                self.assertEqual(len(calls), 5)  # three invalid full responses, two singletons
+                initial = set(calls[0])
+                saved = {p: p.read_bytes() for p in (self.workspace/"form_reviews").glob("*.json")}
+            with write_database(self.workspace / "candidate.db") as db:
+                resolve(db, workspace=self.workspace, book="Book Two",
+                        model="fake", batch_size=1, workers=2)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM reviews WHERE status='pending'").fetchone()[0], 0)
+            self.assertTrue(all(not initial.intersection(batch) for batch in calls[5:]))
+        self.assertEqual({p: p.read_bytes() for p in saved}, saved)
+        self.assertEqual(len(list((self.workspace/"form_reviews"/"rejected").glob("*.json"))), 3)
+        self.assertEqual(self.live.read_bytes(), before)
+
+    def test_ocr_retries_before_splitting_and_preserves_partial_split(self):
+        from processing.forms import resolve
+        self.import_page()
+        candidate = self.workspace/"candidate.db"
+        expected = []
+        def bad(prompt, *args):
+            batch, _ = json.JSONDecoder().raw_decode(prompt.split("INPUT:\n", 1)[1])
+            ids = [row["id"] for row in batch]
+            if not expected:
+                expected.extend(ids)
+            if ids == expected[:1]:
+                return {"results": [{"id": ids[0], "decision": "review", "reason": "Ambiguous"}]}
+            return {"results": [{"id": -1, "decision": "review"} for _ in ids]}
+        with patch("processing.forms.opencode", side_effect=bad):
+            with self.assertRaisesRegex(RuntimeError, "Unable to validate OCR review ID"):
+                with write_database(candidate) as db:
+                    resolve(db, workspace=self.workspace, book="Book Two", model="fake",
+                            batch_size=2, max_batches=1)
+        with sqlite3.connect(candidate) as db:
+            self.assertEqual(db.execute("SELECT status FROM reviews WHERE id=?", (expected[0],)).fetchone()[0], "needs_review")
+            self.assertEqual(db.execute("SELECT status FROM reviews WHERE id=?", (expected[1],)).fetchone()[0], "pending")
+
     def test_book_status_summarizes_pending_forms_without_writing(self):
         self.import_page()
         candidate = self.workspace / "candidate.db"

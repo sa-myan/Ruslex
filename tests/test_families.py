@@ -87,6 +87,23 @@ class FamilyTests(unittest.TestCase):
                 self.source, self.work, model="different", provider=self.provider
             )
 
+    def test_parallel_family_batches_keep_prior_results_and_distinct_critic_inputs(self):
+        import threading
+        self.run_audit(max_items=1)
+        saved = {p: p.read_bytes() for p in self.work.glob("*-*.json")}
+        before = self.source.read_bytes()
+        gate = threading.Barrier(3, timeout=5)
+        def provider(prompt, *args):
+            if prompt.startswith(families.PROMPT):
+                gate.wait()
+            return self.provider(prompt, *args)
+        result = families.run(self.source, self.work, model="fixture-model",
+                              provider=provider, batch_size=1, workers=3)
+        self.assertEqual(result["remaining"], 0)
+        self.assertEqual(len(self.calls), 8)
+        self.assertEqual({p: p.read_bytes() for p in saved}, saved)
+        self.assertEqual(self.source.read_bytes(), before)
+
     def test_automatic_membership_prefix_branches_and_direct_derivation_are_separate(
         self,
     ):

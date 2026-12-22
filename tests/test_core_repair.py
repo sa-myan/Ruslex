@@ -210,6 +210,35 @@ class CoreRepairTests(unittest.TestCase):
             "Human notes",
         )
 
+    def test_parallel_quality_examples_and_evidence_checkpoint_independently(self):
+        import threading
+        self.db.commit()
+        with self.db:
+            self.db.execute("INSERT INTO pages VALUES(2,1,2,2,'Вижу книгу.','fixture')")
+            self.db.execute("INSERT INTO lexeme_pages VALUES(3,2,'книгу','Вижу книгу.',1)")
+        before = self.path.read_bytes()
+        for kind in ("examples", "evidence"):
+            work = self.root / ("parallel-" + kind)
+            gate = threading.Barrier(2, timeout=5)
+            seen = []
+            def provider(prompt, *args):
+                item = json.loads(prompt.split("INPUT:\n", 1)[1])
+                gate.wait()
+                seen.append(item["key"])
+                if kind == "examples":
+                    return {"links": [], "new_examples": [], "issues": [], "pattern_issues": []}
+                return {"decision": "remove", "confidence": "high", "excerpt": "", "reason": "Fixture"}
+            result = quality.run(self.path, work, kind=kind, model="test/model",
+                                 provider=provider, workers=2)
+            self.assertEqual(result["remaining"], 0)
+            self.assertEqual(len(set(seen)), 2)
+            saved = {p: p.read_bytes() for p in work.glob("*-*.json")}
+            again = quality.run(self.path, work, kind=kind, model="test/model",
+                                provider=lambda *a: self.fail("Replayed a saved unit"), workers=3)
+            self.assertEqual(again["remaining"], 0)
+            self.assertEqual({p: p.read_bytes() for p in saved}, saved)
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_book_quality_selection_does_not_reaudit_existing_meanings(self):
         self.db.commit()
         calls = []

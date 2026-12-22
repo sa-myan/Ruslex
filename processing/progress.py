@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import sys
 import time
+import threading
 from . import monitor
 
 
@@ -25,6 +26,7 @@ class AIProgress:
     ):
         if total < 0 or completed < 0 or completed > total or batch_size < 1:
             raise ValueError("Invalid AI progress totals")
+        self._lock = threading.RLock()
         self.stage = stage
         self.total = total
         self.completed = completed
@@ -81,18 +83,19 @@ class AIProgress:
         )
 
     def saved(self, count: int, *, extra: str = "") -> None:
-        if count < 0 or self.completed + count > self.total:
-            raise ValueError("AI batch progress exceeds total input count")
-        self.completed += count
-        monitor.publish(completed=self.completed, state="running")
-        self.new_batches += 1
-        elapsed = round(time.monotonic() - self.started, 1)
-        suffix = f"; {extra}" if extra else ""
-        self.line(
-            f"saved: {self.completed}/{self.total} items "
-            f"({self.total - self.completed} remaining); "
-            f"{self.new_batches} new batch(es); {elapsed:.1f}s elapsed{suffix}"
-        )
+        with self._lock:
+            if count < 0 or self.completed + count > self.total:
+                raise ValueError("AI batch progress exceeds total input count")
+            self.completed += count
+            monitor.publish(completed=self.completed, state="running")
+            self.new_batches += 1
+            elapsed = round(time.monotonic() - self.started, 1)
+            suffix = f"; {extra}" if extra else ""
+            self.line(
+                f"saved: {self.completed}/{self.total} items "
+                f"({self.total - self.completed} remaining); "
+                f"{self.new_batches} new batch(es); {elapsed:.1f}s elapsed{suffix}"
+            )
 
     def finish(self) -> None:
         elapsed = round(time.monotonic() - self.started, 1)

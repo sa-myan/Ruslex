@@ -128,6 +128,23 @@ class ParonymTests(unittest.TestCase):
             second["proposals"][0]["snapshot"]["synonyms"][0]["notes"], "Keep this note"
         )
 
+    def test_parallel_paronyms_resume_disjoint_sources(self):
+        import threading
+        scan(self.live, self.work, model="test/model", batch_size=1,
+             max_batches=1, provider=self.provider)
+        saved = {p: p.read_bytes() for p in (self.work/"results").glob("*.json")}
+        gate = threading.Barrier(3, timeout=5)
+        before = self.live.read_bytes()
+        def provider(prompt, *args):
+            gate.wait()
+            return self.provider(prompt, *args)
+        result = scan(self.live, self.work, model="test/model", batch_size=1,
+                      workers=3, provider=provider)
+        self.assertTrue(result["complete"])
+        self.assertEqual(sorted(self.seen), [1,2,3,4])
+        self.assertEqual({p: p.read_bytes() for p in saved}, saved)
+        self.assertEqual(self.live.read_bytes(), before)
+
     def test_smaller_batches_resume_completed_word_results(self):
         scan(
             self.live,
