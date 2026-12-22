@@ -10,9 +10,9 @@ def report():
     root = Path(settings.DATA_DIR) / "processing-status"
     result = []
     for file in sorted(root.glob("*.json"), reverse=True)[:100]:
-        if file.is_symlink() or file.stat().st_size > 50_000:
-            continue
         try:
+            if file.is_symlink() or file.stat().st_size > 50_000:
+                continue
             row = json.loads(file.read_text())
         except (ValueError, OSError):
             continue
@@ -25,6 +25,8 @@ def report():
                 "task",
                 "workspace",
                 "model",
+                "active_model",
+                "requested_model",
                 "state",
                 "completed",
                 "total",

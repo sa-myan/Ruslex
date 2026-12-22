@@ -21,6 +21,11 @@ def publish(**changes):
         atomic_json(Path(root) / (_record["id"] + ".json"), _record)
 
 
+def identity():
+    with _lock:
+        return {k: _record.get(k) for k in ("id", "task", "workspace", "stage")} if _record else {}
+
+
 def start(run_id, info):
     global _record
     if not os.environ.get("RUSLEX_STATUS_DIR"):
@@ -30,6 +35,7 @@ def start(run_id, info):
         "task": info["processing"],
         "workspace": info.get("workspace"),
         "model": info.get("model"),
+        "active_model": None,
         "state": "running",
         "completed": 0,
         "total": None,

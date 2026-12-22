@@ -52,7 +52,7 @@ def _staged_lexemes(stage: Path, source: Path):
         for item in validate_lexemes(payload, {key: known[key] for key in ids}):
             if item["id"] in entries:
                 raise ValueError("Repeated lexeme enrichment output")
-            entries[item["id"]] = item
+            entries[item["id"]] = {**item, "actual_model": payload.get("verifier_model") or payload.get("actual_model", "")}
     return known, entries
 
 
@@ -76,7 +76,7 @@ def _staged_expressions(stage: Path, source: Path):
         for expression in batch:
             key = (expression["lemma"].strip().lower(), expression["pos"])
             if key not in expressions:
-                expressions[key] = expression
+                expressions[key] = {**expression, "actual_model": payload.get("verifier_model") or payload.get("actual_model", "")}
                 continue
             # Preserve first proposed definition; collect all real attestations.
             previous = expressions[key]["attestations"]
@@ -139,7 +139,7 @@ def apply_enrichment(workspace: Path) -> dict:
                     "UPDATE lexemes SET aspect=?,animacy=? WHERE id=?",
                     (item["aspect"], item["animacy"], entry_id),
                 )
-            insert_senses(db, entry_id, item["senses"])
+            insert_senses(db, entry_id, item["senses"], model=item.get("actual_model", ""))
             statistics["new_senses_on_entries"] += 1
             for relation in item.get("relations", []):
                 suggestions.append({"lexeme_id": entry_id, **relation})
@@ -160,7 +160,7 @@ def apply_enrichment(workspace: Path) -> dict:
                     (lemma,pos,entry_type,human_status) VALUES(?,?,'expression','followup')""",
                     (lemma, pos),
                 ).lastrowid
-                insert_senses(db, expression_id, expression["senses"])
+                insert_senses(db, expression_id, expression["senses"], model=expression.get("actual_model", ""))
                 for position, component in enumerate(expression["components"], start=1):
                     word_id = find_or_add_word(
                         db, component["lemma"], component["pos"], missing_words

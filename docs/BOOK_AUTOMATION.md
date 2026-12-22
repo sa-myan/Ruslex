@@ -185,3 +185,20 @@ require review.
 - Rebuilding/testing the branch does not apply the database schema. The web UI may show an uninitialized review category until the matching backup-protected aftercare step finishes.
 - GitHub CI tests and synthetic database tests do not replace a real OCR/AI test on the VPS.
 - Do not merge PR #13 directly into `main` while its base is PR #11. Merge PR #11 first, then rebase/retarget #13 and verify its checks again.
+
+### Processing providers and growth
+
+The existing one-command workflow and saved model settings remain unchanged.
+Optional quota-only failover is documented in [Operations](OPERATIONS.md#optional-quota-only-dual-provider-processing).
+Keep the original requested model when resuming. An explicitly independent
+verifier remains independent. Completed stages are never repeated merely to
+switch providers.
+
+Preparation reuses indexed word senses, attestation adjudications, and
+paronym target lookups. Family candidate retrieval still considers the
+existing dictionary but caches spelling trigrams and loads word/sense rows in
+bulk. New books remain scoped to their eligible data; shared reference and
+candidate lookups can still grow with the dictionary. These improvements do
+not change what the model sees, validation thresholds, or persisted input
+fingerprints. AI latency and provider limits remain the dominant cost of large
+uncompleted scans.

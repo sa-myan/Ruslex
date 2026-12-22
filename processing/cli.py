@@ -101,7 +101,7 @@ REFERENCE_DB = Path("/reference/openrussian.db")
 def workspace_dir(name: str) -> Path:
     if (
         not name
-        or name in {".", "..", "state", "logs", "status", "backups"}
+        or name in {".", "..", "state", "logs", "status", "backups", "provider-receipts"}
         or any(
             char
             not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
@@ -696,9 +696,11 @@ def main(argv=None):
                     LIVE_DB, work, BACKUP_ROOT, confirmed=args.confirm
                 )
             else:
-                result = families.plan(LIVE_DB, work)
+                result = (
+                    families.status(LIVE_DB, work)
+                    if args.action == "status" else families.plan(LIVE_DB, work)
+                )
                 if args.action == "status":
-                    result.pop("suggestions")
                     from .job_logs import latest, log_root
 
                     record = latest(log_root(), "families", args.name)

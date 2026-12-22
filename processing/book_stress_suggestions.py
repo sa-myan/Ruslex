@@ -151,7 +151,7 @@ def stage(live: Path, reference: Path, workspace: Path, backups: Path,
                 (book_id, word_id, original["action"], original["reading"],
                  original["reference_id"], original["confidence"],
                  json.dumps(original["sense_ids"], ensure_ascii=False),
-                 original["reason"], model, item["evidence_hash"],
+                 original["reason"], item.get("actual_model", model), item["evidence_hash"],
                  datetime.now(timezone.utc).isoformat()),
             )
             added += max(0, cursor.rowcount)

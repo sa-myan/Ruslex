@@ -26,7 +26,19 @@ Resume your existing `maintain AUDIT_NAME --model MODEL` command if appropriate:
 ./process.sh logs families_all_v1 --follow
 ```
 
-`status` is concise and includes current remaining work plus whether its latest logged run is active. `./process.sh jobs` and the permission-gated Processing page also identify the job. Logs and checkpoints survive container removal. To run in a terminal instead, omit `background families_all_v1`.
+Before application, `status` reports current matching checkpoints and remaining work.
+After application it reports the historical applied audit (including pending,
+abstained and subsequent human decisions) instead of counting its own
+dictionary changes as stale. New applications persist a receipt after the
+backup-guarded transaction; older fully applied audits are recognized
+read-only by exact saved proposal keys plus eligible-word coverage or a completed
+historical progress snapshot. A confirmed repeat apply (or repeat run) of a
+recognized legacy audit only records its receipt, with no AI or live writes.
+Re-running or applying an already-recognized audit is a no-op; to deliberately
+audit newly eligible or changed words, choose a new audit name. A legacy audit
+whose coverage cannot be proved is not silently declared applied. No saved
+files or decisions are removed. The status also includes whether its latest
+logged run is active. `./process.sh jobs` and the permission-gated Processing page also identify the job. Logs and checkpoints survive container removal. To run in a terminal instead, omit `background families_all_v1`.
 
 When the audit's remaining count is zero, apply its checked results offline:
 

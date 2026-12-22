@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
+from functools import wraps
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
@@ -176,6 +178,82 @@ _guard = threading.Lock()
 _deadlines: dict[str, float] = {}
 _probe_locks: dict[str, threading.Lock] = {}
 _cancellation = threading.local()
+_independent_verifier = ContextVar("independent_verifier", default=False)
+_last_model = threading.local()
+
+
+def fixed_verifier(function):
+    """Keep explicit independent verification on the exact requested models."""
+    @wraps(function)
+    def guarded(*args, **kwargs):
+        token = _independent_verifier.set(
+            _independent_verifier.get() or bool(kwargs.get("verify_model"))
+        )
+        try:
+            return function(*args, **kwargs)
+        finally:
+            _independent_verifier.reset(token)
+    return guarded
+
+
+def models_for(model):
+    # Explicit opt-in for just the configured primary, never unrelated models.
+    primary = os.environ.get("RUSLEX_AI_PRIMARY_MODEL", "").strip()
+    fallback = os.environ.get("RUSLEX_AI_FALLBACK_MODEL", "").strip()
+    if not primary and not fallback:
+        return (model,)
+    if (not primary or not fallback or "/" not in primary or "/" not in fallback
+            or _scope(primary) == _scope(fallback)):
+        raise ValueError("Configure distinct primary and fallback providers with full model IDs")
+    if model != primary or _independent_verifier.get():
+        return (model,)
+    if not os.environ.get("RUSLEX_AI_RECEIPTS_DIR"):
+        raise ValueError("Dual-provider processing requires a private AI receipts directory")
+    return (primary, fallback)
+
+
+def response_model(requested, caller):
+    # Injected fixture/custom providers have no routing metadata.
+    return getattr(_last_model, "value", requested) if caller is opencode else requested
+
+
+def _receipt(requested, actual, prompt, response, *, routed):
+    """Private per-request provenance. Never store prompt text or model output."""
+    if not routed:
+        return
+    root = Path(os.environ["RUSLEX_AI_RECEIPTS_DIR"])
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    context = monitor.identity()
+    run = context.get("id") or f"unlogged-{os.getpid()}"
+    ids = []
+    if isinstance(response, dict):
+        for field in ("results", "entries", "expressions", "items", "cases"):
+            for entry in response.get(field, []) if isinstance(response.get(field), list) else []:
+                if isinstance(entry, dict):
+                    for name in ("id", "key", "lexeme_id", "source_id", "page_id"):
+                        value = entry.get(name)
+                        if type(value) is int or (
+                            isinstance(value, str) and re.fullmatch(r"[0-9a-f-]{1,100}", value)
+                        ):
+                            ids.append(value)
+                            break
+    record = {
+        **context, "at": datetime.now(timezone.utc).isoformat(),
+        "requested_model": requested, "actual_model": actual,
+        "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+        "response_sha256": hashlib.sha256(json.dumps(response, sort_keys=True, ensure_ascii=False,
+                                                     separators=(",", ":")).encode()).hexdigest(),
+        "result_ids": ids,
+    }
+    path = root / (run + ".jsonl")
+    # Private even when called outside the usual run_logged umask.
+    fd = os.open(path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
 
 
 @contextmanager
@@ -249,25 +327,10 @@ def _pause(scope: str, seconds: float) -> None:
             atomic_json(path, {"retry_at": deadline})
     when = datetime.fromtimestamp(deadline, timezone.utc).isoformat(timespec="seconds")
     print(
-        f"[AI provider] Limit reached; waiting until {when}. The current batch will retry automatically; saved batches are retained.",
+        f"[AI provider] {scope} limit reached; cooldown until {when}. Saved batches are retained.",
         file=sys.stderr,
         flush=True,
     )
-
-
-def _wait(scope: str) -> None:
-    while True:
-        cancellation = getattr(_cancellation, "event", None)
-        if cancellation is not None and cancellation.is_set():
-            raise RuntimeError("AI request cancelled; saved batches are retained")
-        remaining = _deadline(scope) - time.time()
-        if remaining <= 0:
-            return
-        # Short sleeps make Ctrl+C responsive even for a daily quota reset.
-        if cancellation is None:
-            time.sleep(min(30, remaining))
-        else:
-            cancellation.wait(min(30, remaining))
 
 
 def _clear(scope: str, previous_deadline: float) -> None:
@@ -466,36 +529,61 @@ def _antigravity_once(prompt: str, model: str, timeout: int):
 
 
 def opencode(prompt: str, model: str, executable: str, timeout: int):
-    """Call the selected model; legacy name kept for existing workflow callers."""
-    scope = _scope(model)
-    provider_name = "Antigravity" if scope == "antigravity" else "OpenCode"
-    with _guard:
-        probe_lock = _probe_locks.setdefault(scope, threading.Lock())
-    attempts = 0
+    """Call the requested model, with explicit quota-only fallback if enabled."""
+    models = models_for(model)
+    scopes = [_scope(m) for m in models]
+    attempts = dict.fromkeys(scopes, 0)
     invalid_responses = 0
     request_prompt = prompt
     while True:
-        prior = _deadline(scope)
-        # While recovering, one request probes the provider before parallel work resumes.
+        deadlines = [_deadline(scope) for scope in scopes]
+        now = time.time()
+        available = next((i for i, deadline in enumerate(deadlines) if deadline <= now), None)
+        if available is None:
+            # Wait for whichever provider becomes available first; recheck if
+            # another worker clears a cooldown before its deadline.
+            earliest = min(deadlines)
+            monitor.publish(
+                state="waiting", retry_at=earliest,
+                next="Waiting for an AI provider; this batch resumes automatically.",
+            )
+            cancellation = getattr(_cancellation, "event", None)
+            delay = min(30, max(0, earliest - now))
+            if cancellation is None:
+                time.sleep(delay)
+            elif cancellation.wait(delay):
+                raise RuntimeError("AI request cancelled; saved batches are retained")
+            continue
+        actual = models[available]
+        scope = scopes[available]
+        provider_name = "Antigravity" if scope == "antigravity" else "OpenCode"
+        with _guard:
+            probe_lock = _probe_locks.setdefault(scope, threading.Lock())
+        prior = deadlines[available]
+        # One request probes a recovering provider; once locked, reselect
+        # instead of blocking on its new cooldown if recovery failed.
         with probe_lock if prior else nullcontext():
-            _wait(scope)
             observed = _deadline(scope)
+            if observed > time.time():
+                continue
+            cancellation = getattr(_cancellation, "event", None)
+            if cancellation is not None and cancellation.is_set():
+                raise RuntimeError("AI request cancelled; saved batches are retained")
+            monitor.publish(state="running", retry_at=None, active_model=actual, requested_model=model, next=None)
+            if actual != model:
+                message = f"Using {actual} while {model} is cooling down."
+                print(f"[AI provider] {message}", file=sys.stderr, flush=True)
+                monitor.event(message)
             try:
                 if scope == "antigravity":
-                    response = _antigravity_once(request_prompt, model, timeout)
+                    response = _antigravity_once(request_prompt, actual, timeout)
                 else:
-                    response = _opencode_once(request_prompt, model, executable, timeout)
+                    response = _opencode_once(request_prompt, actual, executable, timeout)
             except ProviderLimit as exc:
-                monitor.publish(
-                    state="waiting",
-                    retry_at=time.time() + (exc.retry_after or 60),
-                    next="Wait; this audit resumes automatically when provider limits allow.",
-                )
-                attempts += 1
+                attempts[scope] += 1
                 _pause(
-                    scope, exc.retry_after or min(900, 60 * 2 ** min(attempts - 1, 4))
+                    scope, exc.retry_after or min(900, 60 * 2 ** min(attempts[scope] - 1, 4))
                 )
-                monitor.publish(state="waiting", retry_at=_deadline(scope))
                 continue
             except ModelResponseError as exc:
                 if observed:
@@ -507,8 +595,7 @@ def opencode(prompt: str, model: str, executable: str, timeout: int):
                     ) from exc
                 print(
                     f"[AI provider] {exc} Retry {invalid_responses}/2 with a complete, concise response.",
-                    file=sys.stderr,
-                    flush=True,
+                    file=sys.stderr, flush=True,
                 )
                 request_prompt = prompt + (
                     "\nThe previous response was incomplete or invalid JSON. Return ONLY one complete JSON object "
@@ -517,5 +604,7 @@ def opencode(prompt: str, model: str, executable: str, timeout: int):
                 continue
             if observed:
                 _clear(scope, observed)
+            _receipt(model, actual, request_prompt, response, routed=len(models) > 1)
+            _last_model.value = actual
             monitor.publish(state="running", retry_at=None)
             return response

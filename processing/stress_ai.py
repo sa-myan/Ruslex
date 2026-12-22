@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .openrussian import connect_reference, match_capitalization, plain_spelling, reference_fingerprint, word_rows
 from .pronunciations import _backup, _check, installed
-from .provider import opencode
+from .provider import opencode, fixed_verifier, response_model
 from .progress import AIProgress
 from .storage import atomic_json, read_database, write_database
 from .stress_diagnostics import diagnose
@@ -249,25 +249,28 @@ def automatic_reasons(case: dict, first: dict, second: dict | None) -> list[str]
 
 def _completed(root: Path, cases: list[dict]) -> list[dict]:
     results = []
+    by_id = {case["id"]: case for case in cases}
     for file in sorted((root / "batches").glob("*.json")):
         data = json.loads(file.read_text(encoding="utf-8"))
-        first = validate({"results": data["first"]}, [case for case in cases
-                          if case["id"] in data["input_ids"]])
-        second = (validate({"results": data["second"]}, [case for case in cases
-                           if case["id"] in data["input_ids"]])
+        ids = set(data["input_ids"])
+        batch = [by_id[key] for key in sorted(ids) if key in by_id]
+        first = validate({"results": data["first"]}, batch)
+        second = (validate({"results": data["second"]}, batch)
                   if data.get("second") is not None else None)
         for i, vote in enumerate(first):
-            case = next(case for case in cases if case["id"] == vote["id"])
+            case = by_id[vote["id"]]
             peer = second[i] if second is not None else None
             issues = automatic_reasons(case, vote, peer)
             results.append({"id": vote["id"], "evidence_hash": case["evidence_hash"],
                             "first": vote, "second": peer,
+                            **({"actual_model": data["actual_model"]} if "actual_model" in data else {}),
                             "auto_eligible": not issues, "review_reasons": issues})
     if len({r["id"] for r in results}) != len(results):
         raise ValueError("Repeated case across saved AI batches")
     return sorted(results, key=lambda x: x["id"])
 
 
+@fixed_verifier
 def analyze(live: Path, reference: Path, work_root: Path, *, name: str,
             model: str, verify_model: str | None = None, batch_size: int = 8,
             max_batches: int | None = None, timeout: int = 240,
@@ -348,12 +351,15 @@ def analyze(live: Path, reference: Path, work_root: Path, *, name: str,
                 timeout=timeout, run_root=root, first_id=ids[0], last_id=ids[-1],
                 phase="primary", progress=progress,
             )
+            actual = response_model(model, opencode)
             second = (_ask_validated(
                 prompt, model=verify_model, batch=batch, executable=executable,
                 timeout=timeout, run_root=root, first_id=ids[0], last_id=ids[-1],
                 phase="verify", progress=progress,
             ) if verify_model else None)
-            atomic_json(target, {"input_ids": ids, "first": first, "second": second})
+            atomic_json(target, {"input_ids": ids, "first": first, "second": second,
+                                 "actual_model": actual,
+                                 "verifier_model": response_model(verify_model, opencode) if verify_model else None})
         except Exception as exc:
             progress.failure(exc)
             raise
@@ -407,6 +413,7 @@ def plan(live: Path, reference: Path, work_root: Path, name: str) -> dict:
                  "status": by_id[x["id"]]["status"],
                  "evidence_hash": x["evidence_hash"],
                  "first": x["first"], "second": x["second"],
+                 **({"actual_model": x["actual_model"]} if "actual_model" in x else {}),
                  "review_reasons": x["review_reasons"]}
                 for x in results if not x["auto_eligible"]
             ],

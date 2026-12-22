@@ -117,11 +117,133 @@ class FamilyTests(unittest.TestCase):
             self.assertEqual(
                 db.execute("SELECT COUNT(*) FROM family_members").fetchone()[0], 3
             )
-        # Unchanged saved decisions cannot be applied again or overwrite history.
-        with self.assertRaisesRegex(ValueError, "Finish"):
-            families.apply(
-                self.source, self.work, self.root / "backups", confirmed=True
-            )
+        # An already-applied audit is an idempotent no-op, even after human undo.
+        before = self.source.read_bytes()
+        repeated = families.apply(
+            self.source, self.work, self.root / "backups", confirmed=True
+        )
+        self.assertEqual(repeated["live_mutation"], "none")
+        self.assertEqual(self.source.read_bytes(), before)
+
+    def test_applied_legacy_audit_recovers_completion_without_ai_or_db_changes(self):
+        self.run_audit()
+        saved = {f: f.read_bytes() for f in self.work.glob("*-*.json")}
+        families.apply(self.source, self.work, self.root / "backups", confirmed=True)
+        # Simulate the pre-receipt release that produced the reported bug.
+        (self.work / "application.json").unlink()
+        before = self.source.read_bytes()
+        historical = families.status(self.source, self.work)
+        self.assertEqual((historical["total"], historical["completed"], historical["remaining"]), (4, 4, 0))
+        self.assertEqual(historical["stale_results"], 0)
+        self.assertTrue(historical["application_recovered"])
+        self.assertEqual(historical["decisions"], {"auto_applied": 4})
+        self.assertEqual(families.plan(self.source, self.work)["suggestions"], [])
+        self.assertEqual(self.run_audit()["new_items"], 0)
+        self.assertEqual(len(self.calls), 8)
+        self.assertEqual(self.source.read_bytes(), before)
+        self.assertEqual({f: f.read_bytes() for f in saved}, saved)
+
+    def test_old_application_with_pending_and_abstained_decisions_stays_complete(self):
+        def mixed(prompt, model, executable, timeout):
+            result = self.provider(prompt, model, executable, timeout)
+            if prompt.startswith(families.CRITIC):
+                return result
+            wid = json.loads(prompt.split("INPUT:\n")[1])["word"]["id"]
+            if wid == 3:
+                result["confidence"] = "medium"
+            elif wid == 4:
+                result.update(family_key=None, label="", description="", branch="", prefix="",
+                              usage_note="", parent_id=None, confidence="low")
+            return result
+        families.run(self.source, self.work, model="fixture-model", provider=mixed, batch_size=1)
+        families.apply(self.source, self.work, self.root / "backups", confirmed=True)
+        (self.work / "application.json").unlink()
+        result = families.status(self.source, self.work)
+        self.assertEqual(result["decisions"], {"auto_applied": 2, "pending": 1, "abstained": 1})
+        self.assertEqual((result["total"], result["completed"], result["remaining"]), (4, 4, 0))
+
+    def test_legacy_audit_with_later_import_uses_completed_progress_snapshot(self):
+        self.run_audit()
+        families.apply(self.source, self.work, self.root / "backups", confirmed=True)
+        (self.work / "application.json").unlink()
+        with sqlite3.connect(self.source) as db:
+            db.execute("INSERT INTO lexemes(id,lemma,pos,human_status) VALUES(5,'читать','VERB','kept')")
+        status_root = self.root / "status"
+        status_root.mkdir()
+        (status_root / "old-run.json").write_text(json.dumps({
+            "task": "Word-family / prefix audit", "workspace": self.work.parent.name,
+            "stage": "word-families", "state": "completed", "completed": 4, "total": 4
+        }))
+        with patch.dict("os.environ", {"RUSLEX_STATUS_DIR": str(status_root)}):
+            self.assertEqual(families.status(self.source, self.work)["total"], 4)
+            self.assertFalse((self.work / "application.json").exists())
+            before = self.source.read_bytes()
+            result = families.apply(self.source, self.work, self.root / "backups", confirmed=True)
+            self.assertEqual(result["live_mutation"], "none")
+            self.assertTrue((self.work / "application.json").exists())
+            self.assertEqual(self.source.read_bytes(), before)
+
+    def test_application_receipt_preserves_historical_total_after_new_words(self):
+        self.run_audit()
+        families.apply(self.source, self.work, self.root / "backups", confirmed=True)
+        with sqlite3.connect(self.source) as db:
+            db.execute("INSERT INTO lexemes(id,lemma,pos,human_status) VALUES(5,'читать','VERB','kept')")
+        self.assertEqual(families.status(self.source, self.work)["total"], 4)
+        self.assertEqual(self.run_audit()["remaining"], 0)
+        self.assertEqual(len(self.calls), 8)
+        fresh = families.run(self.source, self.root / "new-audit", model="fixture-model",
+                             provider=self.provider, batch_size=1)
+        self.assertEqual(fresh["total"], 1)
+
+    def test_fallback_resume_keeps_paid_files_and_actual_family_provenance(self):
+        from processing import provider
+        from unittest.mock import patch
+        import os
+        primary = "openai/primary"
+        fallback = "antigravity/fallback"
+        env = {"RUSLEX_AI_PRIMARY_MODEL": primary, "RUSLEX_AI_FALLBACK_MODEL": fallback,
+               "RUSLEX_AI_STATE_DIR": str(self.root / "cooldowns"),
+               "RUSLEX_AI_RECEIPTS_DIR": str(self.root / "receipts")}
+        def answer(prompt, model, *args):
+            return self.provider(prompt, model, "fixture", 1)
+        provider._deadlines.clear()
+        try:
+            with patch.dict(os.environ, env), patch.object(provider, "_opencode_once", side_effect=answer):
+                families.run(self.source, self.work, model=primary, batch_size=1, max_items=1)
+            paid = {f: f.read_bytes() for f in self.work.glob("*-*.json")}
+            self.assertEqual(len(paid), 1)
+            with patch.dict(os.environ, env), patch.object(provider, "_opencode_once",
+                    side_effect=provider.ProviderLimit(120)), patch.object(provider, "_antigravity_once",
+                    side_effect=answer):
+                done = families.run(self.source, self.work, model=primary, batch_size=1)
+            self.assertEqual(done["remaining"], 0)
+            self.assertEqual({f: f.read_bytes() for f in paid}, paid)
+            self.assertEqual(len(self.calls), 8)
+            models = [json.loads(f.read_text())["actual_model"] for f in self.work.glob("*-*.json")]
+            self.assertEqual(models.count(primary), 1)
+            self.assertEqual(models.count(fallback), 3)
+            families.apply(self.source, self.work, self.root / "backups", confirmed=True)
+            with sqlite3.connect(self.source) as db:
+                actual = dict(db.execute("SELECT model,count(*) FROM family_review_items GROUP BY model"))
+                self.assertEqual(actual, {primary: 1, fallback: 3})
+        finally:
+            provider._deadlines.clear()
+
+    def test_partial_audit_is_not_historical_application(self):
+        self.run_audit(max_items=2)
+        report = families.status(self.source, self.work)
+        self.assertFalse(report["applied"])
+        self.assertEqual(report["remaining"], 2)
+
+    def test_bulk_family_inputs_are_identical_to_individual_word_reads(self):
+        from processing.storage import read_database
+        with read_database(self.source) as db:
+            items = families.inputs(db)
+            for item in items:
+                original = core.word(db, item["word"]["id"])
+                self.assertEqual(item["word"], {**original, "memberships": []})
+                for candidate in item["candidates"]:
+                    self.assertEqual(candidate, core.word(db, candidate["id"]))
 
     def test_human_edit_guard_and_recoverable_membership_removal(self):
         self.run_audit()

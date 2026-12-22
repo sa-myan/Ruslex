@@ -41,6 +41,70 @@ class ProviderLimitTests(unittest.TestCase):
         self.addCleanup(self.now.stop)
         self.addCleanup(self.sleep.stop)
 
+    def fallback_env(self):
+        return patch.dict(os.environ, {
+            "RUSLEX_AI_PRIMARY_MODEL": "openai/primary",
+            "RUSLEX_AI_FALLBACK_MODEL": "antigravity/fallback",
+            "RUSLEX_AI_RECEIPTS_DIR": str(Path(self.temp.name) / "receipts"),
+        })
+
+    def test_quota_switches_to_fallback_then_recovers_primary_without_wait(self):
+        with self.fallback_env(), patch(
+            "processing.provider._opencode_once",
+            side_effect=[provider.ProviderLimit(90), {"results": [{"id": 8}]}],
+        ) as primary, patch("processing.provider._antigravity_once",
+                           return_value={"results": [{"id": 7}]}) as fallback:
+            self.assertEqual(provider.opencode("private prompt", "openai/primary", "opencode", 30),
+                             {"results": [{"id": 7}]})
+            self.assertEqual(provider.response_model("openai/primary", provider.opencode), "antigravity/fallback")
+            self.assertEqual(provider.opencode("next", "openai/primary", "opencode", 30),
+                             {"results": [{"id": 7}]})
+            self.clock += 91
+            self.assertEqual(provider.opencode("third", "openai/primary", "opencode", 30),
+                             {"results": [{"id": 8}]})
+        self.assertEqual(self.sleeps, [])
+        self.assertEqual((primary.call_count, fallback.call_count), (2, 2))
+        receipt = next((Path(self.temp.name) / "receipts").glob("*.jsonl"))
+        rows = [json.loads(line) for line in receipt.read_text().splitlines()]
+        self.assertEqual([r["actual_model"] for r in rows],
+                         ["antigravity/fallback", "antigravity/fallback", "openai/primary"])
+        self.assertNotIn("private prompt", receipt.read_text())
+        self.assertEqual(rows[0]["result_ids"], [7])
+
+    def test_both_providers_limited_waits_for_first_recovery(self):
+        with self.fallback_env(), patch(
+            "processing.provider._opencode_once", side_effect=provider.ProviderLimit(120)
+        ), patch("processing.provider._antigravity_once",
+                 side_effect=[provider.ProviderLimit(45), {"ok": True}]):
+            self.assertEqual(provider.opencode("prompt", "openai/primary", "opencode", 30), {"ok": True})
+        self.assertEqual(sum(self.sleeps), 45)
+
+    def test_configuration_errors_never_switch_providers(self):
+        with self.fallback_env(), patch(
+            "processing.provider._opencode_once", side_effect=RuntimeError("bad credentials")
+        ), patch("processing.provider._antigravity_once") as fallback:
+            with self.assertRaisesRegex(RuntimeError, "bad credentials"):
+                provider.opencode("prompt", "openai/primary", "opencode", 30)
+            fallback.assert_not_called()
+
+    def test_independent_verifier_disables_fallback_in_parallel(self):
+        from processing.parallel import process_batches
+
+        @provider.fixed_verifier
+        def run(*, verify_model):
+            result = []
+            process_batches([1, 2], workers=2,
+                            produce=lambda task: provider.models_for("openai/primary"),
+                            save=lambda task, models: result.append(models))
+            return result
+
+        with self.fallback_env():
+            self.assertEqual(run(verify_model="antigravity/fallback"),
+                             [("openai/primary",), ("openai/primary",)])
+            self.assertEqual(provider.models_for("openai/primary"),
+                             ("openai/primary", "antigravity/fallback"))
+            self.assertEqual(provider.models_for("openai/other"), ("openai/other",))
+
     def test_structured_retry_after_and_recovery_reuse_same_request(self):
         error = json.dumps(
             {

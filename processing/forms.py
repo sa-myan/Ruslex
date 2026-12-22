@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .ocr import normalize
 from .lexical_pos import suspicious_identity, unverified_form_headword
-from .provider import opencode
+from .provider import opencode, response_model
 from .parallel import process_batches, MAX_WORKERS
 from .progress import AIProgress
 from .storage import atomic_json
@@ -351,9 +351,11 @@ def resolve(
             count=len(batch),
         )
         prompt = FORM_PROMPT + json.dumps(batch, ensure_ascii=False)
-        return opencode(prompt, model, executable, timeout)
+        response = opencode(prompt, model, executable, timeout)
+        return response, response_model(model, opencode)
 
-    def save(task, response):
+    def save(task, result):
+        response, actual_model = result
         nonlocal completed
         _, batch = task
         start, end = batch[0]["id"], batch[-1]["id"]
@@ -370,11 +372,12 @@ def resolve(
             path,
             {
                 "model": model,
+                "actual_model": actual_model,
                 "input_ids": [b["id"] for b in batch],
                 "response": response,
             },
         )
-        results = apply_decisions(db, batch, response, model)
+        results = apply_decisions(db, batch, response, actual_model)
         totals.update(results)
         completed += 1
         progress.saved(len(batch), extra=f"decisions {dict(results)}")

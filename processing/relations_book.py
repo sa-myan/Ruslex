@@ -13,7 +13,8 @@ from collections import Counter
 from pathlib import Path
 
 from .openrussian import connect_reference, plain_spelling
-from .provider import opencode
+from .provider import opencode, fixed_verifier, response_model
+from .progress import AIProgress
 from .parallel import process_batches, MAX_WORKERS
 from .storage import atomic_json, read_database, snapshot, write_database
 
@@ -192,6 +193,7 @@ def _key(row: dict) -> tuple:
     return (left, right, row["type"], sid1, sid2)
 
 
+@fixed_verifier
 def scan(source_db: Path, work: Path, *, book: str, model: str,
          reference: Path, verify_model: str | None = None,
          max_batches: int | None = None, batch_size: int = 12,
@@ -235,20 +237,35 @@ def scan(source_db: Path, work: Path, *, book: str, model: str,
             break
         outstanding.append((index, batch, file))
 
+    progress = AIProgress("relationships", total=len(entries),
+                          completed=sum(len(batch) for i, batch in enumerate(batches, 1)
+                                        if (work / "batches" / f"{i:06d}.json").exists()),
+                          batch_size=batch_size, max_batches=max_batches)
+    progress.begin()
+
     def produce(task):
         index, batch, file = task
+        progress.batch_start(number=index, first_id=batch[0]["id"],
+                             last_id=batch[-1]["id"], count=len(batch))
         prompt = PROMPT + json.dumps(batch, ensure_ascii=False, separators=(",", ":"))
         first = _validate(opencode(prompt, model, executable, timeout), batch, known)
+        actual = response_model(model, opencode)
         second = (_validate(opencode(prompt, verify_model, executable, timeout), batch, known)
                   if verify_model else None)
-        return {"first": first, "second": second}
+        return {"first": first, "second": second, "actual_model": actual,
+                "verifier_model": response_model(verify_model, opencode) if verify_model else None}
 
     def save(task, value):
         index, batch, file = task
         atomic_json(file, value)
-        print(f"[AI relationships] {index}/{len(batches)} saved", flush=True)
+        progress.saved(len(batch), extra=f"batch file {file.name}")
 
-    new = process_batches(outstanding, workers=workers, produce=produce, save=save)
+    try:
+        new = process_batches(outstanding, workers=workers, produce=produce, save=save)
+    except Exception as exc:
+        progress.failure(exc)
+        raise
+    progress.finish()
     finished = sum((work / "batches" / f"{i:06d}.json").exists()
                    for i in range(1, len(batches) + 1))
     return {"source_words": len(entries), "total_batches": len(batches),

@@ -20,6 +20,10 @@ x-processing: &processing
 services:
   worker:
     <<: *processing
+    environment:
+      RUSLEX_AI_PRIMARY_MODEL: "${RUSLEX_AI_PRIMARY_MODEL:-}"
+      RUSLEX_AI_FALLBACK_MODEL: "${RUSLEX_AI_FALLBACK_MODEL:-}"
+      RUSLEX_AI_RECEIPTS_DIR: /work/provider-receipts
     volumes:
       - "${DATA_ROOT}/processing:/work"
       - "${DATA_ROOT}/ocr:/ocr:ro"

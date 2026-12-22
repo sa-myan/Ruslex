@@ -19,7 +19,7 @@ from backend.dictionary.paronym_data import SCHEMA, digest, evidence, word
 from .pronunciations import _backup, _check
 from .progress import AIProgress
 from .job_logs import latest as latest_run
-from .provider import cooldown_deadline, opencode, ModelResponseError, ContextLimit
+from .provider import response_model, cooldown_deadline, opencode, ModelResponseError, ContextLimit
 from .relation_schema import rebuild, needs_upgrade
 from .relationship_review import _live_relation
 from .storage import atomic_json, read_database, write_database, snapshot
@@ -92,7 +92,7 @@ def _inputs(db) -> list[dict]:
     ]
 
 
-def _candidate_inputs(db, words: list[dict]) -> list[dict]:
+def _candidate_inputs(db, words: list[dict], *, skip_ids=frozenset()) -> list[dict]:
     """Hints reduce prompt size; free nominations keep them from being a hard gate."""
     names = {w["id"]: _name(w["lemma"]) for w in words}
     by_id = {w["id"]: w for w in words}
@@ -110,6 +110,8 @@ def _candidate_inputs(db, words: list[dict]) -> list[dict]:
     result = []
     for source in words:
         wid = source["id"]
+        if wid in skip_ids:
+            continue
         name = names[wid]
         scores = Counter()
         for pos in range(max(1, len(name) - 1)):
@@ -155,7 +157,14 @@ def _candidate_inputs(db, words: list[dict]) -> list[dict]:
     return result
 
 
-def _validate(payload, batch: list[dict], words: list[dict]) -> list[dict]:
+def _known_words(words):
+    known = defaultdict(list)
+    for w in words:
+        known[(_name(w["lemma"]), w["pos"])].append(w)
+    return known
+
+
+def _validate(payload, batch: list[dict], words: list[dict], *, known=None) -> list[dict]:
     rows = payload.get("results") if isinstance(payload, dict) else None
     wanted = {w["id"]: w for w in batch}
     if (
@@ -165,9 +174,8 @@ def _validate(payload, batch: list[dict], words: list[dict]) -> list[dict]:
         or {r["id"] for r in rows} != set(wanted)
     ):
         raise ValueError("Paronym response must cover every source ID exactly once")
-    known = defaultdict(list)
-    for w in words:
-        known[(_name(w["lemma"]), w["pos"])].append(w)
+    if known is None:
+        known = _known_words(words)
     output = []
     for row in rows:
         source = wanted[row["id"]]
@@ -231,12 +239,16 @@ def _load(work: Path) -> tuple[dict, list[dict], list[dict]]:
         words = _inputs(db)
     cached = []
     by_id = {w["id"]: w for w in words}
+    known = _known_words(words)
     for path in sorted((work / "results").glob("*.json")):
         raw = json.loads(path.read_text(encoding="utf-8"))
         wid = raw.get("id")
         if type(wid) is not int or wid not in by_id or path.stem != f"{wid:08d}":
             raise ValueError("Unexpected cached paronym source ID")
-        cached.extend(_validate({"results": [raw]}, [by_id[wid]], words))
+        checked = _validate({"results": [raw]}, [by_id[wid]], words, known=known)
+        for row in checked:
+            row["actual_model"] = raw.get("actual_model", record["model"])
+        cached.extend(checked)
     return record, words, cached
 
 
@@ -283,7 +295,7 @@ def scan(
             record, words, cached = _load(work)
         done = {r["id"] for r in cached}
         with read_database(work / "source.db") as db:
-            pending = [w for w in _candidate_inputs(db, words) if w["id"] not in done]
+            pending = _candidate_inputs(db, words, skip_ids=done)
         progress = AIProgress(
             "paronyms",
             total=len(words),
@@ -294,13 +306,15 @@ def scan(
         progress.total_batches = math.ceil(len(pending) / batch_size)
         progress.begin()
 
+        known = _known_words(words)
+
         def analyze(batch):
             prompt = PROMPT + json.dumps(batch, ensure_ascii=False)
             last_error = None
             for attempt in range(3):
                 try:
                     response = provider(prompt, model, "opencode", timeout)
-                    validated = _validate(response, batch, words)
+                    validated = _validate(response, batch, words, known=known)
                 except (ModelResponseError, ContextLimit) as exc:
                     # The common caller already retried malformed JSON. Reduce
                     # this input instead of repeating the same oversized request.
@@ -325,7 +339,8 @@ def scan(
                     )
                     continue
                 for row in validated:
-                    atomic_json(work / "results" / f"{row['id']:08d}.json", row)
+                    atomic_json(work / "results" / f"{row['id']:08d}.json",
+                                {**row, "actual_model": response_model(model, provider)})
                 progress.saved(len(validated))
                 return
             if len(batch) == 1:
@@ -423,6 +438,16 @@ def status(work: Path, *, provider_state: Path | None = None) -> dict:
         completed.add(wid)
         last_saved = max(last_saved or 0, path.stat().st_mtime)
     deadline = cooldown_deadline(record["model"], provider_state)
+    active_model = None
+    if run and run["active"] and os.environ.get("RUSLEX_STATUS_DIR"):
+        try:
+            published = json.loads((Path(os.environ["RUSLEX_STATUS_DIR"]) /
+                                    (run["id"] + ".json")).read_text())
+            if time.time() - published.get("updated_at", 0) <= 45:
+                active_model = published.get("active_model")
+                deadline = (published.get("retry_at") or 0) if published.get("state") == "waiting" else 0
+        except (OSError, ValueError, TypeError):
+            pass
     wait = max(0, math.ceil(deadline - time.time()))
     complete = len(completed) == len(ids)
     state = (
@@ -437,6 +462,7 @@ def status(work: Path, *, provider_state: Path | None = None) -> dict:
     result.update(
         state=state,
         model=record["model"],
+        active_model=active_model,
         total_words=len(ids),
         reviewed_words=len(completed),
         remaining_words=len(ids) - len(completed),
@@ -473,7 +499,9 @@ def format_status(report: dict) -> str:
         f"Running now: {'yes' if report['running'] else 'no'}",
     ]
     if report["model"]:
-        lines.append(f"Model: {report['model']}")
+        lines.append(f"Requested model: {report['model']}")
+    if report.get("active_model") and report["active_model"] != report["model"]:
+        lines.append(f"Active model: {report['active_model']}")
     if report["total_words"] is not None:
         lines.append(
             f"Progress: {report['reviewed_words']:,}/{report['total_words']:,} words ({report['percent']:.1f}%) | {report['remaining_words']:,} remaining"
@@ -513,7 +541,7 @@ def plan(live: Path, work: Path) -> dict:
                         "reason": link["reason"],
                         "confidence": link["confidence"],
                         "snapshot": evidence(query, a, b),
-                        "model": record["model"],
+                        "model": row.get("actual_model", record["model"]),
                     }
     with read_database(live) as db:
         current = {

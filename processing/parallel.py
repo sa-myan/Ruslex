@@ -7,6 +7,7 @@ successful responses before raising when safe. Ordered mode deliberately avoids\
 """
 from __future__ import annotations
 
+from contextvars import copy_context
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from typing import Callable, Iterable, TypeVar
 import threading
@@ -55,7 +56,7 @@ def process_batches(tasks: Iterable[T], *, workers: int,
                 except StopIteration:
                     return False
                 nonlocal next_submit
-                pending[pool.submit(produce_one, task)] = (next_submit, task)
+                pending[pool.submit(copy_context().run, produce_one, task)] = (next_submit, task)
                 next_submit += 1
                 return True
 

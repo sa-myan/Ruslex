@@ -209,15 +209,54 @@ These sample audits only save review proposals; do not apply the sample
 audits. Compare their logged times, the actual proposals, and the amount of
 manual review needed. Start with one worker before testing concurrency.
 
-Every AI workflow uses the same provider selection and validation path.
-Google and OpenCode account quotas are independent; a Google cooldown does
-not pause OpenAI requests. There is deliberately no silent provider fallback:
-resume a partially completed audit with its original name and model. To
-compare or switch providers, start a distinct new audit/workspace, without
-discarding prior checkpoints. Do not run competing writers on the same
-workspace. Account eligibility, model availability, quotas and real response
-quality must be verified with the short VPS trial; the offline tests do not
-contact either account.
+### Optional quota-only dual-provider processing
+
+Single-provider processing remains the default. Once the short Gemini trial
+above produces acceptable results, optionally set **both** variables in the
+VPS project's `.env` (replace the placeholder with a model actually listed
+by Antigravity):
+
+```dotenv
+RUSLEX_AI_PRIMARY_MODEL=openai/gpt-6.2-sol
+RUSLEX_AI_FALLBACK_MODEL=antigravity/<tested-model-slug>
+```
+
+Rebuild the processing image once after installing this release. Continue
+using the original audit name, command and **original requested model**.
+Do not change a saved manifest or delete checkpoints. The worker prefers the
+primary, switches to the other provider only for a recognized provider
+rate/quota/overload cooldown, and returns to the primary when it recovers.
+If both are limited, it automatically waits for the earliest reset. It does
+not switch on invalid JSON, linguistic validation, authentication errors or
+context limits; the existing validation/repair and batch reduction paths
+remain responsible for those failures. An explicit independent
+`--verify-model` disables fallback for the stages with that verifier,
+including saved book settings, so a generator cannot substitute its verifier.
+
+Only new or unfinished requests can use the fallback; no already-completed
+audit is replayed. Saved manifests still identify the **requested** model.
+New batch files record the actual model (and verifier/critic where applicable).
+Private per-request receipts, with run/stage, model IDs, response identifiers
+when present and prompt/response hashes, are appended to
+`$DATA_ROOT/processing/provider-receipts/`. They do not contain source texts
+or raw responses and are not exposed by the public site or removed by log
+rotation. A receipt records a returned response, not an assertion that the
+linguistic validator accepted it. Keep this directory with processing
+checkpoints. Existing legacy batches are unchanged. Clear both variables to
+return to single-provider processing on the next worker invocation.
+
+The Processing page shows active and waiting jobs first, latest runs per
+audit, and collapsible older runs. Progress counts describe the current
+stage, not the whole book or the number of proposals applied. The latest
+request model is not a claim that all parallel in-flight requests use that
+model. When a run times out or stops, saved work remains resumable. The page
+only reads sanitized snapshots; apply/confirm and all existing permissions
+remain unchanged.
+
+The offline tests simulate rate limits, resumption and model switching.
+They do not verify real account eligibility, actual Gemini response quality
+or quotas. Do not enable fallback before comparing real trial proposals.
+Do not run competing writers on a single workspace.
 
 ## Diagnosing common failures
 

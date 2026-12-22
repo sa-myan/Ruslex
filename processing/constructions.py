@@ -21,7 +21,8 @@ from pathlib import Path
 
 from .storage import read_database, write_database, snapshot, atomic_json
 from .pronunciations import _backup, _check
-from .provider import opencode
+from .provider import opencode, response_model
+from .progress import AIProgress
 from .parallel import process_batches, MAX_WORKERS
 
 # Version the linguistic decision rules so a revised scan never silently
@@ -588,17 +589,21 @@ def scan(
             break
         pending.append((index, batch, target))
 
+    progress = AIProgress("constructions", total=len(inputs),
+                          completed=sum(len(batch) for i, batch in enumerate(batches, 1)
+                                        if _batch_path(work, i).exists()),
+                          batch_size=2, max_batches=max_batches)
+    if not dry_run:
+        progress.begin()
+
     def produce(task):
         index, batch, target = task
-        print(
-            f"[AI constructions] {index}/{len(batches)}: "
-            + ", ".join(x["id"] for x in batch),
-            flush=True,
-        )
+        progress.batch_start(number=index, first_id=batch[0]["id"],
+                             last_id=batch[-1]["id"], count=len(batch))
         payload = [{k: x[k] for k in ("id", "kind", "text")} for x in batch]
         prompt = PROMPT + json.dumps(payload, ensure_ascii=False)
         response = opencode(prompt, model, executable, timeout)
-        return validated_batch(
+        validated = validated_batch(
             response,
             batch=batch,
             prompt=prompt,
@@ -608,14 +613,22 @@ def scan(
             work=work,
             index=index,
         )
+        return {**validated, "actual_model": response_model(model, opencode)}
 
     def save(task, result):
         index, batch, target = task
         atomic_json(target, result)
+        progress.saved(len(batch), extra=f"batch file {target.name}")
 
-    newly_processed = process_batches(
-        pending, workers=workers, produce=produce, save=save
-    )
+    try:
+        newly_processed = process_batches(
+            pending, workers=workers, produce=produce, save=save
+        )
+    except Exception as exc:
+        progress.failure(exc)
+        raise
+    if not dry_run:
+        progress.finish()
     done = sum(_batch_path(work, i).exists() for i in range(1, len(batches) + 1))
     return {
         "source_count": len(inputs),
@@ -691,6 +704,7 @@ def proposals(work: Path) -> dict:
                         "example_russian": candidate["example_russian"].strip(),
                         "example_english": candidate["example_english"].strip(),
                         "evidence": [],
+                        **({"actual_model": saved["actual_model"]} if "actual_model" in saved else {}),
                     }
                 evidence = {
                     "source_kind": source_item["kind"],
@@ -850,7 +864,8 @@ def apply(
                 newly_added += 1
                 if repair.installed(db):
                     repair.set_origin(
-                        db, "constructions", construction_id, "ai", run_id=work.name
+                        db, "constructions", construction_id, "ai",
+                        model=item.get("actual_model", ""), run_id=work.name
                     )
             example_cursor = db.execute(
                 """INSERT OR IGNORE INTO construction_examples(construction_id,russian,english)
@@ -863,6 +878,7 @@ def apply(
                     "construction_examples",
                     example_cursor.lastrowid,
                     "ai",
+                    model=item.get("actual_model", ""),
                     run_id=work.name,
                 )
             for ev in item["evidence"]:

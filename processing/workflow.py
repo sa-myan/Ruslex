@@ -6,7 +6,7 @@ import sqlite3
 import tempfile
 from pathlib import Path
 from .prompts import BASE_PROMPT, LEXEME_TASK, PAGE_TASK
-from .provider import opencode
+from .provider import opencode, fixed_verifier, response_model
 from .parallel import process_batches, MAX_WORKERS
 from .progress import AIProgress
 from .storage import (
@@ -93,6 +93,7 @@ def validated_model_batch(
     raise AssertionError("Unreachable")
 
 
+@fixed_verifier
 def run(
     workspace: Path,
     *,
@@ -193,6 +194,7 @@ def run(
             phase="generate",
             progress=progress,
         )
+        actual = response_model(model, opencode)
         normalized_result = {
             "input_ids": ids,
             "entries" if stage == "lexemes" else "expressions": validated,
@@ -226,6 +228,9 @@ def run(
                 "input_ids": ids,
                 "entries" if stage == "lexemes" else "expressions": validated,
             }
+        normalized_result["actual_model"] = actual
+        if verify_model:
+            normalized_result["verifier_model"] = response_model(verify_model, opencode)
         return normalized_result, len(validated)
 
     def save(task, result):
@@ -290,7 +295,7 @@ def report(workspace: Path, *, book: str | None = None):
     return complete
 
 
-def insert_senses(db, lexeme_id: int, senses):
+def insert_senses(db, lexeme_id: int, senses, *, model=""):
     ids = []
     for sense in senses:
         cursor = db.execute(
@@ -299,7 +304,7 @@ def insert_senses(db, lexeme_id: int, senses):
         )
         sense_id = cursor.lastrowid
         if repair.installed(db):
-            repair.set_origin(db, "senses", sense_id, "ai")
+            repair.set_origin(db, "senses", sense_id, "ai", model=model)
         ids.append(sense_id)
         for category, names in sense["tags"].items():
             for name in names:
@@ -318,14 +323,14 @@ def insert_senses(db, lexeme_id: int, senses):
                 (sense_id, pattern.strip()),
             )
             if repair.installed(db):
-                repair.set_origin(db, "patterns", cur.lastrowid, "ai")
+                repair.set_origin(db, "patterns", cur.lastrowid, "ai", model=model)
         for example in sense["examples"]:
             cur = db.execute(
                 "INSERT INTO examples(sense_id,russian,english) VALUES(?,?,?)",
                 (sense_id, example["russian"].strip(), example["english"].strip()),
             )
             if repair.installed(db):
-                repair.set_origin(db, "examples", cur.lastrowid, "ai")
+                repair.set_origin(db, "examples", cur.lastrowid, "ai", model=model)
     return ids
 
 

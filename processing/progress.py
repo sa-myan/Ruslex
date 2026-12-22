@@ -44,6 +44,8 @@ class AIProgress:
             total=self.total,
             completed=self.completed,
             state="running",
+            retry_at=None,
+            next=None,
         )
         resumed = f" (resuming {self.completed} completed)" if self.completed else ""
         limit = (

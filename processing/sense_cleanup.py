@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .pronunciations import _backup, _check
 from .storage import atomic_json, read_database, write_database, sources_for_lexeme
-from .provider import opencode
+from .provider import opencode, response_model
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sense_cleanup_items (
@@ -428,7 +428,7 @@ def suggest(
                     "action": action,
                     "target_sense_id": target,
                     "reason": reason,
-                    "model": model,
+                    "model": response_model(model, provider),
                     "fingerprint": fingerprints[sense_id],
                 }
             if not valid:
