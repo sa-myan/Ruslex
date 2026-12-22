@@ -133,6 +133,24 @@ For a **single** dictionary promotion rollback, do not automatically restore
 the whole lexicon if users edited it since promotion. Review the changes and
 restore only after confirming acceptable data loss.
 
+## Oversized AI prompts
+
+The processing CLI sends large prompts through standard input instead of a
+command-line argument. If the OS rejects even a smaller prompt argument,
+the worker retries that same request over stdin. This happens before the
+model is called, preserves the complete prompt, and does not change audit
+settings or checkpoint filenames. Real model context limits still trigger
+batch reduction in the audits that support it (including word families).
+A single item that exceeds the model's context cannot be resolved by splitting
+a batch; review the error and preserve the saved output.
+
+After rebuilding the processing image (when no AI job is running), resume
+with the existing audit name and model. For a maintenance run already at the
+family stage, resume only that stage with
+`./process.sh families run AUDIT_NAME-families --model MODEL`, then
+`./process.sh families apply AUDIT_NAME-families --confirm`. No previous
+maintenance stage or completed unchanged family item needs to be repeated.
+
 ## Book/AI processing commands
 
 ```bash

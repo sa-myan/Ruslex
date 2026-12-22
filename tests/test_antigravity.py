@@ -63,6 +63,24 @@ class AntigravityTests(unittest.TestCase):
                              {"openai": True})
             openai.assert_called_once_with("p", "openai/gpt-6.2-sol", "opencode", 30)
 
+    def test_large_prompt_streams_one_turn_and_reads_only_final_result(self):
+        prompt = "словообразование ё\n" * 12000
+        def agy(args, **kwargs):
+            self.assertNotIn("--print", args)
+            self.assertEqual(args[args.index("--model") + 1], MODEL.split("/", 1)[1])
+            self.assertEqual(args[args.index("--input-format") + 1], "stream-json")
+            self.assertEqual(args[args.index("--output-format") + 1], "stream-json")
+            self.assertEqual(json.loads(kwargs["input"]),
+                             {"event": "user", "message": {"content": prompt}})
+            stream = "\n".join(json.dumps(event) for event in [
+                {"event": "step_update", "step_update": {"text_delta": "not the answer"}},
+                {"event": "result", "result": {"status": "SUCCESS", "response": '{"ok": true}'}}
+            ])
+            return subprocess.CompletedProcess(args, 0, stream, "")
+        with patch.object(provider.subprocess, "run", side_effect=agy) as calls:
+            self.assertEqual(provider.opencode(prompt, MODEL, "opencode", 30), {"ok": True})
+        self.assertEqual(calls.call_count, 1)
+
     def test_settings_preserve_preferences_but_replace_unsafe_permissions(self):
         settings = self.home / ".gemini/antigravity-cli/settings.json"
         settings.parent.mkdir(parents=True)

@@ -1,9 +1,12 @@
 """Word-family lifecycle and paid-output reuse on disposable dictionaries."""
 
+import errno
 import json
 import sqlite3
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 from pathlib import Path
 from lexicon_core import repair, families as core
 from processing import families
@@ -359,6 +362,35 @@ class FamilyTests(unittest.TestCase):
             4,
         )
         self.assertEqual(families.plan(self.source, self.work)["remaining"], 0)
+
+    def test_resume_preserves_completed_files_after_os_argument_limit(self):
+        from processing import provider
+        families.run(
+            self.source, self.work, model="fixture-model", provider=self.batch_provider,
+            max_items=1,
+        )
+        previous = {f: f.read_bytes() for f in self.work.glob("*-*.json")}
+        self.assertEqual(len(previous), 1)
+        saved_id = json.loads(next(iter(previous.values())))["input"]["word"]["id"]
+        delivered = []
+        def fake_cli(args, **kwargs):
+            if "input" not in kwargs:
+                raise OSError(errno.E2BIG, "Argument list too long")
+            prompt = kwargs["input"]
+            data = json.loads(prompt.split("INPUT:\n")[1])
+            for item in data["items"]:
+                wid = item["id"] if prompt.startswith("Check the proposed") else item["word"]["id"]
+                self.assertNotEqual(wid, saved_id)
+            delivered.append(prompt)
+            response = self.batch_provider(prompt, "fixture-model", "opencode", 30)
+            return SimpleNamespace(returncode=0, stdout=json.dumps(response), stderr="")
+        with patch.object(provider.subprocess, "run", side_effect=fake_cli):
+            result = families.run(self.source, self.work, model="fixture-model")
+        self.assertEqual(result["remaining"], 0)
+        self.assertEqual(len(delivered), 2)  # one discovery and one critic batch
+        for path, original in previous.items():
+            self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(len(list(self.work.glob("*-*.json"))), 4)
 
     def test_book_status_requires_post_promotion_families(self):
         from processing.promotion import create_workspace

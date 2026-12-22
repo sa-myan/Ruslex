@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import errno
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -212,6 +215,46 @@ class ProviderLimitTests(unittest.TestCase):
                 provider.opencode("prompt", "test/model", "opencode", 30)
         self.assertEqual(calls.call_count, 3)
         self.assertNotIn("PRIVATE", str(error.exception))
+
+    def test_oversized_unicode_prompt_reaches_real_child_process_intact(self):
+        # More than Linux's usual per-argument limit, with Cyrillic/line breaks.
+        prompt = "проверка ё\n" * 20000
+        self.assertGreater(len(prompt.encode("utf-8")), 128 * 1024)
+        fake = Path(self.temp.name) / "fake-opencode"
+        fake.write_text(
+            f"#!{sys.executable}\n"
+            "import hashlib, json, sys\n"
+            "data = sys.stdin.buffer.read()\n"
+            "print(json.dumps({'sha256': hashlib.sha256(data).hexdigest(), 'args': sys.argv[1:]}))\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o700)
+        answer = provider.opencode(prompt, "test/model", str(fake), 30)
+        self.assertEqual(answer["sha256"], hashlib.sha256(prompt.encode("utf-8")).hexdigest())
+        self.assertEqual(answer["args"][-2:], ["--model", "test/model"])
+
+    def test_unexpected_os_argument_limit_retries_with_stdin(self):
+        # Even short arguments can hit the total argv/environment limit.
+        prompt = "Сохранить полный текст"
+        error = OSError(errno.E2BIG, "Argument list too long")
+        with patch.object(provider.subprocess, "run", side_effect=[
+            error, SimpleNamespace(returncode=0, stdout='{"ok": true}', stderr="")
+        ]) as calls:
+            self.assertEqual(provider.opencode(prompt, "test/model", "opencode", 30), {"ok": True})
+        first, second = calls.call_args_list
+        self.assertEqual(first.args[0][-1], prompt)
+        self.assertEqual(second.args[0], first.args[0][:-1])
+        self.assertEqual(second.kwargs["input"], prompt)
+        self.assertNotIn("stdin", second.kwargs)
+        self.assertEqual(self.sleeps, [])
+
+    def test_stdin_launch_failure_is_bounded(self):
+        error = OSError(errno.E2BIG, "Argument list too long")
+        with patch.object(provider.subprocess, "run", side_effect=error) as calls:
+            with self.assertRaisesRegex(RuntimeError, "even without a prompt argument"):
+                provider.opencode("p", "test/model", "opencode", 30)
+        self.assertEqual(calls.call_count, 2)
+        self.assertEqual(self.sleeps, [])
 
     def test_user_interrupt_can_stop_a_quota_wait(self):
         provider._pause("test", 3600)

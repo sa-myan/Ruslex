@@ -6,6 +6,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
+import errno
 import fcntl
 import json
 import os
@@ -283,6 +284,34 @@ def _clear(scope: str, previous_deadline: float) -> None:
                 path.unlink()
 
 
+# Linux can reject a single argument at about 128 KiB (including its NUL
+# terminator), independently of the overall argv/environment limit. Leave
+# headroom and measure bytes, not characters: Russian text is multibyte.
+_ARG_PROMPT_BYTES = 64 * 1024
+
+
+def _run_prompt(command, prompt, *, pipe_command, pipe_input, **kwargs):
+    """Keep normal CLI calls unchanged; deliver large prompts over stdin."""
+    if len(os.fsencode(prompt)) < _ARG_PROMPT_BYTES:
+        try:
+            return subprocess.run(command, stdin=subprocess.DEVNULL, **kwargs), False
+        except OSError as exc:
+            if exc.errno != errno.E2BIG:
+                raise
+            # exec failed before the provider started. Retrying cannot repeat
+            # a paid request. A smaller platform/environment limit can bite
+            # even below our conservative byte threshold.
+    try:
+        return subprocess.run(pipe_command, input=pipe_input, **kwargs), True
+    except OSError as exc:
+        if exc.errno != errno.E2BIG:
+            raise
+        raise RuntimeError(
+            "AI CLI could not start even without a prompt argument (OS argument/environment "
+            "size limit). Saved batches are retained; check the worker environment."
+        ) from exc
+
+
 def _opencode_once(prompt: str, model: str, executable: str, timeout: int):
     denied = [{"action": "*", "resource": "*", "effect": "deny"}]
     cfg = {
@@ -313,8 +342,10 @@ def _opencode_once(prompt: str, model: str, executable: str, timeout: int):
             prompt,
         ]
         try:
-            result = subprocess.run(
-                command,
+            result, _ = _run_prompt(
+                command, prompt,
+                pipe_command=command[:-1],
+                pipe_input=prompt,
                 cwd=work,
                 env=env,
                 text=True,
@@ -322,7 +353,6 @@ def _opencode_once(prompt: str, model: str, executable: str, timeout: int):
                 stderr=subprocess.PIPE,
                 timeout=timeout,
                 check=False,
-                stdin=subprocess.DEVNULL,
             )
         except FileNotFoundError as exc:
             raise RuntimeError("OpenCode is not installed on this machine") from exc
@@ -333,7 +363,7 @@ def _opencode_once(prompt: str, model: str, executable: str, timeout: int):
                 for x in (exc.stdout, exc.stderr)
             )
             problem = _error(_error_events(raw) or raw)
-            if isinstance(problem, ProviderLimit):
+            if isinstance(problem, (ProviderLimit, ContextLimit)):
                 raise problem from exc
             raise RuntimeError(
                 "AI request timed out. Saved batches are retained for resumption."
@@ -352,7 +382,7 @@ def _antigravity_once(prompt: str, model: str, timeout: int):
     with tempfile.TemporaryDirectory(prefix="lexicon-enrichment-") as temp:
         env["PWD"] = temp
         try:
-            result = subprocess.run(
+            result, streamed = _run_prompt(
                 [
                     executable,
                     "--print", prompt,
@@ -360,6 +390,19 @@ def _antigravity_once(prompt: str, model: str, timeout: int):
                     "--output-format", "json",
                     "--print-timeout", f"{timeout}s",
                 ],
+                prompt,
+                pipe_command=[
+                    executable,
+                    "--input-format", "stream-json",
+                    "--output-format", "stream-json",
+                    "--model", slug,
+                    "--print-timeout", f"{timeout}s",
+                ],
+                # Exactly one turn over the documented NDJSON protocol.
+                pipe_input=json.dumps(
+                    {"event": "user", "message": {"content": prompt}},
+                    ensure_ascii=False,
+                ) + "\n",
                 cwd=temp,
                 env=env,
                 text=True,
@@ -367,7 +410,6 @@ def _antigravity_once(prompt: str, model: str, timeout: int):
                 stderr=subprocess.PIPE,
                 timeout=timeout + 5,
                 check=False,
-                stdin=subprocess.DEVNULL,
             )
         except FileNotFoundError as exc:
             raise RuntimeError(
@@ -384,10 +426,23 @@ def _antigravity_once(prompt: str, model: str, timeout: int):
             raise RuntimeError(
                 "Antigravity request timed out. Saved batches are retained for resumption."
             ) from exc
-    try:
-        envelope = json.loads(result.stdout)
-    except json.JSONDecodeError:
-        envelope = None
+    if streamed:
+        # Only the final result envelope is authoritative; intermediate
+        # text deltas and progress events are not complete model answers.
+        envelopes = []
+        for line in result.stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict) and event.get("event") == "result":
+                envelopes.append(event.get("result"))
+        envelope = envelopes[0] if len(envelopes) == 1 else None
+    else:
+        try:
+            envelope = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            envelope = None
     if isinstance(envelope, dict) and envelope.get("status"):
         if result.returncode or envelope["status"] != "SUCCESS" or envelope.get("error"):
             # Never inspect successful model text for rate-limit keywords.
