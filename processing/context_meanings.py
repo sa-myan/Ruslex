@@ -73,6 +73,16 @@ def _policy(history):
     return access
 
 
+def removed_sense_ids(db):
+    """Empty after an editorial deletion is different from never defined."""
+    return {
+        item["values"]["lexeme_id"]
+        for (snapshot,) in db.execute("""SELECT snapshot FROM _rx_recovery WHERE subject='senses'
+                AND status='available' AND actor!='quality-audit'""")
+        for item in json.loads(snapshot).get("senses", [])
+    }
+
+
 def _candidates(db, entry_ids, *, review_lists=False, exclusions=None):
     # Never refill a deliberately disabled sense or invalidate an existing
     # membership witness (its fingerprint includes the exact active sense list).
@@ -88,6 +98,8 @@ def _candidates(db, entry_ids, *, review_lists=False, exclusions=None):
         r[0]
         for r in db.execute("SELECT DISTINCT lexeme_id FROM lexeme_book_occurrences")
     }
+    associated.update(book_refs.set_aside(db))
+    associated.update(removed_sense_ids(db))
     selected = set(entry_ids)
     items = {}
     for w in rows:

@@ -31,7 +31,16 @@ context even if the supplied morphological analysis says known=false.
 If a real term or abbreviation is present but its CORRECT lemma/POS/type
 is absent from the supplied morphological analyses, choose review; never
 invent an analysis, and never exclude it merely because it is unfamiliar.
-Exclude only clear OCR garbage, broken fragments, or nonlexical
+Admit geographical names including cities, countries and rivers when context
+establishes a place. Use usage="geography" and the canonical nominative lemma.
+Set aside personal names and pure shop or organization labels like магазин
+«Зенит» by excluding ONLY when all uses are names. State the reason. Keep real
+vocabulary, independent common uses and meaningful acronyms. If mixed, admit
+only supported lexical readings. Morphological name_hints are not proof.
+Modern money is деньги, never the historical coin деньга. Distinguish the
+particle давай in a suggestion from imperative давать. Do not infer an
+independent sense from a fixed expression or a derivational relationship.
+Otherwise exclude only clear OCR garbage, broken fragments, or nonlexical
 letter/phonetic demonstrations. If uncertain whether a token is genuine,
 choose review rather than exclude.
 The listed pos is the POS of the canonical DICTIONARY HEADWORD, not the
@@ -54,7 +63,7 @@ abbreviation. Do not mark an unfamiliar capitalized OCR fragment as one
 without contextual support. When uncertain, choose review.
 Do not invent lemmas or context.
 Return only JSON: {"results":[{"id":1,"decision":"admit|exclude|review",
-"confidence":"high|medium|low","entries":[{"lemma":"...","pos":"...","entry_type":"word|abbreviation"}],
+"confidence":"high|medium|low","entries":[{"lemma":"...","pos":"...","entry_type":"word|abbreviation","usage":"ordinary|geography"}],
 "reason":"brief"}]}. Return one result per input ID; no tools.
 INPUT:
 """
@@ -187,7 +196,15 @@ def validate_decisions(batch: list[dict], response: dict) -> list:
                     entry_type = value.get("entry_type", "word")
                     pair = (lemma, pos, entry_type)
                     if (
-                        LATIN.search(lemma)
+                        value.get("usage", "ordinary") not in ("ordinary", "geography")
+                        or (value.get("usage") == "geography" and (
+                            confidence != "high" or pos != "NOUN" or entry_type != "word"
+                            or not any(
+                                part["lemma"] == lemma and "Geox" in part.get("name_hints", [])
+                                for part in requested[key]["analyses"]
+                            )
+                        ))
+                        or LATIN.search(lemma)
                         or pair not in allowed
                         or pair in entries
                         or suspicious_identity(lemma, pos)
@@ -212,6 +229,11 @@ def validate_decisions(batch: list[dict], response: dict) -> list:
 def apply_decisions(db, batch: list[dict], response: dict, model: str) -> dict:
     """Revalidate the complete response before writing SQLite on the coordinator."""
     decisions = validate_decisions(batch, response)
+    places = {
+        (row["id"], normalize(str(e.get("lemma", ""))), str(e.get("pos", "")).upper())
+        for row in response["results"] if isinstance(row.get("entries"), list)
+        for e in row["entries"] if isinstance(e, dict) and e.get("usage") == "geography"
+    }
     counts = Counter()
     with db:
         for review_id, action, reason, entries in decisions:
@@ -241,7 +263,7 @@ def apply_decisions(db, batch: list[dict], response: dict, model: str) -> dict:
                     if repair.suppressed(db, lemma, pos):
                         continue
                     # Existing lexemes, human decisions, senses and notes are preserved.
-                    db.execute(
+                    inserted = db.execute(
                         """INSERT OR IGNORE INTO lexemes(lemma,pos,entry_type)
                                   VALUES (?,?,?)""",
                         (lemma, pos, entry_type),
@@ -249,6 +271,11 @@ def apply_decisions(db, batch: list[dict], response: dict, model: str) -> dict:
                     lexeme_id = db.execute(
                         "SELECT id FROM lexemes WHERE lemma=? AND pos=?", (lemma, pos)
                     ).fetchone()[0]
+                    if inserted.rowcount and (review_id, lemma, pos) in places:
+                        from lexicon_core import book_refs
+                        if book_refs.has_table(db, "lexeme_names"):
+                            db.execute("INSERT INTO lexeme_names VALUES(?,?,?,?,?,?,?)",
+                                       (lexeme_id, lemma, pos, entry_type, "geography", model, f"ocr:{review_id}"))
                     occurrences = db.execute(
                         """
                         SELECT p.id,sp.count,sp.context FROM surface_pages sp

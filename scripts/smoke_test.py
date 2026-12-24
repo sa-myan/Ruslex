@@ -672,7 +672,18 @@ def check_book_filters(anonymous, connections) -> None:
 def check_public_search(anonymous, queries, connections) -> None:
     from django.http import QueryDict
 
-    all_words = queries.search(QueryDict("status=all"), allow_review=True)
+    from django.db import transaction
+    with transaction.atomic(using="lexicon"), connections["lexicon"].cursor() as cursor:
+        for lemma, kind in (("тестгород", "geography"), ("тестимя", "person"), ("тестмагазин", "organization")):
+            cursor.execute("INSERT INTO lexemes(lemma,pos) VALUES(%s,'NOUN')", [lemma])
+            wid = cursor.lastrowid
+            cursor.execute("INSERT INTO lexeme_names VALUES(%s,%s,'NOUN','word',%s,'fixture','test')", [wid,lemma,kind])
+            visible = anonymous.get("/api/lexemes", {"q":lemma}).json()["items"]
+            check(any(item["id"] == wid for item in visible) == (kind == "geography"), f"Name visibility for {kind}")
+            named = anonymous.get("/api/lexemes", {"q":lemma,"identity":kind}).json()["items"]
+            check(named[0]["identity_kind"] == kind and named[0]["stressed_lemma"][0].isupper(), f"Name filter and capitalization for {kind}")
+        transaction.set_rollback(True, using="lexicon")
+    all_words = queries.search(QueryDict("status=all&identity=all"), allow_review=True)
     with connections["lexicon"].cursor() as cursor:
         cursor.execute("SELECT COUNT(*) FROM lexemes WHERE human_status!='hidden'")
         current_count = cursor.fetchone()[0]
@@ -823,7 +834,7 @@ def check_word_forms(anonymous, connections) -> None:
         and any(candidate["form"] == form for candidate in entry.json()["word_forms"]),
         "Inflected forms are visible in dictionary entry",
     )
-    response = anonymous.get("/api/lexemes?q=" + quote(form))
+    response = anonymous.get("/api/lexemes?identity=all&q=" + quote(form))
     ids = [item["id"] for item in response.json()["items"]]
     check(
         response.status_code == 200 and lexeme_id in ids,

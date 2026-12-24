@@ -169,6 +169,7 @@ def _scan(
         if book_id is None or r[0] == book_id
     }
     targets = recorded if all_books or book_id is not None else recorded - associated
+    targets = targets - book_refs.set_aside(db)
     if entry_ids:
         targets = targets.intersection(entry_ids)
     words = {

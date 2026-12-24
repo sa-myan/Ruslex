@@ -211,7 +211,7 @@ class MorphologyTests(unittest.TestCase):
     def test_book_receipt_and_v5_upgrade(self):
         with sqlite3.connect(self.live) as db:
             db.execute("DROP TABLE book_reference_review")
-            db.execute("DELETE FROM _rx_versions WHERE version=6")
+            db.execute("DELETE FROM _rx_versions WHERE version>=6")
             db.commit()
             before = list(db.execute("SELECT * FROM lexeme_book_prior"))
             repair.migrate(db)

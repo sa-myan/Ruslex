@@ -184,3 +184,22 @@ does not run a scan, repeat core cleanup, reset old decisions or invalidate
 version 5 quality receipts. Follow the coordinated release steps above.
 [Preview the morphological search](BOOK_PROCESSING.md#reconcile-book-references-by-russian-inflection)
 before staging any historical review.
+
+## Names and lexical decisions (core schema version 7)
+
+Use the coordinated upgrade above. Finish pending promotions and check
+`./process.sh jobs` first. Starting from v6 this adds the optional
+`lexeme_names` table and a version receipt. Deployment itself makes no name
+decisions and starts no AI. For a frozen unpromoted workspace use the
+documented workspace upgrade checks. Keep the original snapshots.
+
+Search defaults to vocabulary including geographical names. Use **Filters →
+Names and vocabulary** to include everything or isolate places, people or
+organization-only labels. The API accepts `identity=vocabulary`, `geography`,
+`person`, `organization`, `aside` or `all`. Direct links and entry IDs survive.
+An edited headword invalidates a stale label. Adding a meaning, note, confirmed
+occurrence or kept decision brings a set-aside entry back into vocabulary.
+Place capitalization is for display. The stored lookup key stays unchanged.
+
+See [the identity audit](BOOK_PROCESSING.md#lexical-identity-and-rejection-audit)
+for reviewing older admissions and checking manual rejections.

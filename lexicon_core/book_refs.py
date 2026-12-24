@@ -31,6 +31,18 @@ def has_table(db, name=TABLE):
     )
 
 
+def set_aside(db):
+    if not has_table(db, "lexeme_names"):
+        return set()
+    return {row[0] for row in db.execute("""
+        SELECT l.id FROM lexemes l JOIN lexeme_names n ON n.lexeme_id=l.id
+        AND (l.lemma,l.pos,l.entry_type)=(n.lemma,n.pos,n.entry_type)
+        WHERE n.kind IN ('person','organization') AND l.human_status!='kept' AND l.notes=''
+        AND NOT EXISTS(SELECT 1 FROM senses WHERE lexeme_id=l.id)
+        AND NOT EXISTS(SELECT 1 FROM lexeme_book_occurrences WHERE lexeme_id=l.id)
+    """)}
+
+
 def table(db):
     """Old frozen workspaces keep their original selection and batch order."""
     # Lexical processing retains its broad admitted vocabulary scope; never

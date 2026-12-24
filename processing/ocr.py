@@ -299,6 +299,11 @@ def parse_forms(surface: str, analyzer, *, uppercase_hint: bool = False) -> list
             }
         )
         seen.add((surface, "NOUN", "abbreviation"))
+    # OpenCorpora can give the historical coin as the sole lemma of modern money.
+    if surface in {"деньги", "денег", "деньгам", "деньгами", "деньгах"}:
+        result.append({"lemma": "деньги", "pos": "NOUN", "known": True,
+                       "entry_type": "word", "plural_only": True})
+        seen.add(("деньги", "NOUN", "word"))
     for analysis in analyses:
         lemma = normalize(analysis.normal_form)
         raw_pos = str(analysis.tag.POS or "UNKNOWN")
@@ -312,6 +317,8 @@ def parse_forms(surface: str, analyzer, *, uppercase_hint: bool = False) -> list
                 "lemma": lemma,
                 "pos": pos,
                 "form_pos": raw_pos,
+                "name_hints": sorted(set(getattr(analysis.tag, "grammemes", ()))
+                                     & {"Geox", "Name", "Surn", "Patr", "Orgn"}),
                 "known": bool(getattr(analysis, "is_known", False)),
                 "entry_type": category,
             }

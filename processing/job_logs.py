@@ -28,6 +28,7 @@ TASKS = {
     ("families", "run"): "Word-family / prefix audit",
     ("book-families-run",): "Book word families",
     ("book-paronyms-run",): "Book paronyms",
+    ("identity-audit", "run"): "Lexical identity and rejection audit",
     ("context-meanings", "run"): "Missing meanings from textbook passages",
     ("book-reference-review", "run"): "Missing book membership review",
     ("quality", "run"): "Evidence / example quality audit",

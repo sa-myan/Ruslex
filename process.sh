@@ -127,18 +127,18 @@ case "$command" in
     esac
     shift
     case "${1:-}:${2:-}" in
-      book-run:*|book-stress-run:*|book-paronyms-run:*|enrich-run:*|run:*|resolve:*|quality:run|book-reference-review:run|context-meanings:run|families:run|paronyms:run|stress:ai-run|constructions:scan|sense-cleanup:suggest|review-ai:run) ;;
+      book-run:*|book-stress-run:*|book-paronyms-run:*|enrich-run:*|run:*|resolve:*|quality:run|book-reference-review:run|context-meanings:run|identity-audit:run|families:run|paronyms:run|stress:ai-run|constructions:scan|sense-cleanup:suggest|review-ai:run) ;;
       *) echo 'Background jobs support AI analysis commands only.' >&2; exit 2 ;;
     esac
     ensure_state
     compose run --rm --no-deps -d --name "ruslex-ai-$name" worker python -m processing.cli "$@"
     echo "AI job running. Logs survive container removal: ./process.sh logs (list runs), then ./process.sh logs WORKSPACE --follow"
     ;;
-  book-reference-review|context-meanings)
+  book-reference-review|context-meanings|identity-audit)
     case "${1:-}" in
       run) ensure_state; service=worker ;;
       plan|status) service=rehearsal ;;
-      apply) service=promoter ;;
+      apply|clear) service=promoter ;;
       *) echo "Use ./process.sh $command {run|plan|status|apply} NAME" >&2; exit 2 ;;
     esac
     compose run --rm --no-deps "$service" python -m processing.cli "$command" "$@"

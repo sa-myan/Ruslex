@@ -27,6 +27,7 @@ TABLE_ORDER = (
     "surface_pages",
     "reviews",
     "lexemes",
+    "lexeme_names",
     "senses",
     "tags",
     "patterns",
@@ -68,6 +69,7 @@ def _schema(db) -> dict:
         ).fetchone()
         if found is None:
             if name in {
+                "lexeme_names",
                 "lexeme_book_refs",
                 "lexeme_book_prior",
                 "lexeme_book_checks",
@@ -129,6 +131,10 @@ def _compare(baseline, candidate):
                     raise ValueError(
                         f"Latin letter in new Russian headword {key}. Check the workspace spelling."
                     )
+        if name == "lexeme_names":
+            for key, row in additions.items():
+                if key not in changes["lexemes"][1] or row[columns.index("kind")] != "geography":
+                    raise ValueError("Imports can label only newly admitted geographical entries")
         if additions and name in NO_NEW_ROWS:
             raise ValueError(f"Candidate cannot introduce {name} records")
         changes[name] = (columns, additions)

@@ -74,6 +74,14 @@ def ids_matching(form_key: str, permitted: set[int]) -> set[int]:
     }
 
 
+@lru_cache(maxsize=512)
+def geographical_lemmas(surface: str) -> frozenset[str]:
+    if len(surface) > 80 or not re.fullmatch(r"[а-яё]+(?:[-‑][а-яё]+)*", surface):
+        return frozenset()
+    return frozenset(folded(p.normal_form) for p in analyzer().parse(surface.replace("‑", "-"))
+                     if p.is_known and "Geox" in p.tag.grammemes)
+
+
 @lru_cache(maxsize=2048)
 def known_lemmas(surface: str) -> frozenset[tuple[str, str]]:
     """One step from a known inflection to its lemma. No guesses or relations."""

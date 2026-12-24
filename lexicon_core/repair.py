@@ -9,7 +9,17 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 
-VERSION = 6
+VERSION = 7
+
+
+def install_names(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS lexeme_names(
+        lexeme_id INTEGER PRIMARY KEY REFERENCES lexemes(id) ON DELETE CASCADE,
+        lemma TEXT NOT NULL,pos TEXT NOT NULL,entry_type TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('person','organization','geography')),
+        model TEXT NOT NULL,run_id TEXT NOT NULL)""")
+
+
 PRIVATE_PREFIX = "_rx_"
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS source_media(id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -449,7 +459,10 @@ def migrate(db):
                 book_references = install_book_refs(db)
                 db.execute("INSERT OR IGNORE INTO _rx_versions VALUES(4,?)", (now(),))
                 db.execute("INSERT INTO _rx_versions VALUES(5,?)", (now(),))
-            install_reference_review(db)
+            if not db.execute("SELECT 1 FROM _rx_versions WHERE version=6").fetchone():
+                install_reference_review(db)
+                db.execute("INSERT INTO _rx_versions VALUES(6,?)", (now(),))
+            install_names(db)
             db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
             if db.execute("PRAGMA foreign_key_check").fetchall():
                 raise ValueError("Migration introduced foreign key violations")
@@ -617,7 +630,10 @@ def migrate(db):
         book_references = install_book_refs(db)
         db.execute("INSERT OR IGNORE INTO _rx_versions VALUES(4,?)", (now(),))
         db.execute("INSERT INTO _rx_versions VALUES(5,?)", (now(),))
-        install_reference_review(db)
+        if not db.execute("SELECT 1 FROM _rx_versions WHERE version=6").fetchone():
+            install_reference_review(db)
+            db.execute("INSERT INTO _rx_versions VALUES(6,?)", (now(),))
+        install_names(db)
         db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
         if db.execute("PRAGMA foreign_key_check").fetchall():
             raise ValueError("Migration introduced foreign key violations")

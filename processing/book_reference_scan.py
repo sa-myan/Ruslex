@@ -83,7 +83,7 @@ def _unconfirmed_entries(db):
         WHERE l.human_status!='hidden'
           AND EXISTS (SELECT 1 FROM lexeme_book_refs r WHERE r.lexeme_id=l.id)
           AND NOT EXISTS (SELECT 1 FROM lexeme_book_occurrences o WHERE o.lexeme_id=l.id)
-    """)}
+    """)} - book_refs.set_aside(db)
 
 
 def _scan(db, *, targets=None, books=None, confirmed=(), extended=False):

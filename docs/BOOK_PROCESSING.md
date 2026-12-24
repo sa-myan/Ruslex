@@ -849,3 +849,80 @@ entry while preserving the main audit, use the following commands.
 
 The list pass has separate checkpoints in `/work/NAME/context-meaning-lists/`.
 Omitting `--review-lists` selects the ordinary audit, including for apply.
+
+## Lexical identity and rejection audit
+
+Deploy core version 7 before using this audit. Use the name of your earlier
+context-meanings workspace in place of `gaps_v1`. Current saved decisions are
+read as background. The new checks are separate and leave old results intact.
+A different original name works too. With no context manifest the identity audit
+runs without those proposals. Check the predicted workload before calling Astra.
+
+```bash
+./process.sh identity-audit status gaps_v1 --scope rejects
+./process.sh identity-audit status gaps_v1 --scope geography
+./process.sh identity-audit status gaps_v1
+ASTRA=openai/gpt-6.3-astra
+./process.sh identity-audit run gaps_v1 --scope rejects --model "$ASTRA" --workers 2
+./process.sh identity-audit plan gaps_v1 --scope rejects
+./process.sh identity-audit run gaps_v1 --scope geography --model "$ASTRA" --workers 2
+./process.sh identity-audit plan gaps_v1 --scope geography
+./process.sh identity-audit run gaps_v1 --model "$ASTRA" --workers 2
+./process.sh identity-audit plan gaps_v1
+```
+
+- `rejects` checks manual OCR exclusions from the web and CLI, recoverable
+  vocabulary and sense deletions (including previously hidden entries), and
+  rejected textbook references. Astra sees relevant excerpts and comparable
+  admissions where available. Private editor notes and reviewer IDs stay local.
+  Look for `reconsider`. Use `--details` to include upheld items and source text.
+  Unmatched cases stay at `no_context`. This scope cannot write any decisions.
+  It excludes unrelated queues such as paronyms and relationship suggestions.
+- `geography` checks likely place entries, including ones with existing meanings,
+  and missing geographical nouns from prior automated exclusions. Explicit
+  admission adds a new entry with an AI-labelled meaning and a checked occurrence.
+  The original OCR exclusion stays in history. No previous human deletion is
+  undone. A place can retain an earlier page veto even after classification.
+- The default `entries` includes the same geographical checks, unresolved names,
+  gaps, competing lemmas, questionable grammatical identities and selected
+  earlier glosses. Unchanged place results are reused. For new OCR imports
+  the first-pass classifier now separates people and pure organization labels,
+  admits supported geographical nouns and distinguishes modern деньги from
+  the coin деньга. Old saved batches keep their original decisions.
+- An audit can inspect up to 16 raw excerpts per case, using stored and generated
+  forms. Name-only separation requires full coverage. Cases with a human conflict,
+  uncertain identity, or a competing POS can have no permitted actions. An
+  alternative reference requires an existing target, an exact headword in
+  context and an active meaning. Applying it preserves the original entry.
+  The audit never merges entries or rewrites an existing definition or POS.
+- `run` uses the specified Astra model, without fallback. Add `--max-items 5`
+  to sample, then repeat without the limit. Reports and original quotations
+  are private. `status` gives counts. `plan` shows decisions and proposed actions.
+  A changed case requires a fresh check. Use the same audit name and model to
+  resume. Stop other writers and finish import promotion before applying.
+
+To inspect one case, substitute a case from your plan. Apply only after
+checking its exact book, printed page, quote, meaning and actions. Several
+`--case` arguments can share one transaction and backup.
+
+```bash
+./process.sh identity-audit plan gaps_v1 --case entry-4826 --details
+./process.sh identity-audit apply gaps_v1 --case entry-4826 --confirm
+```
+
+For a batch of label changes alone, inspect the complete plan in the same
+scope, then pass its nonempty `labels_token` to `apply`. This excludes every
+case that would also add a word, definition or reference. A changed batch
+invalidates the token. Clearing a label leaves any separately accepted content
+in place. The following commands illustrate these independent operations.
+
+```bash
+./process.sh identity-audit apply gaps_v1 --labels-token "$REVIEWED_TOKEN" --confirm
+./process.sh identity-audit clear gaps_v1 --case entry-1163 --confirm
+```
+
+Keep the separate `context-meanings` plan selective. Check `--compact` again
+after corrections, then use repeated `--entry-id` for reviewed proposals.
+Avoid applying disputed old meanings. Review the separate list-only plan for
+vocabulary such as ботинок. Finally run `./process.sh book-reconcile` and
+`./process.sh book-references` to inspect remaining coverage.

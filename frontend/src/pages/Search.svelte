@@ -46,6 +46,7 @@
     initialBookMatch === 'all' || initialBookMatch === 'one' ? initialBookMatch : 'any',
   );
   let bookBasis = $state(initial.get("book_basis") === "verified" ? "verified" : "recorded");
+  let identity = $state(initial.get('identity') ?? '');
   let referenceStatus = $state<ReferenceStatus>(
     initialReferenceStatus === 'confirmed' || initialReferenceStatus === 'unconfirmed' ||
       initialReferenceStatus === 'pending' || initialReferenceStatus === 'no_hits' ||
@@ -161,6 +162,7 @@
     for (const id of excludedBooks) params.append('exclude_book_id', id);
     if (bookBasis === 'verified') params.set('book_basis', bookBasis);
     if (excludedBooks.length && excludePending) params.set('exclude_pending', '1');
+    if (identity) params.set('identity', identity);
     if (referenceStatus) params.set('reference_status', referenceStatus);
     if (includedBooks.length > 1 && bookMatch !== 'any') params.set('book_match', bookMatch);
     if (pageRangeActive && pageBookId) params.set('page_book_id', pageBookId);
@@ -275,9 +277,20 @@
       advanced = !advanced;
     }}
   >
-    {advanced ? '▾' : '▸'} Filters: book, page, tags, grammar
+    {advanced ? '▾' : '▸'} Filters: book, page, names, tags, grammar
   </button>
   {#if advanced}
+    <label class="field mt-3">
+      <span>Names and vocabulary</span>
+      <select bind:value={identity} onchange={schedule}>
+        <option value="">Vocabulary including places</option>
+        <option value="geography">Geographical names</option>
+        <option value="aside">All names set aside</option>
+        <option value="person">People</option>
+        <option value="organization">Organization names only</option>
+        <option value="all">All entries including names set aside</option>
+      </select>
+    </label>
     <fieldset aria-labelledby="book-filter-label" class="min-w-0 border-t border-base-300 pt-3">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
         <h3 id="book-filter-label" class="text-sm font-semibold">Books</h3>
@@ -468,6 +481,7 @@
         >
         {#if word.entry_type === 'abbreviation'}<span class="badge badge-outline">Abbreviation</span
           >{/if}
+        {#if word.identity_kind}<span class="badge badge-outline">{word.identity_kind === 'geography' ? 'Place' : word.identity_kind === 'person' ? 'Person' : 'Organization'}</span>{/if}
         {#if word.aspect}<span class="badge badge-outline">{word.aspect}</span>{/if}
         {#if $reviewMode}<span class="badge badge-warning">{word.human_status}</span>{/if}
       </div>

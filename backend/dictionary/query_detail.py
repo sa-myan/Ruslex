@@ -19,7 +19,7 @@ from .models import (
     Relation,
     Sense,
 )
-from .query_helpers import LEXICON, legacy_rows, one, tags_for_senses
+from .query_helpers import display_name, name_kinds, LEXICON, legacy_rows, one, tags_for_senses
 from .pronunciation import pronunciations_for, display_lemma, sense_ids_for
 from .abbreviation_display import display as display_abbreviation
 from .inflections import for_entry as inflected_forms
@@ -412,12 +412,14 @@ def detail(word_id: int, *, private_notes: bool = False) -> dict:
         .order_by("id")
         .values("id", "lexeme_id", "label", "url")
     )
+    kind = name_kinds().get(entry.id)
     return {
         "id": entry.id,
         "lemma": entry.lemma,
-        "stressed_lemma": display_abbreviation(
+        "identity_kind": kind,
+        "stressed_lemma": display_name(display_abbreviation(
             entry.lemma, entry.entry_type, display_lemma(entry.lemma, readings)
-        ),
+        ), kind),
         "pronunciations": readings,
         "word_forms": (
             inflected_forms(word_id)

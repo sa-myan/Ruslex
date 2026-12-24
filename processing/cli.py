@@ -173,6 +173,17 @@ def main(argv=None):
     finish_refs.add_argument("--confirm", action="store_true", required=True)
     refs.add_argument("--scan", action="store_true",
                       help="Find explicit bilingual glossary references in saved OCR")
+    identity = commands.add_parser("identity-audit", help="Review lexical identities and manual exclusions")
+    identity.add_argument("action", choices=("plan","status","run","apply","clear"))
+    add_workspace(identity)
+    identity.add_argument("--scope", choices=("entries","geography","rejects"), default="entries")
+    identity.add_argument("--case", action="append", default=[])
+    identity.add_argument("--labels-token", help="Approve exactly the label-only changes from plan")
+    identity.add_argument("--model")
+    identity.add_argument("--workers", type=int, choices=(1,2,3), default=1)
+    identity.add_argument("--max-items", type=int)
+    identity.add_argument("--details", action="store_true")
+    identity.add_argument("--confirm", action="store_true")
     meanings = commands.add_parser("context-meanings", help="Recover missing English meanings from textbook passages")
     meanings.add_argument("action", choices=("plan","status","run","apply"))
     add_workspace(meanings)
@@ -787,6 +798,15 @@ def main(argv=None):
                 from .book_references import recover
 
                 result = recover(LIVE_DB, WORK_ROOT, BACKUP_ROOT, confirmed=args.confirm)
+        elif args.command == "identity-audit":
+            from . import identity_audit
+            result = identity_audit.execute(
+                LIVE_DB, workspace_dir(args.name), BACKUP_ROOT,
+                action=args.action, scope=args.scope, selected=args.case, model=args.model,
+                labels_token=args.labels_token,
+                workers=args.workers, max_items=args.max_items, details=args.details,
+                confirmed=args.confirm,
+            )
         elif args.command == "context-meanings":
             from . import context_meanings
             result = context_meanings.execute(

@@ -13,10 +13,11 @@ from .catalog import PARTS_OF_SPEECH, STATUSES
 from .models import Lexeme, Sense
 from .pronunciation import pronunciations_for, display_lemma
 from .abbreviation_display import display as display_abbreviation
-from .inflections import ids_matching as form_ids_matching, known_lemmas
+from .inflections import ids_matching as form_ids_matching, known_lemmas, geographical_lemmas
 from lexicon_core.russian_text import plain
 from .query_helpers import (
     LEXICON,
+    display_name, name_kinds,
     _page_counts,
     book_reference_table,
     book_provenance_table,
@@ -57,6 +58,7 @@ def summaries(words: list, matching: dict | None = None) -> list[dict]:
     tags_by_sense = tags_for_senses(sense_ids)
     counts = _page_counts(word_ids)
     readings = pronunciations_for(word_ids)
+    names = name_kinds()
     results = []
 
     for entry in words:
@@ -77,11 +79,12 @@ def summaries(words: list, matching: dict | None = None) -> list[dict]:
             {
                 "id": entry.id,
                 "lemma": entry.lemma,
-                "stressed_lemma": display_abbreviation(
+                "identity_kind": names.get(entry.id),
+                "stressed_lemma": display_name(display_abbreviation(
                     entry.lemma,
                     entry.entry_type,
                     display_lemma(entry.lemma, readings.get(entry.id, [])),
-                ),
+                ), names.get(entry.id)),
                 "pos": entry.pos,
                 "entry_type": entry.entry_type,
                 "aspect": entry.aspect,
@@ -125,6 +128,14 @@ def _search_queryset(params, allow_review: bool):
         queryset = queryset.exclude(human_status="hidden")
     elif status != "all":
         queryset = queryset.filter(human_status=status)
+
+    identity = params.get("identity") or "vocabulary"
+    if identity not in {"vocabulary", "person", "organization", "geography", "aside", "all"}:
+        raise ValueError("Unknown name filter")
+    if identity != "all":
+        kinds = {"person", "organization"} if identity in {"vocabulary", "aside"} else {identity}
+        ids = [wid for wid, label in name_kinds().items() if label in kinds]
+        queryset = (queryset.exclude if identity == "vocabulary" else queryset.filter)(id__in=ids)
 
     pos = params.get("pos")
     kind = params.get("entry_type")
@@ -308,10 +319,12 @@ def _rank_words(words: list, query: str, english: bool, surface: str) -> list:
         else set()
     )
     analyses = known_lemmas(surface) if not english and words else ()
+    places = geographical_lemmas(surface) if not english and words else ()
+    names = name_kinds() if places else {}
     ranked = []
     for entry in words:
         tier = score(entry.lemma, matching_senses[entry.id], query, english=english)
-        if entry.id in exact_forms or (
+        if entry.id in exact_forms or (names.get(entry.id) == "geography" and folded(entry.lemma) in places) or (
             analyses
             and entry.entry_type == "word"
             and (folded(entry.lemma), entry.pos) in analyses

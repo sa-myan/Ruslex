@@ -197,6 +197,7 @@
       </h2>
       <div class="flex flex-wrap gap-2 mt-3">
         <span class="badge badge-neutral">{entry.lexical_category ?? partLabel(entry.pos)}</span>
+        {#if entry.identity_kind}<span class="badge badge-outline">{entry.identity_kind === 'geography' ? 'Place' : entry.identity_kind === 'person' ? 'Person' : 'Organization'}</span>{/if}
         {#if entry.aspect}<span class="badge badge-outline">{entry.aspect}</span>{/if}
         {#if entry.animacy}<span class="badge badge-outline">{entry.animacy}</span>{/if}
         {#if $reviewMode}<span class="badge badge-warning">{entry.human_status}</span>{/if}

@@ -21,6 +21,23 @@ def legacy_rows(sql: str, args=()) -> list[dict]:
         return [dict(zip(names, values)) for values in cursor.fetchall()]
 
 
+def name_kinds():
+    if not legacy_rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lexeme_names'"):
+        return {}
+    # A renamed entry or a newly defined common word must not stay hidden.
+    return {row["id"]: row["kind"] for row in legacy_rows("""
+        SELECT l.id,n.kind FROM lexeme_names n JOIN lexemes l ON l.id=n.lexeme_id
+        AND (l.lemma,l.pos,l.entry_type)=(n.lemma,n.pos,n.entry_type)
+        WHERE n.kind='geography' OR (l.human_status!='kept' AND l.notes=''
+          AND NOT EXISTS(SELECT 1 FROM senses WHERE lexeme_id=l.id)
+          AND NOT EXISTS(SELECT 1 FROM lexeme_book_occurrences WHERE lexeme_id=l.id))
+    """)}
+
+
+def display_name(text, kind):
+    return text[:1].upper() + text[1:] if kind and text else text
+
+
 def one(sql: str, args=()) -> dict:
     return legacy_rows(sql, args)[0]
 
