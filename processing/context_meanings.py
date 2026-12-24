@@ -326,7 +326,7 @@ def _model(model):
         r"openai/[a-zA-Z0-9._-]+[._-]astra(?:[._-][a-zA-Z0-9._-]+)?", model, re.I
     ):
         raise ValueError(
-            "Specify an exact openai/...-astra model from ./process.sh models openai"
+            "Specify an exact openai/...-astra model from ./process.sh models"
         )
     return model
 

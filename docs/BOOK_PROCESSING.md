@@ -757,7 +757,7 @@ no repeat import, promotion, or quality audit.
 ~~~sh
 ./process.sh context-meanings plan gaps_v1
 ./process.sh context-meanings plan gaps_v1 --entry-id 1505 --details
-./process.sh models openai | grep -i astra
+./process.sh models | grep -i astra
 ~~~
 
 The offline plan includes proposals, quotes, page numbers, and separate
