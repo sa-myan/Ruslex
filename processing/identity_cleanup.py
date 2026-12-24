@@ -88,6 +88,7 @@ def _structural(db, ids, excluded, morph):
             yield wid, dict(role="participle", target=parents[wid])
         elif (
             wid in components
+            and not (pos == "OTHER" and lemma in lexical.OPTIONS)
             and not db.execute(
                 "SELECT 1 FROM lexeme_book_refs WHERE lexeme_id=? AND kind='import'",
                 (wid,),
@@ -131,6 +132,51 @@ def apply_screen(db, bid, changes):
         _group(db, wid, change, f"book:{bid}")
 
 
+class _Held(Exception):
+    """A saved interpretation cannot safely be used in this plan."""
+
+
+def _reading_target(db, lemma, pos, gloss, passage):
+    dst = _identity(db, lemma, pos)
+    if dst is False:
+        raise _Held(f"{pos}: protected or incompatible target")
+    if dst is None:
+        return None, "add_meaning"
+    label = f"{pos} entry-{dst}"
+    if (
+        dst in cm.removed_sense_ids(db)
+        or db.execute(
+            "SELECT 1 FROM lexical_links WHERE source_id=?", (dst,)
+        ).fetchone()
+    ):
+        raise _Held(f"{label}: removed sense or grouped target")
+    if _fresh(db, dst) and audit._can_link(db, dst, passage):
+        return dst, "add_meaning"
+    if not db.execute(
+        """SELECT 1 FROM senses s JOIN lexemes l ON l.id=s.lexeme_id
+        WHERE l.id=? AND s.active=1 AND lower(trim(s.meaning))=?
+        AND NOT EXISTS(SELECT 1 FROM lexeme_names WHERE lexeme_id=l.id)""",
+        (dst, gloss),
+    ).fetchone():
+        raise _Held(f"{label}: no exact active gloss or protected target")
+    # Never republish a vetoed passage. A confirmed book association with an
+    # exact active gloss needs only a link from the old OTHER entry.
+    if db.execute(
+        """SELECT 1 FROM lexeme_book_occurrences o JOIN pages p ON p.id=o.page_id
+           WHERE o.lexeme_id=? AND p.book_id=?""",
+        (dst, passage["book_id"]),
+    ).fetchone():
+        return dst, "reuse"
+    if not audit._can_link(db, dst, passage):
+        raise _Held(f"{label}: prior decision or review on the proposed page")
+    if db.execute(
+        "SELECT 1 FROM lexemes WHERE id=? AND (notes!='' OR human_status='kept')",
+        (dst,),
+    ).fetchone():
+        raise _Held(f"{label}: curated target")
+    return dst, "add_reference"
+
+
 def _grammatical(db, item, value):
     """Use narrow syntactic witnesses. Never retype a polyfunctional headword."""
     word = item["entry"]
@@ -163,30 +209,14 @@ def _grammatical(db, item, value):
         elif lemma == "сколько" and gloss == "how much" and "сколько стоит" in q:
             pos = "NUMR"
         else:
-            return []
+            raise _Held(f"No verified grammatical pattern for {gloss}")
         p = item["passages"][s["passage"]]
-        dst = _identity(db, lemma, pos)
-        if dst is False or p["surface"] != lemma or s["membership"] != "present":
-            return []
-        existing = False
-        if dst:
-            if dst in cm.removed_sense_ids(db) or not audit._can_link(db, dst, p):
-                return []
-            if not _fresh(db, dst):
-                existing = bool(
-                    db.execute(
-                        """SELECT 1 FROM senses s JOIN lexemes l ON l.id=s.lexeme_id
-                    WHERE l.id=? AND s.active=1 AND lower(trim(s.meaning))=?
-                    AND l.notes='' AND l.human_status!='kept'
-                    AND NOT EXISTS(SELECT 1 FROM lexeme_names WHERE lexeme_id=l.id)""",
-                        (dst, gloss),
-                    ).fetchone()
-                )
-                if not existing:
-                    return []
+        if p["surface"] != lemma or s["membership"] != "present":
+            raise _Held(f"{pos}: missing exact membership witness")
+        dst, mode = _reading_target(db, lemma, pos, gloss, p)
         if any(parts[0] == pos for parts in results):
-            return []
-        results.append((pos, dst, s, existing))
+            raise _Held(f"{pos}: competing readings")
+        results.append((pos, dst, s, mode))
     return results
 
 
@@ -254,7 +284,8 @@ def _plan(db, root):
     removed = cm.removed_sense_ids(db)
     jobs = {}
     skipped = Counter()
-    blocked = set()
+    blocked = {}
+    context_holds = {}
     for manual, scope in ((True, "rejects"), (False, "entries")):
         folder = root / "identity-audit" / scope
         model = _model(folder)
@@ -269,7 +300,7 @@ def _plan(db, root):
                 if key in saved_keys:
                     skipped["stale_identity"] += 1
                     if not manual and c.get("id"):
-                        blocked.add(c["id"])
+                        blocked[c["id"]] = "stale identity checkpoint"
                 continue
             wid = c.get("id")
             try:
@@ -277,13 +308,13 @@ def _plan(db, root):
             except ValueError:
                 skipped["stale_identity"] += 1
                 if wid:
-                    blocked.add(wid)
+                    blocked[wid] = "invalid identity checkpoint"
                 continue
             kind = r["decision"]
             if r["confidence"] != "high" or kind == "uncertain":
                 skipped["uncertain"] += 1
                 if wid:
-                    blocked.add(wid)
+                    blocked[wid] = "uncertain identity decision"
                 continue
             if manual:
                 if kind == "reconsider" and key.startswith("undo-"):
@@ -310,14 +341,14 @@ def _plan(db, root):
             ):
                 continue
             if kind not in ("ordinary", "component", "participle"):
-                blocked.add(wid)
+                blocked[wid] = "identity decision: " + kind
             if kind == "organization":
                 if c["human_status"] == "unreviewed":
                     jobs[key] = ("organization_review", wid, c, r, model)
                 continue
             if kind == "duplicate" and c["lemma"] == "учения":
                 # A plural training exercise has its own contextual meaning.
-                blocked.discard(wid)
+                blocked.pop(wid, None)
             if kind == "duplicate" and wid not in parents and c["lemma"] != "учения":
                 change = _duplicate(db, c, r, used)
                 if change:
@@ -361,48 +392,77 @@ def _plan(db, root):
                     and lexical.spelling(c["lemma"], russian_text.analyzer())
                     != c["lemma"]
                 ):
-                    blocked.discard(wid)
+                    blocked.pop(wid, None)
                 elif (
                     kind == "wrong_pos"
                     and c["lemma"] in lexical.OPTIONS
                     and c["pos"] == "OTHER"
                 ):
-                    blocked.discard(wid)
+                    blocked.pop(wid, None)
     folder = root / "context-meanings"
     model = _model(folder)
     if model:
         saved_ids = {p.stem.split("-", 1)[0] for p in folder.glob("*.json")}
         for wid, item in cm._candidates(db, ()).items():
             key = f"entry-{wid}"
-            if (
-                key in jobs
-                or wid in used | blocked
-                or words[wid]["lemma"]
-                in lexical.PLANETS | lexical.MIXED | {"ярославль", "деньга"}
-                or not _fresh(db, wid)
-            ):
-                continue
             try:
                 value = cm._read(folder, item, model)
             except ValueError:
-                skipped["stale_context"] += 1
-                continue
-            if not value or not value["senses"]:
-                if not value and str(wid) in saved_ids:
+                value = None
+            if not value:
+                if str(wid) in saved_ids:
                     skipped["stale_context"] += 1
+                    blocked[wid] = "stale context checkpoint"
                 continue
-            if any(
-                s["membership"] == "present"
-                and not audit._can_link(db, wid, item["passages"][s["passage"]])
-                for s in value["senses"]
-            ):
+            if not value["senses"] or key in jobs or wid in used:
                 continue
-            proposal = _context(db, item, value)
-            if proposal:
+            # A positive reading remains evidence of a possible independent word
+            # even if a different target, live veto or stale audit blocks its use.
+            # Never turn that failure into an instruction to hide a component.
+            lemma = words[wid]["lemma"]
+            if lemma in lexical.PLANETS:
+                continue
+            prior = blocked.setdefault(wid, "supported context")
+            try:
+                if prior != "supported context":
+                    raise _Held(prior)
+                if lemma in lexical.MIXED | {"ярославль", "деньга"}:
+                    raise _Held("requires a separate identity decision")
+                if not _fresh(db, wid):
+                    raise _Held("protected source, notes, label or pending review")
+                if any(
+                    s["membership"] == "present"
+                    and not audit._can_link(db, wid, item["passages"][s["passage"]])
+                    for s in value["senses"]
+                ):
+                    raise _Held("prior check or decision on the source page")
+                proposal = _context(db, item, value)
+                if proposal and proposal[0] == "grammar":
+                    if wid in parents:
+                        raise _Held("already used as a canonical target")
+                    for pos, dst, _, _ in proposal[1]:
+                        if dst and f"entry-{dst}" in jobs:
+                            raise _Held(
+                                f"{pos} entry-{dst}: another correction pending"
+                            )
+                if not proposal:
+                    raise _Held("no validated construction or gloss")
                 jobs[key] = (*proposal, item, value, model)
+            except _Held as exc:
+                context_holds[key] = {"lemma": lemma, "reason": str(exc)}
     reserved = {int(k[6:]) for k in jobs if k.startswith("entry-")}
+    grammar_targets = {
+        dst
+        for action, readings, *_ in jobs.values()
+        if action == "grammar"
+        for _, dst, _, _ in readings
+        if dst
+    }
     for wid, change in _structural(
-        db, words, removed | reserved | parents | blocked, russian_text.analyzer()
+        db,
+        words,
+        removed | reserved | parents | set(blocked) | grammar_targets,
+        russian_text.analyzer(),
     ):
         if change["target"] not in reserved:
             jobs[f"entry-{wid}"] = (change["role"], change, words[wid], {}, None)
@@ -418,7 +478,13 @@ def _plan(db, root):
         jobs[f"entry-{wid}"] = ("reopen_organization", wid, words[wid], {}, None)
     # A confirmed entry/book pair needs only one witness. Do not alter a
     # target that also has another pending identity correction in this plan.
-    pairs = set()
+    pairs = {
+        (dst, c["passages"][sense["passage"]]["book_id"])
+        for action, readings, c, *_ in jobs.values()
+        if action == "grammar"
+        for _, dst, sense, _ in readings
+        if dst
+    }
     for key, (action, data, c, r, model) in list(jobs.items()):
         if action == "alternative_reference":
             pair = (r["target_id"], r["book_id"])
@@ -441,9 +507,14 @@ def _plan(db, root):
             "spelling",
             "grammar",
         ):
+            if jobs[key][0] == "grammar":
+                context_holds[key] = {
+                    "lemma": words[dst]["lemma"],
+                    "reason": "conflicting lexical group",
+                }
             del jobs[key]
             skipped["conflicting_group"] += 1
-    return jobs, skipped
+    return jobs, skipped, context_holds
 
 
 def _describe(k, job, details):
@@ -464,6 +535,10 @@ def _describe(k, job, details):
         )
     if action in ("person", "geography", "place_reference"):
         result.update(changes=data, meaning=r.get("meaning"))
+    if action == "grammar":
+        result["targets"] = [
+            dict(pos=pos, id=dst, action=mode) for pos, dst, _, mode in data
+        ]
     if action in ("grammar", "meaning"):
         result["readings"] = (
             [(pos, s["meaning"]) for pos, _, s, _ in data]
@@ -509,9 +584,11 @@ def _apply(db, name, jobs):
             meanings.append((c, r, model))
         elif action == "grammar":
             word = c["entry"]
-            for pos, dst, sense, existing in data:
-                if existing:
+            for pos, dst, sense, mode in data:
+                if mode in ("reuse", "add_reference"):
                     lexical.link(db, word["id"], dst, "grammar", name)
+                    if mode == "reuse":
+                        continue
                     ref = dict(
                         decision="ordinary",
                         quote=sense["quote"],
@@ -575,7 +652,7 @@ def execute(
             }
             skipped = {}
         else:
-            jobs, skipped = _plan(db, root)
+            jobs, skipped, context_holds = _plan(db, root)
         if selected:
             missing = set(selected) - jobs.keys()
             if missing:
@@ -593,6 +670,7 @@ def execute(
             report = dict(
                 actions=dict(Counter(v[0] for v in jobs.values())),
                 held=dict(skipped),
+                context_holds=context_holds,
                 ai_calls=0,
                 live_mutation="none",
                 explicit_only=[

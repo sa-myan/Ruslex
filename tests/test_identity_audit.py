@@ -356,7 +356,7 @@ class IdentityTests(unittest.TestCase):
                 ).fetchone()
             )
 
-    def test_grammar_checkpoint_reuse(self):
+    def _grammar_checkpoint(self, *, derived=False):
         from processing import context_meanings
 
         with write_database(self.path) as db:
@@ -366,6 +366,18 @@ class IdentityTests(unittest.TestCase):
             (5,1,5,5,'Я узнал, что попугаи живут 200 лет.','test');
             INSERT INTO lexeme_book_refs VALUES(5,4,'что','import'),(5,5,'что','import');"""
             )
+
+            if derived:
+                db.executescript("""
+                DELETE FROM lexeme_book_refs WHERE lexeme_id=5;
+                INSERT INTO lexeme_book_refs VALUES(5,1,'что','derived');
+                INSERT INTO lexemes(id,lemma,pos,entry_type) VALUES(6,'что делать','OTHER','expression');
+                INSERT INTO expression_components(expression_id,word_id,position,surface)
+                    VALUES(6,5,1,'что');
+                INSERT INTO lexemes(id,lemma,pos) VALUES(7,'что','NPRO');
+                INSERT INTO senses(lexeme_id,meaning) VALUES(7,'what');
+                INSERT INTO lexeme_pages VALUES(7,4,'что','Спросите, что они будут делать завтра.',1);
+                """)
 
         def respond(prompt, *args):
             payload = json.loads(prompt.split("INPUT:\n")[-1])
@@ -394,6 +406,59 @@ class IdentityTests(unittest.TestCase):
             model=MODEL,
             provider=respond,
         )
+
+    def test_existing_grammar_target_does_not_suppress_other_reading(self):
+        self._grammar_checkpoint(derived=True)
+        with write_database(self.path) as db:
+            db.execute(
+                "UPDATE lexemes SET human_status='kept', notes='preserve' WHERE id=7"
+            )
+        plan = self.cleanup()
+        self.assertEqual(plan["actions"], {"grammar": 1})
+        targets = {t["pos"]: t["action"] for t in plan["proposals"][0]["targets"]}
+        self.assertEqual(targets, {"NPRO": "reuse", "CONJ": "add_meaning"})
+        self.cleanup("apply", confirmed=True, token=plan["automatic_token"])
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT notes,human_status FROM lexemes WHERE id=7"
+                ).fetchone(),
+                ("preserve", "kept"),
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM lexeme_book_checks WHERE lexeme_id=7"
+                ).fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM lexeme_book_occurrences WHERE lexeme_id=7"
+                ).fetchone()[0],
+                1,
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM lexical_links WHERE source_id=5 AND role='grammar'"
+                ).fetchone()[0],
+                2,
+            )
+
+    def test_blocked_grammar_never_falls_back_to_component(self):
+        from processing import identity_cleanup
+
+        self._grammar_checkpoint(derived=True)
+        with write_database(self.path) as db:
+            db.execute("UPDATE senses SET meaning='why' WHERE lexeme_id=7")
+            self.assertNotIn(5, identity_cleanup.book_screen(db, 1))
+        plan = self.cleanup()
+        self.assertFalse(plan["actions"])
+        self.assertIn("NPRO entry-7", plan["context_holds"]["entry-5"]["reason"])
+        with self.assertRaises(ValueError):
+            self.cleanup("apply", confirmed=True, selected=["entry-5"])
+
+    def test_grammar_checkpoint_reuse(self):
+        self._grammar_checkpoint()
         plan = self.cleanup()
         self.assertEqual(plan["actions"], {"grammar": 1})
         self.cleanup("apply", confirmed=True, token=plan["automatic_token"])

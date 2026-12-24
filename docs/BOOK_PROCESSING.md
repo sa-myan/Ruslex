@@ -940,6 +940,15 @@ start with
 ./process.sh identity-cleanup plan gaps_v1
 ```
 
+The plan lists supported readings that cannot safely be applied under
+`context_holds`, with the reason for each hold. A supported reading cannot
+fall back to dependent component grouping if its grammatical correction is
+blocked. Grammar proposals list each target. `reuse` links an existing entry
+with a matching active meaning and confirmed book association without adding
+another page. `add_reference` proposes a witness for a matching sense.
+`add_meaning` adds a sense, creating its target if necessary. An unresolved
+reading holds the whole grammatical split for review.
+
 The automatic token covers the exact proposed non-manual batch. Inspect the
 grouped IDs and proposed changes. For the reasons and OCR excerpts for one
 proposal, use its case key from this plan. For example, if entry-1505 is listed,
