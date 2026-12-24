@@ -144,6 +144,13 @@ def main(argv=None):
     upgrade.add_argument("--confirm", action="store_true")
     refs = commands.add_parser("book-references", help="Recover book provenance from promoted workspaces, without AI")
     refs.add_argument("--confirm", action="store_true")
+    ref_review = commands.add_parser("book-reference-review", help="Review only unresolved book membership")
+    ref_review.add_argument("action", choices=("run","plan","status","apply"))
+    ref_review.add_argument("name")
+    ref_review.add_argument("--model", default="openai/gpt-6.2-sol")
+    ref_review.add_argument("--workers", type=int, choices=(1,2,3), default=1)
+    ref_review.add_argument("--max-items", type=int)
+    ref_review.add_argument("--confirm", action="store_true")
     media = commands.add_parser(
         "source-media", help="Attach local OCR images and original PDF"
     )
@@ -707,6 +714,15 @@ def main(argv=None):
             from .book_references import recover
 
             result = recover(LIVE_DB, WORK_ROOT, BACKUP_ROOT, confirmed=args.confirm)
+        elif args.command == "book-reference-review":
+            from . import book_membership
+            work = workspace_dir(args.name) / "book-membership"
+            if args.action == "run":
+                result = book_membership.run(LIVE_DB, work, model=args.model, workers=args.workers, max_items=args.max_items)
+            elif args.action in ("plan", "status"):
+                result = book_membership.plan(LIVE_DB, work)
+            else:
+                result = book_membership.apply(LIVE_DB, work, BACKUP_ROOT, confirmed=args.confirm)
         elif args.command == "source-media":
             from .source_media import attach
 

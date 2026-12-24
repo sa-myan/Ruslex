@@ -112,7 +112,7 @@
         <strong class="block">{page.title}</strong>
         <small>PDF {page.pdf_page} · printed {page.printed_page}</small>
 
-        <small class="block opacity-50">{page.occurrence_count ? `${page.occurrence_count} evidence excerpts` : page.derived_only ? "Derived from book vocabulary" : "Import reference · no verified excerpt"}</small>
+        <small class="block opacity-50">{page.occurrence_count ? `${page.occurrence_count} evidence excerpts` : "Confirmed occurrence · no saved contextual excerpt"}</small>
       </button>
     {/each}
     {#if pages && pages.pages > 1}

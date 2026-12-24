@@ -596,24 +596,41 @@ def check_book_filters(anonymous, connections) -> None:
               {first["items"][0]["id"], second["items"][0]["id"]} == {only_b, bc},
               "Book filtering precedes counting and pagination")
 
-        # A rejected excerpt must no longer be the sole representation of
-        # book membership. Preserve its import reference and distinguish it
-        # from real contextual evidence in both entry and reference APIs.
+        # Raw provenance must not be published after an excerpt is removed.
         with connections["lexicon"].cursor() as cur:
             cur.execute("DELETE FROM lexeme_pages WHERE lexeme_id=%s", [only_a])
-        check_matches("Exclude every book retains only genuinely unassociated entries",
-                      {unlinked}, exclude_book_id=books)
-        check_matches("An import reference survives loss of all validated evidence",
+        check_matches("Exclusion retains entries without confirmed occurrences",
+                      {only_a, unlinked}, exclude_book_id=books)
+        check_matches("Raw provenance is not a confirmed book occurrence",
+                      {ab}, include_book_id=a)
+        detail = anonymous.get(f"/api/lexemes/{only_a}").json()
+        check(detail["source_page_count"] == 0 and detail["reference_page_count"] == 0,
+              "Entry detail does not expose unconfirmed provenance")
+        # Independently establish a valid source witness without inventing a
+        # contextual example, using a synthetic glossary entry.
+        from lexicon_core import book_refs
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("SELECT id,lemma,pos,entry_type FROM lexemes WHERE id=%s", [only_a])
+            word = dict(zip(("id","lemma","pos","entry_type"),cur.fetchone()))
+            witness = word["lemma"] + " — fixture"
+            page = pages[(a,10)]
+            cur.execute("UPDATE pages SET markdown=%s WHERE id=%s",[witness,page])
+            item = {"word":word,"meanings":[],"page":witness,
+                    "link":{"lexeme_id":only_a,"page_id":page,"surface":word["lemma"]}}
+            row = book_refs.check_row(item,{"decision":"present","confidence":"high",
+                       "excerpt":witness,"reason":"Synthetic glossary witness"},"fixture")
+            cur.execute("INSERT INTO lexeme_book_checks VALUES("+",".join(["%s"]*13)+")",row)
+        check_matches("A confirmed membership witness restores book filtering",
                       {only_a, ab}, include_book_id=a)
-        check_matches("Verified-only comparison does not treat import provenance as evidence",
+        check_matches("Contextual-only filtering excludes a glossary witness",
                       {ab}, include_book_id=a, book_basis="verified")
         detail = anonymous.get(f"/api/lexemes/{only_a}").json()
         check(detail["source_page_count"] == 0 and detail["reference_page_count"] == 1
               and detail["book_references"][0]["book_id"] == a,
-              "Entry detail exposes recovered book association without mislabelling evidence")
+              "Entry detail exposes confirmed membership without mislabelling evidence")
         pages_data = anonymous.get(f"/api/lexemes/{only_a}/reference-pages").json()
         check(pages_data["total"] == 1 and pages_data["items"][0]["occurrence_count"] == 0,
-              "Reference page remains browsable even without a validated excerpt")
+              "A confirmed reference is browsable without a contextual example")
 
         for filters in (
             {"book_basis": "invalid"},

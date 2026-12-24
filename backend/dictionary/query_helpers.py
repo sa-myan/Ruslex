@@ -70,11 +70,11 @@ def tags_for_senses(sense_ids: list[int]) -> dict[int, list[dict]]:
 
 
 def book_reference_table() -> str:
-    from lexicon_core.book_refs import table
+    from lexicon_core.book_refs import occurrence_table
 
     conn = connections[LEXICON]
     conn.ensure_connection()
-    return table(conn.connection)
+    return occurrence_table(conn.connection)
 
 
 def _page_counts(word_ids: list[int]) -> dict[int, int]:

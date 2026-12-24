@@ -35,6 +35,7 @@ def _collect(db, work_root):
         )
     }
     refs = set()
+    priors = set()
     sources = []
     for work in sorted(work_root.iterdir()):
         promotion, candidate, settings = (
@@ -86,6 +87,12 @@ def _collect(db, work_root):
                         accepted.add(key)
                     else:
                         skipped.add(key)
+            if book_refs.has_table(old, "_rx_evidence"):
+                for wid, pid, surface, fingerprint, decision, reason, model in old.execute(
+                    "SELECT lexeme_id,page_id,surface,fingerprint,decision,reason,model FROM _rx_evidence"
+                ):
+                    if (wid, pid, surface, "import") in accepted:
+                        priors.add(book_refs.prior_row((wid,pid,surface), fingerprint, decision, reason, model))
         refs.update(accepted)
         sources.append(
             {
@@ -96,7 +103,8 @@ def _collect(db, work_root):
                 "identity_or_page_conflicts_skipped": len(skipped),
             }
         )
-    return refs - existing, sources
+    existing_priors = set(map(tuple, db.execute("SELECT * FROM lexeme_book_prior")))
+    return refs - existing, priors - existing_priors, sources
 
 
 def _coverage(db, root):
@@ -106,7 +114,7 @@ def _coverage(db, root):
         associated = dict(
             db.execute(
                 """SELECT DISTINCT l.id,l.lemma || '/' || l.pos
-            FROM lexemes l JOIN lexeme_book_refs r ON r.lexeme_id=l.id JOIN pages p ON p.id=r.page_id
+            FROM lexemes l JOIN lexeme_book_occurrences r ON r.lexeme_id=l.id JOIN pages p ON p.id=r.page_id
             WHERE p.book_id=? AND l.entry_type='word' AND l.human_status!='hidden'""",
                 params,
             )
@@ -166,7 +174,7 @@ def _coverage(db, root):
         book["associated_words_without_family"] = (
             db.execute(
                 """SELECT COUNT(DISTINCT l.id) FROM lexemes l
-                JOIN lexeme_book_refs r ON r.lexeme_id=l.id JOIN pages p ON p.id=r.page_id
+                JOIN lexeme_book_occurrences r ON r.lexeme_id=l.id JOIN pages p ON p.id=r.page_id
                 WHERE p.book_id=? AND l.entry_type='word' AND NOT EXISTS(
                     SELECT 1 FROM family_members m WHERE m.lexeme_id=l.id)""",
                 params,
@@ -177,7 +185,7 @@ def _coverage(db, root):
         book["associated_words_without_reading"] = (
             db.execute(
                 """SELECT COUNT(DISTINCT l.id) FROM lexemes l
-                JOIN lexeme_book_refs r ON r.lexeme_id=l.id JOIN pages p ON p.id=r.page_id
+                JOIN lexeme_book_occurrences r ON r.lexeme_id=l.id JOIN pages p ON p.id=r.page_id
                 WHERE p.book_id=? AND l.entry_type IN ('word','abbreviation') AND NOT EXISTS(
                     SELECT 1 FROM lexeme_pronunciations pr WHERE pr.lexeme_id=l.id
                     AND pr.verification IN ('verified','source_backed'))""",
@@ -191,35 +199,44 @@ def _coverage(db, root):
 
 def recover(live: Path, work_root: Path, backups: Path, *, confirmed=False):
     with read_database(live) as db:
-        additions, sources = _collect(db, work_root)
+        additions, priors, sources = _collect(db, work_root)
         before = _coverage(db, work_root)
     result = {
         "workspaces": sources,
+        "additional_private_provenance_records": len(additions),
         "additional_import_references": len(additions),
+        "additional_historical_decisions": len(priors),
         "coverage": before,
         "live_mutation": "none",
-        "note": "Unverified or derived references are not textbook evidence; family/reading counts are potential followup, not proof of missed AI calls.",
+        "note": "Raw provenance and historical rejections are private. Only accepted evidence or a validated membership witness is public. Family/reading counts are diagnostic, not proof of missed AI calls.",
     }
     if not confirmed:
         return result
     backup = _backup(live, backups, "book-references")
     with write_database(live) as db:
         db.execute("BEGIN IMMEDIATE")
-        current, sources = _collect(db, work_root)
-        if current != additions:
+        current, current_priors, sources = _collect(db, work_root)
+        if current != additions or current_priors != priors:
             raise RuntimeError(
                 "Book references or source identities changed; run the preview again"
             )
         count = db.executemany(
             "INSERT OR IGNORE INTO lexeme_book_refs VALUES(?,?,?,?)", sorted(current)
         ).rowcount
+        db.executemany("INSERT OR IGNORE INTO lexeme_book_prior VALUES(?,?,?,?,?,?,?,?)", sorted(current_priors))
+        # Recover only exact, high-confidence old saved decisions, never a
+        # rejected excerpt or a bare admission.
+        from .book_membership import reuse
+        reused = reuse(db, work_root)
         derived = book_refs.derived(db)
         _check(db)
         after = _coverage(db, work_root)
     return {
         **result,
         "import_references_added": count,
+        "derived_private_provenance_added": derived,
         "derived_references_added": derived,
+        "confirmed_from_saved_ai_without_new_calls": reused,
         "coverage": after,
         "backup": str(backup),
         "live_mutation": "backup_guarded_additive",

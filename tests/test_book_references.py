@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from lexicon_core import book_refs, repair
-from processing import book_references
+from processing import book_references, book_membership
 from processing.promotion import create_workspace, promote
 
 
@@ -46,8 +46,11 @@ class BookReferenceTests(unittest.TestCase):
             # Recreate the pre-reference schema with a completed evidence audit.
             db.execute("DROP TRIGGER book_ref_evidence")
             db.execute("DROP TRIGGER book_ref_candidate")
+            db.execute("DROP VIEW lexeme_book_occurrences")
+            db.execute("DROP TABLE lexeme_book_checks")
+            db.execute("DROP TABLE lexeme_book_prior")
             db.execute("DROP TABLE lexeme_book_refs")
-            db.execute("DELETE FROM _rx_versions WHERE version=4")
+            db.execute("DELETE FROM _rx_versions WHERE version>=4")
             db.execute(
                 "INSERT INTO _rx_evidence VALUES(2,1,'столе','x','uncertain','not contextual','model')"
             )
@@ -71,7 +74,7 @@ class BookReferenceTests(unittest.TestCase):
                 },
             )
             self.assertEqual(
-                book_refs.report(db)["entries_without_book_association"], 1
+                book_refs.report(db)["entries_without_book_association"], 4
             )
             self.assertEqual(
                 db.execute("SELECT origin FROM content_origins").fetchone()[0], "ai"
@@ -221,3 +224,111 @@ class BookReferenceTests(unittest.TestCase):
                     "SELECT 1 FROM lexeme_book_refs WHERE lexeme_id=3"
                 ).fetchone()
             )
+
+    def test_rejected_homograph_never_published_and_targeted_recovery_resumes(self):
+        with sqlite3.connect(self.live) as db:
+            db.execute("INSERT INTO lexemes(id,lemma,pos,entry_type) VALUES(6,'том','NOUN','word')")
+            db.execute("INSERT INTO senses(id,lexeme_id,meaning) VALUES(2,6,'volume')")
+            db.execute("UPDATE pages SET markdown='Том читает книгу.' WHERE id=2")
+            db.execute("INSERT INTO lexeme_book_refs VALUES(6,2,'том','import')")
+            db.execute("INSERT INTO _rx_evidence VALUES(6,2,'том','x','remove','Only a proper name, not the noun','model')")
+            db.execute("INSERT INTO lexeme_book_refs VALUES(2,1,'столе','import')")
+            db.execute("INSERT INTO lexeme_book_refs VALUES(2,1,'стол','import')")
+            db.execute("INSERT INTO lexeme_book_refs VALUES(1,2,'книгу','import')")
+            db.execute("INSERT INTO lexeme_pages VALUES(1,2,'книгу','Том читает книгу.',1)")
+            book_refs.install_membership(db)
+            self.assertFalse(db.execute("SELECT 1 FROM lexeme_book_occurrences WHERE lexeme_id=6").fetchone())
+            groups, _, _ = book_membership.candidates(db)
+            self.assertNotIn((6,2),groups)
+            self.assertNotIn((1,2),groups)
+            self.assertIn((2,1),groups)
+        calls = []
+        def provider(prompt, model, executable, timeout):
+            payload = json.loads(prompt.split("INPUT:\n",1)[1])
+            calls.extend(e["key"] for e in payload["entries"])
+            return {"results":[{"key":e["key"], "decision":"present","confidence":"high",
+                                "excerpt":"Книга лежит на столе.","reason":"Unambiguous noun."}
+                                for e in payload["entries"]]}
+        work = self.root / "reference-review"
+        first = book_membership.run(self.live,work,model="model",provider=provider)
+        self.assertEqual(first["confirmed_pairs"],2)
+        self.assertEqual(len(calls),2)
+        book_membership.run(self.live,work,model="model",provider=provider)
+        self.assertEqual(len(calls),2)
+        applied = book_membership.apply(self.live,work,self.root/"backups",confirmed=True)
+        self.assertEqual(applied["applied"],{"present":2})
+        with sqlite3.connect(self.live) as db:
+            self.assertEqual(set(db.execute("SELECT lexeme_id,page_id FROM lexeme_book_occurrences")),{(1,1),(1,2),(2,1)})
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM lexeme_pages").fetchone()[0],1)
+            # A changed sense or page invalidates a witness, not the rest of the audit.
+            db.execute("UPDATE senses SET meaning='different meaning' WHERE id=1")
+            self.assertFalse(db.execute("SELECT 1 FROM lexeme_book_occurrences WHERE lexeme_id=1 AND page_id=1").fetchone())
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_exact_glossary_witness_and_historical_veto(self):
+        self.assertEqual(book_refs.exact_proof("том — volume", "том", "том — volume"),"том — volume")
+        for excerpt in ("том","том —","Том — volume","том — book"):
+            with self.assertRaises(ValueError):
+                book_refs.exact_proof("том — volume", "том", excerpt)
+        self.assertTrue(book_refs.prior_blocks("remove","Only the proper name Tom"))
+        self.assertTrue(book_refs.prior_blocks("remove","Not useful"))
+        self.assertFalse(book_refs.prior_blocks("remove","The word appears only in a vocabulary list"))
+
+    def test_reuses_saved_audit_with_no_new_calls(self):
+        from processing import quality
+        with sqlite3.connect(self.live) as db:
+            db.execute("INSERT INTO _rx_evidence_candidates VALUES(2,1,'столе','Книга лежит на столе.',1)")
+            db.row_factory = sqlite3.Row
+            item = next(i for i in quality.inputs(db,"evidence") if i["word"]["id"]==2)
+            fp = repair.fingerprint(item)
+            db.execute("INSERT INTO _rx_evidence VALUES(2,1,'столе',?,'keep','clear noun','model')",(fp,))
+            db.execute("DELETE FROM _rx_evidence_candidates")
+            book_refs.install_membership(db)
+        directory = self.root/"old-audit"/"quality"
+        directory.mkdir(parents=True)
+        (directory/f"{item['key']}-{fp}.json").write_text(json.dumps({
+            "kind":"evidence","input":{k:v for k,v in item.items() if k!="page"},
+            "fingerprint":fp,"model":"model","result":{"decision":"keep","confidence":"high",
+            "excerpt":"Книга лежит на столе.","reason":"clear noun"}}))
+        result = book_references.recover(self.live,self.root,self.root/"backups",confirmed=True)
+        self.assertEqual(result["confirmed_from_saved_ai_without_new_calls"],1)
+        with sqlite3.connect(self.live) as db:
+            self.assertTrue(db.execute("SELECT 1 FROM lexeme_book_occurrences WHERE lexeme_id=2").fetchone())
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM lexeme_pages").fetchone()[0],0)
+
+    def test_v4_raw_reference_never_becomes_public_and_prior_veto_overrides_positive(self):
+        with sqlite3.connect(self.live) as db:
+            db.execute("DROP VIEW lexeme_book_occurrences")
+            db.execute("DROP TABLE lexeme_book_checks")
+            db.execute("DROP TABLE lexeme_book_prior")
+            db.execute("DELETE FROM _rx_versions WHERE version=5")
+            db.execute("INSERT INTO lexeme_book_refs VALUES(2,1,'столе','import')")
+            db.execute("INSERT INTO _rx_evidence VALUES(2,1,'столе','x','remove','Wrong lexeme','model')")
+            db.commit()
+            repair.migrate(db)
+            self.assertTrue(db.execute("SELECT 1 FROM lexeme_book_refs WHERE lexeme_id=2").fetchone())
+            item = {"word":{"id":2,"lemma":"стол","pos":"NOUN","entry_type":"word"},
+                    "link":{"lexeme_id":2,"page_id":1,"surface":"столе"},
+                    "meanings":[],"page":"Книга лежит на столе."}
+            row = book_refs.check_row(item,{"decision":"present","confidence":"high",
+                    "excerpt":"Книга лежит на столе.","reason":"plausible"},"new-model")
+            db.execute("INSERT INTO lexeme_book_checks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",row)
+            self.assertFalse(db.execute("SELECT 1 FROM lexeme_book_occurrences WHERE lexeme_id=2").fetchone())
+
+    def test_future_quality_audit_records_glossary_membership_without_second_call(self):
+        from processing import quality
+        with sqlite3.connect(self.live) as db:
+            db.execute("UPDATE pages SET markdown='стол — table' WHERE id=1")
+            db.execute("INSERT INTO _rx_evidence_candidates VALUES(2,1,'стол','стол — table',1)")
+        calls = []
+        def provider(prompt, model, executable, timeout):
+            calls.append(prompt)
+            return {"decision":"uncertain","confidence":"high","excerpt":"","reason":"Only glossary evidence",
+                    "membership":{"decision":"present","confidence":"high","excerpt":"стол — table","reason":"Glossary identifies noun"}}
+        work = self.root/"future"
+        quality.run(self.live,work,kind="evidence",model="model",only_candidates=True,provider=provider)
+        quality.apply(self.live,work,self.root/"backups",confirmed=True)
+        self.assertEqual(len(calls),1)
+        with sqlite3.connect(self.live) as db:
+            self.assertTrue(db.execute("SELECT 1 FROM lexeme_book_occurrences WHERE lexeme_id=2").fetchone())
+            self.assertFalse(db.execute("SELECT 1 FROM lexeme_pages WHERE lexeme_id=2").fetchone())

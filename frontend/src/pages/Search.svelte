@@ -291,11 +291,11 @@
       <label class="field mt-3">
         <span>Book reference basis</span>
         <select bind:value={bookBasis} onchange={schedule}>
-          <option value="recorded">All recorded associations</option>
-          <option value="verified">Verified evidence only</option>
+          <option value="recorded">Confirmed book occurrences</option>
+          <option value="verified">Saved contextual evidence only</option>
         </select>
       </label>
-      <p class="text-xs opacity-65 mt-2">Recorded associations include imported and derived vocabulary without a verified excerpt.</p>
+      <p class="text-xs opacity-65 mt-2">Confirmed occurrences require source support, even without a full example. Excluding all books also shows entries whose source remains unconfirmed.</p>
       {#if includedBooks.length > 1}
         <label class="field mt-3">
           <span>Match included books</span>

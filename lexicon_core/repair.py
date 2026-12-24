@@ -9,7 +9,7 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 
-VERSION = 4
+VERSION = 5
 PRIVATE_PREFIX = "_rx_"
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS source_media(id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -278,6 +278,14 @@ def remove(db, table, where, params, *, actor, reason, identity=None):
             now(),
         ),
     ).lastrowid
+    if table == "lexeme_pages" and actor != "quality-audit":
+        from . import book_refs
+        if book_refs.has_table(db, book_refs.PRIOR):
+            for record in snapshot.get("lexeme_pages", []):
+                link = record["values"]
+                key = tuple(link[k] for k in ("lexeme_id","page_id","surface"))
+                db.execute("INSERT OR IGNORE INTO lexeme_book_prior VALUES(?,?,?,?,?,?,?,?)",
+                           book_refs.prior_row(key, f"recovery:{event}", "rejected", reason,"human"))
     if identity:
         db.execute(
             "INSERT INTO _rx_deleted VALUES(?,?,?)",
@@ -398,6 +406,9 @@ def undo(db, event_id, actor, *, editor=False):
                 ),
             )
     db.execute("DELETE FROM _rx_deleted WHERE recovery_id=?", (event_id,))
+    from . import book_refs
+    if book_refs.has_table(db, book_refs.PRIOR):
+        db.execute("DELETE FROM lexeme_book_prior WHERE fingerprint=? AND model='human'", (f"recovery:{event_id}",))
     db.execute(
         "UPDATE _rx_recovery SET status='restored',restored_at=? WHERE id=?",
         (now(), event_id),
@@ -433,6 +444,7 @@ def migrate(db):
             if not db.execute("SELECT 1 FROM _rx_versions WHERE version=3").fetchone():
                 db.execute("INSERT INTO _rx_versions VALUES(3,?)", (now(),))
             book_references = install_book_refs(db)
+            db.execute("INSERT OR IGNORE INTO _rx_versions VALUES(4,?)", (now(),))
             db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
             if db.execute("PRAGMA foreign_key_check").fetchall():
                 raise ValueError("Migration introduced foreign key violations")
@@ -598,6 +610,7 @@ def migrate(db):
         install_families(db)
         db.execute("INSERT INTO _rx_versions VALUES(3,?)", (now(),))
         book_references = install_book_refs(db)
+        db.execute("INSERT OR IGNORE INTO _rx_versions VALUES(4,?)", (now(),))
         db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
         if db.execute("PRAGMA foreign_key_check").fetchall():
             raise ValueError("Migration introduced foreign key violations")

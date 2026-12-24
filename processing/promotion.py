@@ -32,6 +32,8 @@ TABLE_ORDER = (
     "examples",
     "sense_tags",
     "lexeme_book_refs",
+    "lexeme_book_prior",
+    "lexeme_book_checks",
     "lexeme_pages",
     "external_links",
     "expression_components",
@@ -66,6 +68,8 @@ def _schema(db) -> dict:
         if found is None:
             if name in {
                 "lexeme_book_refs",
+                "lexeme_book_prior",
+                "lexeme_book_checks",
                 "content_origins",
                 "lexeme_metadata",
                 "example_patterns",

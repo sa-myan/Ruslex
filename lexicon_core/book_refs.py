@@ -1,7 +1,7 @@
 """Persistent book provenance, independent of curated textbook evidence.
 
-A reference records *why a book is associated with an entry*, not proof that
-the entry has a valid usage on the page. Only lexeme_pages proves that.
+Raw provenance records why a book was associated with an entry. Public
+membership uses accepted contextual evidence or a separately validated witness.
 """
 
 import json
@@ -32,6 +32,8 @@ def has_table(db, name=TABLE):
 
 def table(db):
     """Old frozen workspaces keep their original selection and batch order."""
+    # Lexical processing retains its broad admitted vocabulary scope; never
+    # use this helper for public page claims. Old snapshots are unchanged.
     return TABLE if has_table(db) else "lexeme_pages"
 
 
@@ -130,7 +132,9 @@ def install(db):
                 "INSERT OR IGNORE INTO lexeme_book_refs VALUES(?,?,?,'import')",
                 [(match[0], page, surface) for page in pages.get((book, surface), [])],
             ).rowcount
+    membership = install_membership(db)
     return {
+        **membership,
         "import_references_added": imported,
         "derived_references_added": derived(db),
         "malformed_admissions_skipped": malformed,
@@ -156,7 +160,7 @@ def report(db):
                 )
             )
             for row in db.execute("""WITH associated AS (
-                SELECT DISTINCT p.book_id,r.lexeme_id FROM lexeme_book_refs r JOIN pages p ON p.id=r.page_id
+                SELECT DISTINCT p.book_id,r.lexeme_id FROM lexeme_book_occurrences r JOIN pages p ON p.id=r.page_id
             ), verified AS (
                 SELECT DISTINCT p.book_id,e.lexeme_id FROM lexeme_pages e JOIN pages p ON p.id=e.page_id
             )
@@ -167,5 +171,180 @@ def report(db):
         ],
         "entries_without_book_association": db.execute("""SELECT COUNT(*) FROM lexemes l
             WHERE l.human_status!='hidden' AND NOT EXISTS(
-            SELECT 1 FROM lexeme_book_refs r WHERE r.lexeme_id=l.id)""").fetchone()[0],
+            SELECT 1 FROM lexeme_book_occurrences r WHERE r.lexeme_id=l.id)""").fetchone()[0],
+        "entries_with_provenance_but_no_confirmed_reference": db.execute("""SELECT COUNT(DISTINCT r.lexeme_id)
+            FROM lexeme_book_refs r WHERE NOT EXISTS(SELECT 1 FROM lexeme_book_occurrences c WHERE c.lexeme_id=r.lexeme_id)""").fetchone()[0],
     }
+
+# Raw provenance is intentionally never the public source of book membership.
+CHECKS = "lexeme_book_checks"
+PRIOR = "lexeme_book_prior"
+OCCURRENCES = "lexeme_book_occurrences"
+MEMBERSHIP_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS lexeme_book_prior(
+       lexeme_id INTEGER NOT NULL REFERENCES lexemes(id) ON DELETE CASCADE,
+       page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+       surface TEXT NOT NULL, fingerprint TEXT NOT NULL, decision TEXT NOT NULL,
+       reason TEXT NOT NULL, model TEXT NOT NULL, blocks INTEGER NOT NULL CHECK(blocks IN (0,1)),
+       PRIMARY KEY(lexeme_id,page_id,surface,fingerprint,decision,reason,model))""",
+    """CREATE TABLE IF NOT EXISTS lexeme_book_checks(
+       lexeme_id INTEGER NOT NULL REFERENCES lexemes(id) ON DELETE CASCADE,
+       page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+       surface TEXT NOT NULL, revision TEXT NOT NULL, decision TEXT NOT NULL
+           CHECK(decision IN ('present','rejected','uncertain')),
+       lemma TEXT NOT NULL,pos TEXT NOT NULL,entry_type TEXT NOT NULL,meanings TEXT NOT NULL,
+       page_text TEXT NOT NULL, proof TEXT NOT NULL, reason TEXT NOT NULL, model TEXT NOT NULL,
+       PRIMARY KEY(lexeme_id,page_id,surface,revision,decision))""",
+    """CREATE INDEX IF NOT EXISTS book_checks_page ON lexeme_book_checks(page_id,lexeme_id)""",
+    # The existing examples are already accepted. The independent membership
+    # check must still match the exact identity, meanings and immutable OCR.
+    """CREATE VIEW IF NOT EXISTS lexeme_book_occurrences AS
+       SELECT lexeme_id,page_id,surface,'import' AS kind FROM lexeme_pages
+       UNION ALL
+       SELECT c.lexeme_id,c.page_id,c.surface,'import' AS kind
+       FROM lexeme_book_checks c
+       JOIN lexemes l ON l.id=c.lexeme_id JOIN pages p ON p.id=c.page_id
+       WHERE c.decision='present' AND length(c.proof)>0
+       AND l.human_status!='hidden' AND l.lemma=c.lemma AND l.pos=c.pos
+       AND l.entry_type=c.entry_type AND p.markdown=c.page_text
+       AND instr(p.markdown,c.proof)>0
+       AND NOT EXISTS(SELECT 1 FROM lexeme_pages e
+                      WHERE e.lexeme_id=c.lexeme_id AND e.page_id=c.page_id AND e.surface=c.surface)
+       AND c.meanings=(SELECT COALESCE(json_group_array(json_array(id,meaning,description)),'[]')
+                       FROM (SELECT id,meaning,description FROM senses
+                       WHERE lexeme_id=l.id AND active=1 ORDER BY id))
+       AND NOT EXISTS(SELECT 1 FROM lexeme_book_prior a
+                      WHERE a.lexeme_id=c.lexeme_id AND a.page_id=c.page_id
+                      AND a.surface=c.surface AND a.blocks=1)
+       AND NOT EXISTS(SELECT 1 FROM lexeme_book_checks a
+                      WHERE a.lexeme_id=c.lexeme_id AND a.page_id=c.page_id
+                      AND a.surface=c.surface AND a.revision=c.revision AND a.decision IN ('rejected','uncertain'))""",
+)
+
+
+def occurrence_table(db):
+    """Public queries never expose provisional provenance, even on v4."""
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='view' AND name=?", (OCCURRENCES,)).fetchone():
+        return OCCURRENCES
+    return "lexeme_pages"
+
+
+def prior_blocks(decision, reason):
+    """A legacy removal is a veto, except narrowly explicit non-contextual use.
+
+    It is never a positive decision. Even that narrow exception requires fresh
+    positive source validation. Do not infer affirmation from a bare spelling,
+    'no example', or a general reason such as 'not useful'.
+    """
+    import re
+
+    text = " ".join(reason.lower().split())
+    negative = re.search(
+        r"\b(?:homograph|proper name|personal name|surname|first name|ocr error|ocr noise|spelling error|wrong|incorrect|unrelated|different (?:lexeme|word|meaning|sense)|not (?:the|this) (?:word|lexeme|meaning|sense)|no (?:occurrence|match)|absent|ambiguous)\b",
+        text,
+    )
+    if decision == "remove":
+        context_only = re.search(
+            r"\b(?:(?:the )?(?:word|lexeme|term|entry)|it) (?:appears|occurs|is listed|is given|is present) (?:only )?in (?:a |the )?(?:vocabulary list|word list|glossary|dictionary entry)\b",
+            text,
+        )
+        return not bool(context_only and not negative)
+    if decision == "uncertain":
+        # An explicitly negative explanation must not be converted into a
+        # positive purely because the historic action was called uncertain.
+        return bool(negative)
+    return decision == "rejected"
+
+
+def prior_row(key, fingerprint, decision, reason, model):
+    return (*key, fingerprint, decision, reason, model, int(prior_blocks(decision, reason)))
+
+
+def install_membership(db):
+    for sql in MEMBERSHIP_SCHEMA:
+        db.execute(sql)
+    rows = db.execute("""SELECT a.lexeme_id,a.page_id,a.surface,a.fingerprint,a.decision,a.reason,a.model
+        FROM _rx_evidence a JOIN lexemes l ON l.id=a.lexeme_id JOIN pages p ON p.id=a.page_id
+        WHERE l.human_status!='hidden'""").fetchall()
+    rows += db.execute("""SELECT l.id,a.page_id,a.surface,a.fingerprint,a.decision,a.reason,a.model
+        FROM _rx_evidence a JOIN lexeme_redirects d ON d.old_id=a.lexeme_id
+        JOIN lexemes l ON l.id=d.new_id JOIN pages p ON p.id=a.page_id
+        WHERE l.human_status!='hidden'""").fetchall()
+    db.executemany("INSERT OR IGNORE INTO lexeme_book_prior VALUES(?,?,?,?,?,?,?,?)",
+                   [prior_row(r[:3], *r[3:]) for r in rows])
+    # A removal receipt can be the only surviving negative decision in a
+    # legacy database. Preserve it even if the audit row was lost.
+    for event, raw, reason, actor in db.execute("""SELECT id,snapshot,reason,actor FROM _rx_recovery
+        WHERE subject='lexeme_pages' AND status!='restored'"""):
+        for record in json.loads(raw).get("lexeme_pages", []):
+            link = record["values"]
+            wid = db.execute("SELECT COALESCE((SELECT new_id FROM lexeme_redirects WHERE old_id=?),?)",
+                             (link["lexeme_id"],link["lexeme_id"])).fetchone()[0]
+            key = (wid,link["page_id"],link["surface"])
+            existing = db.execute("SELECT decision FROM lexeme_book_prior WHERE lexeme_id=? AND page_id=? AND surface=? AND reason=?", (*key,reason)).fetchone()
+            if actor == "quality-audit" and existing:
+                continue
+            row = prior_row(key, f"recovery:{event}", "remove" if actor=="quality-audit" else "rejected", reason, actor if actor=="quality-audit" else "human")
+            db.execute("""INSERT OR IGNORE INTO lexeme_book_prior
+                SELECT l.id,p.id,?,?,?,?,?,? FROM lexemes l JOIN pages p ON p.id=?
+                WHERE l.id=?""", (*row[2:],link["page_id"],wid))
+    return {"historical_decisions": db.execute("SELECT COUNT(*) FROM lexeme_book_prior").fetchone()[0]}
+
+
+def meanings_key(meanings):
+    return json.dumps([[m["id"], m["meaning"], m["description"]] for m in meanings],
+                      ensure_ascii=False, separators=(",", ":"))
+
+
+def surface_tokens(text):
+    import re
+    import unicodedata
+    return re.findall(r"[а-яё0-9]+(?:[-‑][а-яё0-9]+)*",
+        unicodedata.normalize("NFC", text).replace("\u0301","").replace("\u0300","").lower())
+
+
+def contains_surface(found, target):
+    return bool(target and any(found[i:i+len(target)] == target for i in range(len(found)-len(target)+1)))
+
+
+def exact_proof(page, surface, excerpt):
+    """Require a contiguous, case-sensitive source quote with the whole form.
+
+    Whitespace may vary in model output; save the exact substring from OCR.
+    No case-folding of the quote, no е/ё conflation, and no substring matches.
+    """
+    import re
+    if not isinstance(excerpt, str) or not excerpt.strip() or len(excerpt) > 1000:
+        raise ValueError("Missing or oversized occurrence witness")
+    match = re.search(r"\s+".join(re.escape(part) for part in excerpt.split()), page)
+    if not match:
+        raise ValueError("Occurrence witness must quote the page verbatim")
+    target, found = surface_tokens(surface), surface_tokens(match.group())
+    if not contains_surface(found, target):
+        raise ValueError("Occurrence witness must contain the exact attested surface form")
+    # A bare form cannot disambiguate a homograph. Require another token,
+    # e.g. a glossary translation or a short phrase; the AI must determine
+    # whether it actually identifies this lexeme.
+    if len(re.findall(r"[^\W\d_]+", match.group(), re.UNICODE)) <= len(target):
+        raise ValueError("Occurrence witness must contain disambiguating context or a glossary label")
+    return match.group()
+
+
+def revision(item):
+    from .repair import fingerprint
+    return fingerprint({"word": item["word"], "meanings": item["meanings"],
+                        "page": item["page"], "surface": item["link"]["surface"]})
+
+
+def check_row(item, result, model):
+    if not isinstance(result, dict) or result.get("decision") not in {"present", "rejected", "uncertain"} or result.get("confidence") not in {"high", "medium", "low"}:
+        raise ValueError("Invalid membership decision")
+    if not isinstance(result.get("reason"), str) or not 1 <= len(result["reason"]) <= 1000:
+        raise ValueError("Missing membership reason")
+    key = tuple(item["link"][field] for field in ("lexeme_id", "page_id", "surface"))
+    word = item["word"]
+    state = result["decision"] if result["confidence"] == "high" else "uncertain"
+    proof = exact_proof(item["page"], key[2], result["excerpt"]) if state == "present" else ""
+    return (*key, revision(item), state, word["lemma"], word["pos"], word["entry_type"],
+            meanings_key(item["meanings"]), item["page"] if state == "present" else "",
+            proof, result["reason"], model)

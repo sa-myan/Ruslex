@@ -539,48 +539,62 @@ preserves your selections.
 
 ### Recover book references without restoring rejected evidence
 
-Core schema version 4 separates book provenance from supported contextual
-excerpts. `lexeme_book_refs` stores original lexical admissions and page
-associations (including derived vocabulary such as expression components and
-participle parent verbs). The `lexeme_pages` table still stores only surviving
-textbook evidence. An imported or derived reference is not a claim that the
-specific meaning appears on every referenced page.
+Schema version 5 separates private import provenance from confirmed book
+occurrences. Raw admissions (including wrong homographs) and derived
+associations are retained for processing and diagnostics, not published as
+occurrences. The default filter, entry page and reference page list use the
+surviving contextual evidence plus securely matched positive membership
+witnesses. The contextual-only filter still uses saved excerpts only.
 
-After finishing active processing and deploying the schema upgrade, rebuild
-the processing image and recover any additional associations from saved
-**promoted** book workspaces:
+Finish active work and deploy the core schema and processing image first.
+Keep the completed workspaces, candidates and saved quality-audit files.
 
 ```bash
-./process.sh build
 ./process.sh book-references
 ./process.sh book-references --confirm
 ./process.sh book-references
 ```
 
-The first and last commands are read-only. Confirmation creates a verified
-backup and inserts only new provenance records whose historical entry identity,
-book/edition, page number and OCR text still match the live database. It never
-edits the original workspaces, meanings, completed checks, or rejected excerpts.
-The schema migration already reconstructs associations from saved admissions,
-surviving evidence, candidate/adjudication records and quality recovery history;
-this additional command also recovers legacy expression references held only in
-finished candidates. The report identifies remaining unassociated entries,
-possible stress/family followup and differences from saved relationship scan
-scopes. It does not automatically reopen or rerun those audits.
+This phase makes **no AI requests**. It checks the identity, book, edition,
+page and OCR text of historical candidates, retains previous rejection
+decisions, and reuses exact high-confidence saved positive evidence when
+available (the old input fingerprint, current meanings and verbatim source
+must agree). It never republishes a rejected excerpt. The confirmation
+creates a backup; the first and last commands are read-only. Broad
+version-4 provenance is also prevented from appearing as public occurrences.
 
-The dictionary's **Book reference basis** defaults to **All recorded
-associations** (the vocabulary imported or derived from a book). Select
-**Verified evidence only** when you specifically want contextual attestation.
-The entry's book references and reference-page list show pages without a
-verified excerpt separately from pages with one. The full-page reader does
-not highlight an unverified reference as evidence. Excluding every book
-under the default basis returns entries with no recorded association, which
-may include manually added words, truly unassociated entries, and legacy
-entries whose source cannot be recovered.
+If associations still lack confirmation, run the dedicated review:
 
-New OCR admissions and expressions record their book/page provenance before
-evidence adjudication; future book-scoped enrichment, relationship and
-construction extraction, headword stress and families use the broader recorded
-association scope. Automatic acceptance rules requiring actual textbook
-evidence still use the verified excerpt table. Existing audit receipts and
-frozen input snapshots are preserved.
+```bash
+./process.sh book-reference-review plan recovered_refs_v1
+./process.sh book-reference-review run recovered_refs_v1 --model openai/gpt-6.2-sol --workers 3
+./process.sh book-reference-review plan recovered_refs_v1
+./process.sh book-reference-review apply recovered_refs_v1 --confirm
+./process.sh book-references
+```
+
+Optional trial: add `--max-items 10` to the run command; rerun the same name
+and model without the limit to continue. Only missing word/book pairs with
+a viable candidate page are checked. Already confirmed pairs, rejected
+lexemes, absent forms and derived references need no requests. A generic
+historical removal is conservatively a veto; the narrow exception is an
+explicitly attested vocabulary-list use without suitable example context.
+Even then a fresh, high-confidence verbatim witness is required. Results
+are saved per input, parallel batches share page text, and the review
+stops checking a pair once a witness is accepted. Rejected and uncertain
+results stay private; identity, meaning, source or prior-decision changes
+invalidate the relevant saved proposal. Apply is backed up, explicit, and
+does not edit any contextual evidence or lexical content.
+
+Excluding every book returns words without a *confirmed* book occurrence,
+not necessarily manually added words. Some genuine uses cannot be proved
+from the retained OCR or were rejected before; leaving them unconfirmed is
+safer than reattaching a wrong occurrence. The review restores a witness
+per missing pair, not every possible occurrence of that word.
+
+Future evidence audits request an independent membership decision in the
+same model call. A suitable short glossary witness may establish membership
+without being published as a contextual example. Existing evidence receipts,
+model checkpoints and lexical processing scopes remain unchanged; neither
+the recovery nor the targeted review reruns enrichment, stress, families,
+examples or relationships.

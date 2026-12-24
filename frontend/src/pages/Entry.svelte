@@ -434,7 +434,7 @@
         </div>
       {/each}
       {#if entry.reference_page_count > entry.source_page_count}
-        <p class="text-sm opacity-70 mt-3">Import references record where vocabulary was discovered; only saved evidence confirms a contextual use.</p>
+        <p class="text-sm opacity-70 mt-3">Confirmed book occurrences may include vocabulary listings without a saved contextual example.</p>
       {/if}
     </section>
   {/if}
