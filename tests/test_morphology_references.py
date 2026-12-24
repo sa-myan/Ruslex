@@ -380,3 +380,220 @@ class MorphologyTests(unittest.TestCase):
         self.assertEqual(report["match_counts"]["е/ё variant"], 1)
         self.assertEqual(report["applied_references"], 0)
         self.assertEqual(report["entry_book_pairs_for_review"], 2)
+
+    def add_entry(self, db, wid, lemma, pos, gloss, text, reason=None):
+        db.execute("INSERT INTO lexemes(id,lemma,pos) VALUES(?,?,?)", (wid, lemma, pos))
+        if gloss is not None:
+            db.execute(
+                "INSERT INTO senses(lexeme_id,meaning) VALUES(?,?)", (wid, gloss)
+            )
+        db.execute("INSERT INTO pages VALUES(?,1,?,?,?,'test')", (wid, wid, wid, text))
+        db.execute(
+            "INSERT INTO lexeme_book_refs VALUES(?,?,?,'import')", (wid, wid, lemma)
+        )
+        if reason:
+            db.execute(
+                "INSERT INTO lexeme_book_prior VALUES(?,?,?,?,?,?,?,?)",
+                book_refs.prior_row((wid, wid, lemma), "fp", "remove", reason, "old"),
+            )
+
+    def test_explicit_glosses_resolve_only_their_own_example_objections(self):
+        with write_database(self.live) as db:
+            self.add_entry(
+                db,
+                10,
+                "ведущий",
+                "ADJF",
+                "leading",
+                "ведущий – leading",
+                "The glossary gives the intended sense, but the sentence about the producer leaves the adjective blank.",
+            )
+            self.add_entry(
+                db,
+                11,
+                "косвенный",
+                "ADJF",
+                "indirect",
+                "косвенный – indirect",
+                "The gloss confirms the indirect sense, but the page gives no example of what the adjective describes.",
+            )
+        before = self.live.read_bytes()
+        report = self.scan(entry_ids=[10, 11])
+        self.assertEqual(before, self.live.read_bytes())
+        self.assertEqual(report["entries_by_outcome"], {"glossary_proposed": 2})
+        self.assertEqual(
+            [p["entry_id"] for p in report["proposed_references"]], [10, 11]
+        )
+        self.assertTrue(
+            all(p["example_objections"] for p in report["proposed_references"])
+        )
+        result = self.scan(entry_ids=[10, 11], confirmed=True)
+        self.assertEqual(result["glossary_example_blocks_resolved"], 2)
+        with read_database(self.live) as db:
+            self.assertEqual(
+                {
+                    r[0]
+                    for r in db.execute("SELECT lexeme_id FROM lexeme_book_occurrences")
+                },
+                {10, 11},
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT COUNT(*) FROM lexeme_book_prior WHERE blocks=0"
+                ).fetchone()[0],
+                2,
+            )
+            self.assertFalse(db.execute("SELECT 1 FROM lexeme_pages").fetchone())
+        self.assertEqual(
+            self.scan(entry_ids=[10, 11], confirmed=True)["live_mutation"], "none"
+        )
+
+    def test_conflict_or_nonmatching_old_gloss_does_not_unlock(self):
+        with write_database(self.live) as db:
+            for wid, lemma in enumerate(["дом", "город", "парк", "лес"], 10):
+                self.add_entry(
+                    db,
+                    wid,
+                    lemma,
+                    "NOUN",
+                    "place",
+                    lemma + " — place",
+                    "The gloss confirms the intended sense, but the page gives no example.",
+                )
+            db.execute("UPDATE lexeme_book_prior SET model='human' WHERE lexeme_id=10")
+            db.execute(
+                "UPDATE lexeme_book_prior SET reason='The gloss confirms the different sense, but the page gives no example.' WHERE lexeme_id=11"
+            )
+            db.execute(
+                "INSERT INTO lexeme_book_prior VALUES(?,?,?,?,?,?,?,?)",
+                book_refs.prior_row(
+                    (12, 12, "парке"), "other", "remove", "Wrong lexeme.", "old"
+                ),
+            )
+            db.execute(
+                "UPDATE lexeme_book_prior SET reason='The gloss confirms the forest sense, but the page gives no example.' WHERE lexeme_id=13"
+            )
+        report = self.scan(entry_ids=[10, 11, 12, 13], confirmed=True)
+        self.assertEqual(report["proposed_references"], [])
+        self.assertEqual(len(report["blocked_glossary_details"]), 4)
+        with read_database(self.live) as db:
+            self.assertFalse(
+                db.execute("SELECT 1 FROM lexeme_book_occurrences").fetchone()
+            )
+            self.assertFalse(
+                db.execute("SELECT 1 FROM lexeme_book_prior WHERE blocks=0").fetchone()
+            )
+
+    def test_aspect_gloss_needs_stored_pair_and_exact_meaning_for_each_verb(self):
+        text = "заражать / заразить (*что?*) *to pollute*"
+        with write_database(self.live) as db:
+            self.add_entry(db, 10, "заражать", "VERB", "to infect", text)
+            self.add_entry(db, 11, "заразить", "VERB", "to pollute", "Текст")
+        initial = self.scan(entry_ids=[10, 11])
+        self.assertEqual(initial["proposed_references"], [])
+        self.assertEqual(initial["structured_matches"]["bilingual verb pair"], 2)
+        with write_database(self.live) as db:
+            db.execute(
+                "INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type) VALUES(11,10,'aspect_pair')"
+            )
+        result = self.scan(entry_ids=[10, 11], confirmed=True)
+        self.assertEqual([p["entry_id"] for p in result["proposed_references"]], [11])
+        self.assertEqual(result["proposed_references"][0]["witness"], text)
+        self.assertEqual(result["entry_book_pairs_for_review"], 1)
+
+    def test_mixed_script_preserves_original_in_review_and_public_witness(self):
+        text = "Вот водá. Это окнó. Вот Антo\u0301н."
+        with write_database(self.live) as db:
+            self.add_entry(db, 10, "вода", "NOUN", "water", text)
+        self.assertEqual(
+            book_refs.ocr_stress("Áнна Антóн водá café École"),
+            "Анна Антон вода café École",
+        )
+        self.assertEqual(len(text), len(book_refs.ocr_stress(text)))
+        self.assertIn("антон", book_refs.surface_tokens(text))
+        result = self.scan(entry_ids=[10], confirmed=True)
+        self.assertEqual(result["entries_with_mixed_script_hits"], 1)
+        with write_database(self.live) as db:
+            item = queue.next_item(db, "pending", 0)
+            self.assertEqual(item["surface"], "вода")
+            self.assertEqual(item["passages"], [text])
+            self.decide(db, item, "approve")
+            self.assertEqual(
+                db.execute("SELECT proof FROM lexeme_book_checks").fetchone()[0], text
+            )
+
+    def test_alphabet_and_drills_do_not_discard_a_later_real_occurrence(self):
+        with write_database(self.live) as db:
+            self.add_entry(
+                db,
+                10,
+                "рр",
+                "NOUN",
+                "symbol",
+                "| **Аа** (а) | **Рр** (эр) | **Тт** (тэ) |",
+            )
+            self.add_entry(
+                db, 11, "лук", "NOUN", "onion", "ку ку - ук лук\nЯ режу лук для супа."
+            )
+            self.add_entry(db, 12, "ту", "NPRO", "that", "ту у - ту\nту - ут")
+        result = self.scan(entry_ids=[10, 11, 12])
+        self.assertEqual(
+            result["entries_by_outcome"], {"drill_only": 2, "reviewable": 1}
+        )
+        self.assertEqual(result["match_counts"]["drill_hits_filtered"], 5)
+        self.assertEqual(result["new_review_candidates"], 1)
+        self.assertEqual(
+            [
+                e["entry_id"]
+                for e in result["entries"]
+                if any(m["status"] == "review" for m in e["matches"])
+            ],
+            [11],
+        )
+
+    def test_paradigms_are_prioritized_for_review_not_auto_published(self):
+        with write_database(self.live) as db:
+            self.add_entry(
+                db,
+                10,
+                "посылать",
+                "VERB",
+                "send",
+                "посылать I (НСВ) послать I (СВ)|что? (4) кому? (3)\nя посылаю я пошлю\nты посылаешь ты пошлёшь",
+            )
+            db.execute("INSERT INTO lexeme_book_refs VALUES(10,10,'посылаю','import')")
+            db.execute(
+                "UPDATE pages SET markdown='| И. п. | книга |\n| Р. п. | книги |' WHERE id=3"
+            )
+        result = self.scan(entry_ids=[10, 3])
+        self.assertGreaterEqual(result["structured_matches"]["declension"], 1)
+        self.assertGreaterEqual(result["structured_matches"]["conjugation"], 1)
+        self.assertEqual(result["proposed_references"], [])
+
+    def test_missing_meanings_and_unmatched_are_audited_even_if_blocked(self):
+        with write_database(self.live) as db:
+            self.add_entry(db, 10, "сосна", "NOUN", None, "Сосна растёт у реки.")
+            self.add_entry(
+                db, 11, "берёза", "NOUN", "birch", "Берёза налево.", "Wrong word."
+            )
+            db.execute("UPDATE senses SET active=0 WHERE lexeme_id=11")
+            self.add_entry(db, 12, "осина", "NOUN", " ", "Осина здесь.")
+            self.add_entry(db, 13, "ель", "NOUN", "spruce", "ель")
+            self.add_entry(db, 14, "кипарис", "NOUN", "cypress", "Другая строка.")
+        result = self.scan(list_missing_meanings=True, entry_ids=[10, 11, 12, 13, 14])
+        self.assertEqual(
+            result["entries_by_outcome"],
+            {
+                "missing_meaning": 2,
+                "blocked": 1,
+                "insufficient_context": 1,
+                "no_hit": 1,
+            },
+        )
+        self.assertEqual(
+            result["lexical_enrichment"]["by_reason"],
+            {"no_senses": 1, "inactive_only": 1, "blank_active_meaning": 1},
+        )
+        self.assertEqual([r["entry_id"] for r in result["unmatched_entries"]], [14])
+        self.assertEqual(len(result["lexical_enrichment"]["entries"]), 3)
+        self.assertEqual(result["new_review_candidates"], 0)

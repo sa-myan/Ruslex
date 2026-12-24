@@ -5,11 +5,10 @@ Physical page numbers are 1-based; printed-page offsets are explicit.
 """
 
 from __future__ import annotations
-from lexicon_core import repair
+from lexicon_core import repair, russian_text
 
 import json
 import re
-import unicodedata
 import zipfile
 from collections import Counter
 from pathlib import Path
@@ -34,12 +33,7 @@ from .lexical_pos import canonical_pos
 
 
 def normalize(text: str) -> str:
-    return (
-        unicodedata.normalize("NFC", text)
-        .replace("\u0301", "")
-        .replace("\u0300", "")
-        .lower()
-    )
+    return russian_text.plain(text).lower()
 
 
 def tokenize(markdown: str) -> list[tuple[str, str]]:
@@ -48,6 +42,7 @@ def tokenize(markdown: str) -> list[tuple[str, str]]:
     clean = re.sub(r"!\[[^]]*\]\([^)]*\)", " ", clean)
     clean = re.sub(r"\[([^]]+)\]\([^)]*\)", r"\1", clean)
     clean = re.sub(r"https?://\S+|<[^>]+>", " ", clean)
+    clean = russian_text.corrected(clean)
     result = []
     dotted_spans = []
     for match in DOTTED_MATCH.finditer(clean):

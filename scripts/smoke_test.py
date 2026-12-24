@@ -754,6 +754,51 @@ def check_public_search(anonymous, queries, connections) -> None:
         )
 
 
+def check_dictionary_inflections(anonymous, connections) -> None:
+    """Test missing paradigms independently of the existing dictionary."""
+    from django.db import transaction
+    from dictionary.inflections import known_lemmas
+
+    cases = [
+        ("дать", "VERB", ["дай"]),
+        ("давать", "VERB", ["давай", "ДАВА́Й"]),
+        ("кошка", "NOUN", ["кошек", "кóшек"]),
+    ]
+    check(("дать", "VERB") not in known_lemmas("давай"), "No aspect expansion")
+    check(not known_lemmas("даваи"), "No guessed paradigm for a misspelling")
+    with transaction.atomic(using="lexicon"):
+        with connections["lexicon"].cursor() as cur:
+            for lemma, pos, forms in cases:
+                cur.execute(
+                    "SELECT id FROM lexemes WHERE lemma=%s AND pos=%s", [lemma, pos]
+                )
+                if not cur.fetchone():
+                    cur.execute(
+                        "SELECT 1 FROM _rx_deleted WHERE lemma=%s AND pos=%s",
+                        [lemma, pos],
+                    )
+                    if cur.fetchone():
+                        continue
+                    cur.execute(
+                        "INSERT INTO lexemes(lemma,pos) VALUES(%s,%s)", [lemma, pos]
+                    )
+                for query in forms:
+                    rows = anonymous.get("/api/lexemes", {"q": query}).json()["items"]
+                    check(
+                        lemma in [row["lemma"] for row in rows],
+                        f"{query} finds {lemma}",
+                    )
+                    if lemma == "кошка":
+                        filtered = anonymous.get(
+                            "/api/lexemes", {"q": query, "pos": "VERB"}
+                        ).json()
+                        check(
+                            not any(row["lemma"] == lemma for row in filtered["items"]),
+                            "Morphology preserves filters",
+                        )
+        transaction.set_rollback(True, using="lexicon")
+
+
 def check_word_forms(anonymous, connections) -> None:
     """Verify morphology form search and entry detail on a migrated snapshot."""
     from urllib.parse import quote
@@ -2126,6 +2171,7 @@ def main() -> None:
         check_public_search(anonymous, queries, connections)
         check_book_filters(anonymous, connections)
         check_word_forms(anonymous, connections)
+        check_dictionary_inflections(anonymous, connections)
 
         reviewer_user = User.objects.create_user(
             "reviewer", password="StrongPassword!49"

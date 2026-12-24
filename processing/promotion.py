@@ -14,6 +14,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from lexicon_core.russian_text import LATIN
 from .storage import atomic_json, read_database, snapshot, write_database
 from .pronunciations import backfill_new_lexemes
 from .paradigms import for_new_lexemes
@@ -121,6 +122,13 @@ def _compare(baseline, candidate):
                     f"Candidate modified existing {name} record {identity}"
                 )
         additions = {key: row for key, row in new_rows.items() if key not in old_rows}
+        # Guard even old workspaces built before mixed-script input checks.
+        if name == "lexemes":
+            for key, row in additions.items():
+                if LATIN.search(row[columns.index("lemma")]):
+                    raise ValueError(
+                        f"Latin letter in new Russian headword {key}. Check the workspace spelling."
+                    )
         if additions and name in NO_NEW_ROWS:
             raise ValueError(f"Candidate cannot introduce {name} records")
         changes[name] = (columns, additions)

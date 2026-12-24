@@ -5,7 +5,7 @@ import json
 import re
 
 from lexicon_core import book_refs, repair, reference_review as review
-from . import paradigms, book_reference_scan
+from . import paradigms, book_reference_scan, reference_material
 from .pronunciations import _backup, _check
 from .storage import read_database, write_database
 
@@ -93,7 +93,7 @@ def passage(text, start, end):
 
 def matches(markdown, index, local):
     """All token offsets, including overlapping expressions. No substring hits."""
-    tokens = list(TOKEN.finditer(markdown))
+    tokens = list(TOKEN.finditer(book_refs.ocr_stress(markdown)))
     keys = [key(review.normalize(m.group())) for m in tokens]
     hits = defaultdict(dict)
     for n, token in enumerate(tokens):
@@ -103,7 +103,9 @@ def matches(markdown, index, local):
                     continue
                 start, end = token.start(), tokens[n + len(parts) - 1].end()
                 raw = markdown[start:end]
-                if len(parts) > 1 and (not PHRASE.fullmatch(raw) or "\n\n" in raw):
+                if len(parts) > 1 and (
+                    not PHRASE.fullmatch(book_refs.ocr_stress(raw)) or "\n\n" in raw
+                ):
                     continue
                 surface = review.normalize(raw)
                 for wid, forms in entries.items():
@@ -112,7 +114,15 @@ def matches(markdown, index, local):
     return hits
 
 
-def _scan(db, *, all_books=False, book_id=None, entry_ids=(), morph=None):
+def _scan(
+    db,
+    *,
+    all_books=False,
+    book_id=None,
+    entry_ids=(),
+    morph=None,
+    list_missing_meanings=False,
+):
     confirmed = set(
         map(
             tuple,
@@ -149,6 +159,14 @@ def _scan(db, *, all_books=False, book_id=None, entry_ids=(), morph=None):
         wid = sense.pop("lexeme_id")
         if wid in words:
             meanings[wid].append(sense)
+    # Preserve the original active sense list in the source fingerprint.
+    # Empty glosses are not sufficient to adjudicate a particular meaning.
+    needs_meaning = {
+        wid for wid in words if not any(m["meaning"].strip() for m in meanings[wid])
+    }
+    inactive = {
+        r[0] for r in db.execute("SELECT DISTINCT lexeme_id FROM senses WHERE active=0")
+    }
     index, covered, generated = form_index(db, words, morph)
     links = defaultdict(list)
     for wid, pid, surface, kind in db.execute("""SELECT lexeme_id,page_id,surface,kind
@@ -157,7 +175,7 @@ def _scan(db, *, all_books=False, book_id=None, entry_ids=(), morph=None):
             links[pid].append((wid, review.normalize(surface), kind))
     # Reuse the strict full-row bilingual rule. All other passages remain private.
     glossary, proofs = book_reference_scan._scan(
-        db, targets=set(words), books=books, confirmed=confirmed
+        db, targets=set(words), books=books, confirmed=confirmed, extended=True
     )
     accepted = {(p["entry_id"], p["book_id"]) for p in glossary["proposed_references"]}
     staged = {}
@@ -177,6 +195,9 @@ def _scan(db, *, all_books=False, book_id=None, entry_ids=(), morph=None):
             r[0]: tuple(r) for r in db.execute("SELECT * FROM book_reference_no_hits")
         }
     stats = Counter()
+    structure = Counter()
+    outcomes = defaultdict(set)
+    repaired = set()
     analyses = {}
     headwords = set()
     found = set()
@@ -198,6 +219,7 @@ def _scan(db, *, all_books=False, book_id=None, entry_ids=(), morph=None):
         pages += 1
         pid = page.pop("id")
         text = page.pop("markdown")
+        material = reference_material.Material(text)
         local = defaultdict(lambda: defaultdict(dict))
         recorded_page = set()
         for wid, form, kind in links[pid]:
@@ -223,7 +245,20 @@ def _scan(db, *, all_books=False, book_id=None, entry_ids=(), morph=None):
             }
             prior = review.history(db, wid, pid, surface)
             passages = []
+            formats = set()
+            drill_hits = 0
             for start, end in offsets:
+                raw_surface = text[start:end]
+                if book_refs.ocr_stress(raw_surface) != raw_surface:
+                    repaired.add(wid)
+                    stats["mixed_script_hits"] += 1
+                kind = material.at(start)
+                if kind == "drill":
+                    drill_hits += 1
+                    stats["drill_hits_filtered"] += 1
+                    continue
+                if kind:
+                    formats.add(kind)
                 quote = passage(text, start, end)
                 if not quote or len(re.findall(r"[^\W\d_]+", quote)) <= len(
                     surface.split()
@@ -231,13 +266,18 @@ def _scan(db, *, all_books=False, book_id=None, entry_ids=(), morph=None):
                     continue
                 if quote not in passages:
                     passages.append(quote)
+            structure.update(sorted(formats))
             state = "review"
             if pair in accepted:
                 state = "glossary_confirmed_on_apply"
+            elif drill_hits == len(offsets):
+                state = "drill_only"
             elif review.conflicts(prior):
                 state = "blocked"
-            elif not passages or not meanings[wid]:
-                state = "insufficient_context_or_meaning"
+            elif wid in needs_meaning:
+                state = "missing_meaning"
+            elif not passages:
+                state = "insufficient_context"
             elif any(
                 r["decision"] == "present"
                 and r["fingerprint"] == book_refs.revision(item)
@@ -249,6 +289,9 @@ def _scan(db, *, all_books=False, book_id=None, entry_ids=(), morph=None):
                 revision = review.snapshot(item, page, prior)
                 reason = origin
                 priority = 0 if (wid, surface) in recorded_page else 1
+                if formats:
+                    reason += " · " + ", ".join(sorted(formats))
+                    priority -= 2
                 if morph and " " not in surface and surface not in analyses:
                     analyses[surface] = {
                         (
@@ -286,6 +329,7 @@ def _scan(db, *, all_books=False, book_id=None, entry_ids=(), morph=None):
                         )
                     )
                     new_pairs.add(pair)
+            outcomes[wid].add(state)
             stats["pages_" + state] += 1
             if entry_ids or (len(samples) < 6 and state == "review"):
                 detail = {
@@ -296,6 +340,7 @@ def _scan(db, *, all_books=False, book_id=None, entry_ids=(), morph=None):
                     "printed_page": page["printed_page"],
                     "surface": surface,
                     "match": origin,
+                    "material": sorted(formats),
                     "status": state,
                     "excerpt": passages[0] if passages else "",
                     "prior": [r["reason"] for r in prior],
@@ -316,7 +361,63 @@ def _scan(db, *, all_books=False, book_id=None, entry_ids=(), morph=None):
             if no_hit_records.get(wid) != record:
                 missing.append(record)
     cleared = sorted(found.intersection(no_hit_records))
+
+    def summary(wid):
+        w = words[wid]
+        return {"entry_id": wid, "lemma": w["lemma"], "pos": w["pos"]}
+
+    # These buckets are disjoint. Per-form counts can include several
+    # different reasons for excluding the same entry.
+    totals = Counter()
+    gaps = []
+    for wid in sorted(words):
+        states = outcomes[wid]
+        if not states:
+            outcome = "no_hit"
+        elif "glossary_confirmed_on_apply" in states:
+            outcome = "glossary_proposed"
+        elif states & {"review", "pending", "deferred"}:
+            outcome = "reviewable"
+        elif states == {"drill_only"}:
+            outcome = "drill_only"
+        elif "missing_meaning" in states:
+            outcome = "missing_meaning"
+        elif "insufficient_context" in states:
+            outcome = "insufficient_context"
+        elif "conflicting_checks" in states:
+            outcome = "conflicting_checks"
+        else:
+            outcome = "blocked"
+        totals[outcome] += 1
+        if wid in needs_meaning:
+            gaps.append(
+                {
+                    **summary(wid),
+                    "reason": (
+                        "blank_active_meaning"
+                        if meanings[wid]
+                        else ("inactive_only" if wid in inactive else "no_senses")
+                    ),
+                    "outcome": outcome,
+                }
+            )
+    globally_unmatched = (
+        sorted(words.keys() - found - associated) if book_id is None else []
+    )
     report = {
+        "entries_by_outcome": dict(sorted(totals.items())),
+        "entries_with_mixed_script_hits": len(repaired),
+        "unmatched_entries": [summary(wid) for wid in globally_unmatched],
+        "lexical_enrichment": {
+            "entries_without_usable_meaning": len(gaps),
+            "by_reason": dict(Counter(g["reason"] for g in gaps)),
+            "by_outcome": dict(Counter(g["outcome"] for g in gaps)),
+            "with_matching_text": len(needs_meaning & found),
+            "entries" if list_missing_meanings or entry_ids else "sample": (
+                gaps if list_missing_meanings or entry_ids else gaps[:6]
+            ),
+        },
+        "structured_matches": dict(structure),
         "entries_scanned": len(words),
         "pages_scanned": pages,
         "entries_with_saved_paradigms": len(covered),
@@ -341,7 +442,11 @@ def _scan(db, *, all_books=False, book_id=None, entry_ids=(), morph=None):
     report["entries_with_candidates_for_review"] = len({w for w, _ in queue_pairs})
     if entry_ids:
         report["entries"] = [
-            {"entry_id": wid, "lemma": w["lemma"], "matches": details[wid]}
+            {
+                **summary(wid),
+                "active_meanings": [m["meaning"] for m in meanings[wid]],
+                "matches": details[wid],
+            }
             for wid, w in words.items()
         ]
     return report, proofs, candidates, (stale, missing, cleared)
@@ -389,7 +494,24 @@ def reconcile(source, backups, *, confirmed=False, **options):
         db.executemany(
             "INSERT OR REPLACE INTO book_reference_no_hits VALUES(?,?,?,?,?)", missing
         )
-        for row in proofs:
+        resolved = 0
+        for row, proposal in zip(proofs, report["proposed_references"], strict=True):
+            if proposal["example_objections"]:
+                objections = book_reference_scan.glossary_objections(
+                    db, *row[:3], proposal["gloss"]
+                )
+                if not objections:
+                    raise RuntimeError("Glossary objection changed. Preview again.")
+                # Keep the audit and the rejected example. Resolve only the
+                # verified glossary row's example-quality block on membership.
+                changed = db.execute(
+                    """UPDATE lexeme_book_prior SET blocks=0
+                    WHERE lexeme_id=? AND page_id=? AND surface=? AND blocks=1""",
+                    row[:3],
+                ).rowcount
+                if changed != len(objections):
+                    raise RuntimeError("Glossary history changed. Preview again.")
+                resolved += changed
             db.execute(
                 "INSERT INTO lexeme_book_checks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", row
             )
@@ -417,6 +539,7 @@ def reconcile(source, backups, *, confirmed=False, **options):
         **report,
         "backup": str(backup),
         "applied_references": len(proofs),
+        "glossary_example_blocks_resolved": resolved,
         "staged_candidates": len(candidates),
         "live_mutation": "backup_guarded_additive",
     }
@@ -444,7 +567,14 @@ def finish(live, workspace, backups):
         **{
             k: v
             for k, v in result.items()
-            if k not in ("sample", "proposed_references", "blocked_glossary_details")
+            if k
+            not in (
+                "sample",
+                "proposed_references",
+                "blocked_glossary_details",
+                "unmatched_entries",
+                "lexical_enrichment",
+            )
         },
     }
     atomic_json(workspace / book_finish.REFERENCES, record)

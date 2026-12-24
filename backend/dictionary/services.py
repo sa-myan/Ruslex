@@ -20,6 +20,7 @@ from .validation import (
     fields,
     identifier,
     identity,
+    russian_value,
     string,
 )
 
@@ -215,6 +216,8 @@ def save_record(
         for index, column in enumerate(columns)
     }
     parent = _record_parent(word_id, table, sense_id)
+    if table in {"examples", "patterns"}:
+        values[columns[0]] = russian_value(values[columns[0]])
     records = RECORD_MODELS[table].objects.using(LEXICON)
 
     if record_id is None:
@@ -467,7 +470,9 @@ def save_component(word_id: int, data: dict, component_id: int | None = None) ->
         "expression_id": word_id,
         "word_id": target.id,
         "position": identifier(data, "position"),
-        "surface": string(data, "surface", required=False, maxlen=120) or "",
+        "surface": russian_value(
+            string(data, "surface", required=False, maxlen=120) or ""
+        ),
         "notes": string(data, "notes", required=False, maxlen=3000) or "",
     }
     records = models.ExpressionComponent.objects.using(LEXICON)

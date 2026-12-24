@@ -11,7 +11,7 @@ from contextlib import nullcontext
 
 from lexicon_core import book_refs, repair
 from lexicon_core.reference_review import TEACHING_FORMAT, EXAMPLE_LIMITATION, LEXICAL_REJECTION
-from . import book_reference_scan, quality
+from . import book_reference_scan, quality, reference_material
 from .storage import atomic_json, read_database, write_database
 from .pronunciations import _backup, _check
 from .provider import opencode, ModelResponseError, ContextLimit, response_model, requested_model_only
@@ -92,6 +92,7 @@ def candidates(db, *, record=None, teaching=False, fresh=False, entry_ids=()):
     requested = set(entry_ids)
     blocked = set()
     page_tokens = {}
+    outside_drills = {}
     for wid, pid, surface in db.execute("""SELECT lexeme_id,page_id,surface
         FROM lexeme_book_refs WHERE kind='import' ORDER BY lexeme_id,page_id,surface"""):
         if wid not in words or pid not in pages or (requested and wid not in requested):
@@ -103,10 +104,15 @@ def candidates(db, *, record=None, teaching=False, fresh=False, entry_ids=()):
         key = (wid,pid,surface)
         if pid not in page_tokens:
             page_tokens[pid] = book_refs.surface_tokens(page["markdown"])
+            outside_drills[pid] = reference_material.non_drill_tokens(page["markdown"])
         history = prior.get(key, [])
         decisions = []
         if not book_refs.contains_surface(page_tokens[pid], book_refs.surface_tokens(surface)):
             outcome = "surface_missing_from_ocr"
+        elif not book_refs.contains_surface(
+            outside_drills[pid], book_refs.surface_tokens(surface)
+        ):
+            outcome = "drill_only"
         elif teaching and not teaching_blockers(history):
             outcome = "not_a_teaching_removal"
         elif not teaching and any(row[-1] for row in history):

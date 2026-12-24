@@ -9,11 +9,10 @@ from lexicon_core.book_refs import table as reference_table
 import fcntl
 import json
 import re
-import unicodedata
 from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
-from lexicon_core import repair, book_refs, reference_review
+from lexicon_core import repair, book_refs, reference_review, russian_text
 from .storage import read_database, write_database, snapshot, atomic_json
 from .provider import opencode, ModelResponseError, ContextLimit, response_model
 from .progress import AIProgress
@@ -164,18 +163,8 @@ def validate(item, result, kind):
                 "Kept evidence needs a verbatim contextual excerpt"
             )
         if result["decision"] == "keep":
-
-            def tokens(value):
-                return re.findall(
-                    r"[а-яё0-9]+(?:[-‑][а-яё0-9]+)*",
-                    unicodedata.normalize("NFC", value)
-                    .replace("\u0301", "")
-                    .replace("\u0300", "")
-                    .lower(),
-                )
-
-            target = tokens(item["link"]["surface"])
-            quoted = tokens(excerpt)
+            target = book_refs.surface_tokens(item["link"]["surface"])
+            quoted = book_refs.surface_tokens(excerpt)
             if not target or not any(
                 quoted[i : i + len(target)] == target
                 for i in range(len(quoted) - len(target) + 1)
@@ -217,6 +206,7 @@ def validate(item, result, kind):
         for key in ("russian", "english"):
             if not isinstance(value.get(key), str) or not 1 <= len(value[key]) <= 700:
                 raise ValueError("Example text missing or too long")
+        russian_text.checked(value["russian"])
         if not re.search("[а-яёА-ЯЁ]", value["russian"]):
             raise ValueError("Russian text required")
         ids(value.get("pattern_ids"), patterns)
@@ -687,17 +677,18 @@ def apply(source, work, backups, *, confirmed):
                     for eid in l["example_ids"]
                 ]
                 for example in result["new_examples"]:
+                    russian = russian_text.checked(example["russian"])
                     found = repair.rows(
                         db,
                         "SELECT * FROM examples WHERE sense_id=? AND russian=? AND active=1",
-                        (sid, example["russian"]),
+                        (sid, russian),
                     )
                     if found:
                         eid = found[0]["id"]
                     else:
                         eid = db.execute(
                             "INSERT INTO examples(sense_id,russian,english) VALUES(?,?,?)",
-                            (sid, example["russian"], example["english"]),
+                            (sid, russian, example["english"]),
                         ).lastrowid
                         repair.set_origin(db, "examples", eid, "ai", model, work.name)
                         changed["new_examples"] += 1

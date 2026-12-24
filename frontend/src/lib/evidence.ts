@@ -1,5 +1,25 @@
+// Mirror lexicon_core.russian_text. Keep offsets for matching raw witnesses.
+export function russianReading(text: string, keepStress = true): string {
+  const accented = 'ÁÉÓÝáéóýAEOYaeoy';
+  const russian = 'АЕОУаеоуАЕОУаеоу';
+  const visual = 'ABCEHKMOPTXaceopxy';
+  const cyrillic = 'АВСЕНКМОРТХасеорху';
+  return text.replace(/[\p{L}\p{M}\p{N}_]+/gu, (token) => {
+    const count = token.match(/[А-Яа-яЁё]/gu)?.length ?? 0;
+    if (!count || !/\p{Script=Latin}/u.test(token)) return token;
+    let fixed = token.replace(
+      /[ÁÉÓÝáéóý]|[AEOYaeoy](?=\u0301)/gu,
+      (c) => russian[accented.indexOf(c)] + (keepStress && accented.indexOf(c) < 8 ? '\u0301' : ''),
+    );
+    if (count >= 2 && fixed.match(/\p{Script=Latin}/gu)?.length === 1) {
+      fixed = fixed.replace(/[ABCEHKMOPTXaceopxy]/u, (c) => cyrillic[visual.indexOf(c)]);
+    }
+    return /^[А-Яа-яЁё\u0300\u0301\u0308\u0306]+$/u.test(fixed) ? fixed : token;
+  });
+}
+
 export function foldEvidence(value: string): string {
-  return value
+  return russianReading(value, false)
     .normalize('NFC')
     .replace(/[\u0301\u0300]/g, '')
     .replace(/\s+/g, ' ')
@@ -22,10 +42,11 @@ export function evidenceSegments(text: string, surface: string): { text: string;
   const target = foldEvidence(surface).trim();
   const positions: number[] = [];
   // Map normalized positions to original character boundaries, retaining accents.
+  const repaired = russianReading(text, false);
   let normalized = '';
   for (let i = 0; i < text.length;) {
     const start = i;
-    let char = text[i++];
+    let char = repaired[i++];
     while (i < text.length && /[\u0301\u0300]/.test(text[i])) char += text[i++];
     const value = foldEvidence(char);
     for (const c of value) {
@@ -113,7 +134,7 @@ export function markEvidence(root: HTMLElement, surface: string, context = ''): 
 }
 
 export function cleanEvidence(value: string): string {
-  return value
+  return russianReading(value)
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/(^|\s)#{1,6}\s+/g, '$1')

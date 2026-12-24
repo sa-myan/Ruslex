@@ -6,6 +6,7 @@ independent records. Optional sense links prevent guessing homograph meaning.
 from __future__ import annotations
 
 import unicodedata
+from lexicon_core.russian_text import corrected
 from collections import defaultdict
 from datetime import datetime, timezone
 
@@ -55,7 +56,7 @@ def display_lemma(lemma: str, rows: list[dict]) -> str:
 def normalize_stressed(value: object, lemma: str) -> str:
     if not isinstance(value, str):
         raise ValueError("Stressed spelling must be text")
-    value = unicodedata.normalize("NFC", value.strip())
+    value = unicodedata.normalize("NFC", corrected(value.strip()))
     if not value or len(value) > 150:
         raise ValueError("Invalid stressed spelling length")
     source = unicodedata.normalize("NFC", lemma)

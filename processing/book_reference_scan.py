@@ -4,7 +4,8 @@ from collections import defaultdict
 import re
 import unicodedata
 
-from lexicon_core import book_refs, repair
+from lexicon_core import book_refs, repair, reference_review
+from . import reference_material
 from .pronunciations import _backup, _check
 from .storage import read_database, write_database
 
@@ -35,6 +36,41 @@ def _glossary_key(line):
     return None
 
 
+def _glossary_lines(markdown, extended, aspect_pairs):
+    for raw in markdown.splitlines():
+        witness = raw.strip()
+        line = book_refs.ocr_stress(witness) if extended else witness
+        key = _glossary_key(line)
+        if key:
+            yield witness, key, "glossary", None
+        elif extended and "/" in line:
+            pair = reference_material.verb_gloss(_source_headword(line))
+            if pair and frozenset(pair[0]) in aspect_pairs:
+                heads, gloss = pair
+                for head in heads:
+                    yield witness, (head, gloss), "verb_pair", aspect_pairs[
+                        frozenset(heads)
+                    ]
+
+
+def glossary_objections(db, wid, pid, surface, gloss):
+    """Return only resolvable, same-form example objections or an empty list."""
+    if db.execute(
+        "SELECT 1 FROM lexeme_book_checks WHERE lexeme_id=? AND page_id=?", (wid, pid)
+    ).fetchone():
+        return []
+    prior = repair.rows(
+        db,
+        """SELECT * FROM lexeme_book_prior
+        WHERE lexeme_id=? AND page_id=? AND blocks=1""",
+        (wid, pid),
+    )
+    for r in prior:
+        if r["surface"] != surface or not reference_review.acknowledged_gloss(r, gloss):
+            return []
+    return prior
+
+
 def _unconfirmed_entries(db):
     if not book_refs.has_table(db, book_refs.CHECKS):
         raise ValueError("Deploy the book reference schema upgrade first")
@@ -46,7 +82,7 @@ def _unconfirmed_entries(db):
     """)}
 
 
-def _scan(db, *, targets=None, books=None, confirmed=()):
+def _scan(db, *, targets=None, books=None, confirmed=(), extended=False):
     missing = _unconfirmed_entries(db) if targets is None else targets
     words = repair.rows(db, """
         SELECT id,lemma,pos,entry_type FROM lexemes WHERE human_status!='hidden'
@@ -70,14 +106,24 @@ def _scan(db, *, targets=None, books=None, confirmed=()):
         if wid in missing:
             meanings[wid].append(sense)
 
-    # A positive structured match never supersedes a previous objection on
-    # the same page. Previously evaluated uncertainty also remains excluded.
+    # Legacy scan always respects every block. Reconciliation can separately
+    # resolve explicit example-only objections after exact glossary validation.
     blocked = {tuple(row) for row in db.execute("""
         SELECT lexeme_id,page_id FROM lexeme_book_prior WHERE blocks=1
         UNION
         SELECT lexeme_id,page_id FROM lexeme_book_checks WHERE decision!='present'
     """)}
 
+    # Only share a translation across two verbs if Ruslex already confirms
+    # their aspect relation. Other paired rows remain candidates for review.
+    aspect_pairs = defaultdict(set)
+    if extended:
+        for left, right in db.execute("""SELECT source_lexeme_id,target_lexeme_id
+                FROM lexeme_relations WHERE relation_type='aspect_pair'"""):
+            if left in headwords and right in headwords:
+                aspect_pairs[frozenset((headwords[left], headwords[right]))].update(
+                    (left, right)
+                )
     headword_matches = set()
     accepted = {}
     blocked_matches = {}
@@ -99,18 +145,26 @@ def _scan(db, *, targets=None, books=None, confirmed=()):
                 if tokens[offset:offset + len(wanted)] == wanted:
                     headword_matches.add(wid)
 
-        for raw_line in markdown.splitlines():
-            witness = raw_line.strip()
-            key = _glossary_key(witness)
-            if not key:
-                continue
+        for witness, key, kind, allowed_ids in _glossary_lines(
+            markdown, extended, aspect_pairs
+        ):
             matching = by_gloss.get(key, set())
             if len(matching) != 1:
                 continue
             wid = next(iter(matching))
             if wid not in targets or (wid, book_id) in accepted or (wid, book_id) in confirmed:
                 continue
-            if (wid, page_id) in blocked:
+            word = targets[wid]
+            if kind == "verb_pair" and (
+                wid not in allowed_ids
+                or word["pos"] not in ("VERB", "INFN")
+                or word["entry_type"] != "word"
+            ):
+                continue
+            objections = []
+            if extended and (wid, page_id) in blocked:
+                objections = glossary_objections(db, wid, page_id, *key)
+            if (wid, page_id) in blocked and not objections:
                 blocked_matches[wid, page_id] = {
                     "entry_id": wid, "lemma": targets[wid]["lemma"], "book": title,
                     "page_id": page_id, "printed_page": printed_page, "witness": witness,
@@ -125,7 +179,6 @@ def _scan(db, *, targets=None, books=None, confirmed=()):
                     ],
                 }
                 continue
-            word = targets[wid]
             item = {
                 "word": word,
                 "meanings": meanings[wid],
@@ -133,16 +186,43 @@ def _scan(db, *, targets=None, books=None, confirmed=()):
                 "page": markdown,
             }
             try:
-                row = book_refs.check_row(item, {
-                    "decision": "present", "confidence": "high", "excerpt": witness,
-                    "reason": "Exact bilingual glossary row matches one dictionary entry and its stored gloss.",
-                }, "deterministic:glossary-row-v1")
+                row = book_refs.check_row(
+                    item,
+                    {
+                        "decision": "present",
+                        "confidence": "high",
+                        "excerpt": witness,
+                        "reason": "Exact bilingual glossary row matches one dictionary entry and its stored gloss.",
+                    },
+                    (
+                        "deterministic:verb-pair-v1"
+                        if kind == "verb_pair"
+                        else "deterministic:glossary-row-v1"
+                    ),
+                )
             except ValueError:
                 continue
-            accepted[wid, book_id] = (row, {
-                "entry_id": wid, "lemma": word["lemma"], "book": title, "book_id":book_id,
-                "page_id": page_id, "printed_page": printed_page, "witness": row[10],
-            })
+            accepted[wid, book_id] = (
+                row,
+                {
+                    "entry_id": wid,
+                    "lemma": word["lemma"],
+                    "book": title,
+                    "book_id": book_id,
+                    "page_id": page_id,
+                    "printed_page": printed_page,
+                    "witness": row[10],
+                    **(
+                        {
+                            "format": kind,
+                            "gloss": key[1],
+                            "example_objections": [r["reason"] for r in objections],
+                        }
+                        if extended
+                        else {}
+                    ),
+                },
+            )
 
     report = {
         "entries_scanned": len(missing),
@@ -225,7 +305,11 @@ def fresh_candidates(db, *, record=None, entry_ids=()):
     """):
         best_by_word = {}
         for raw_line in markdown.splitlines():
-            line = " ".join(_source_headword(raw_line).split())
+            if reference_material.drill(
+                reference_material.clean_line(reference_review.normalize(raw_line))
+            ):
+                continue
+            line = " ".join(_source_headword(book_refs.ocr_stress(raw_line)).split())
             if len(line) < 16 or "|" in line or line.startswith("#"):
                 continue
             for match in headwords.finditer(line):

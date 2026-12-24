@@ -15,6 +15,7 @@ import json
 import re
 import sqlite3
 import unicodedata
+from lexicon_core import russian_text
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -409,6 +410,8 @@ def validate(response: object, batch: list[dict]) -> list[dict]:
                     or len(value) > maximum
                 ):
                     raise ValueError("Invalid construction " + field)
+            for field in ("pattern", "example_russian"):
+                entry[field] = russian_text.checked(entry[field])
             if not re.search(r"[а-яё]", entry["pattern"].casefold()):
                 raise ValueError("A construction needs a Russian canonical pattern")
             if not re.search(r"[а-яё]", entry["example_russian"].casefold()):
@@ -842,7 +845,8 @@ def apply(
                         raise RuntimeError(
                             "Expression changed since scan; approval refused"
                         )
-            pattern_key = key(item["pattern"])
+            pattern = russian_text.checked(item["pattern"])
+            pattern_key = key(pattern)
             row = db.execute(
                 "SELECT id FROM constructions WHERE pattern_key=?", (pattern_key,)
             ).fetchone()
@@ -854,7 +858,7 @@ def apply(
                            pattern,pattern_key,meaning,grammar,human_status,created_at)
                        VALUES(?,?,?,?,?,?)""",
                     (
-                        item["pattern"],
+                        pattern,
                         pattern_key,
                         item["meaning"],
                         item["grammar"],
@@ -871,7 +875,11 @@ def apply(
             example_cursor = db.execute(
                 """INSERT OR IGNORE INTO construction_examples(construction_id,russian,english)
                    VALUES(?,?,?)""",
-                (construction_id, item["example_russian"], item["example_english"]),
+                (
+                    construction_id,
+                    russian_text.checked(item["example_russian"]),
+                    item["example_english"],
+                ),
             )
             if example_cursor.rowcount and repair.installed(db):
                 repair.set_origin(

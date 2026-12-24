@@ -14,6 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .ocr import normalize
+from lexicon_core.russian_text import LATIN
 from .lexical_pos import suspicious_identity, unverified_form_headword
 from .provider import opencode, response_model, ModelResponseError, ContextLimit
 from .parallel import process_batches, MAX_WORKERS
@@ -186,7 +187,8 @@ def validate_decisions(batch: list[dict], response: dict) -> list:
                     entry_type = value.get("entry_type", "word")
                     pair = (lemma, pos, entry_type)
                     if (
-                        pair not in allowed
+                        LATIN.search(lemma)
+                        or pair not in allowed
                         or pair in entries
                         or suspicious_identity(lemma, pos)
                         or unverified_form_headword(pos)

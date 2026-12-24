@@ -42,3 +42,11 @@ it('matches a phrase across OCR line breaks and preserves its original spacing',
   expect(parts.filter((part) => part.hit).map((part) => part.text)).toEqual(['ВЗЯ́Л\n  и']);
   expect(parts.map((part) => part.text).join('')).toBe('Он ВЗЯ́Л\n  и прочитал письмо.');
 });
+
+it('highlights mixed OCR stress without editing original Russian or folding Latin text', () => {
+  const source = 'Водá вода́ водá agua café';
+  const parts = evidenceSegments(source, 'вода');
+  expect(parts.filter((p) => p.hit).map((p) => p.text)).toEqual(['Водá', 'вода́', 'водá']);
+  expect(parts.map((p) => p.text).join('')).toBe(source);
+  expect(foldEvidence('Áнна Антóн é café')).toBe('анна антон é café');
+});

@@ -76,3 +76,57 @@ an empty forms array until migration.
 
 Example: a search for `читаю` can find the lexeme `читать`, while page
 references still distinguish where `читаю` was *actually encountered*.
+
+## Search without a saved paradigm
+
+The web app checks the saved form index and also analyzes a single Russian
+word locally with pymorphy3. This covers words with missing or ambiguous
+generated paradigms. It considers dictionary analyses with a compatible part
+of speech. Exact headwords rank first, then inflection matches, then prefix,
+substring and sense matches. All normal visibility and book filters apply.
+Stress and case are optional, and й stays distinct from и even with old indexes.
+
+- `давай` finds `давать`. Search never follows the aspect link to `дать`.
+- `дай` finds `дать`.
+- `кошек` finds `кошка`.
+
+A form can have several valid analyses. A lookup never writes to the lexicon,
+regenerates paradigms or supplies book evidence. Rebuild and deploy the web
+image to install the analyzer. No data backfill is needed for search.
+
+## Mixed Latin and Cyrillic spellings
+
+The importer normalizes Russian tokens before extracting forms. The reader
+displays Cyrillic vowels with combining stress marks while the original OCR
+and verbatim evidence remain available for verification. For example, the last
+character of `водá` is Latin U+00E1. Its corrected form is `вода́` with Cyrillic
+U+0430 and combining U+0301. The stored headword is `вода`. The same rules
+apply to pasted Russian text. English translations and independent Latin
+terms in a Russian sentence are preserved.
+
+After rebuilding the processing image, preview the dictionary repair.
+
+~~~sh
+./process.sh russian-cleanup --details
+~~~
+
+The report separates original OCR counts from changes to stored headwords,
+inflected forms, stressed spellings, examples, patterns, construction text
+and expression components. The default preview shows up to 12 rows per list.
+The details may contain private text. The unresolved list is diagnostic only.
+Check it for homographs, protected identities and ambiguous spellings.
+The command never merges entries or reassigns references.
+
+When the preview is satisfactory and no processing or unpromoted book workspace
+depends on the current database, apply and verify.
+
+~~~sh
+./process.sh russian-cleanup --confirm
+./process.sh russian-cleanup
+~~~
+
+Confirmation repeats the checks, creates a verified backup before changes and
+uses a single transaction. Only matching origin, review and example coverage
+hashes are carried forward. Historical model checkpoints and source pages
+remain unchanged, so original OCR counts persist even after a successful
+repair. No model calls are made.

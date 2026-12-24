@@ -1,0 +1,148 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from dictionary.search_rank import folded
+from dictionary.validation import identity, BadRequest, russian_value
+from lexicon_core import book_refs, repair, russian_text as ru
+from processing import ocr, paradigms, russian_cleanup, reference_material
+from processing.storage import read_database
+
+
+class RussianTextTests(unittest.TestCase):
+    def test_accented_and_plain_letters(self):
+        text = "Áнна, Антóн, водá, водá, кoшка, ёж, мой. École café X H2O мQт"
+        expected = "А́нна, Анто́н, вода́, вода́, кошка, ёж, мой. École café X H2O мQт"
+        self.assertEqual(ru.corrected(text), expected)
+        self.assertEqual(ru.corrected(expected), expected)
+        self.assertEqual(len(ru.ocr_stress(text)), len(text))
+        self.assertEqual(ru.plain("водá дáй ёж"), "вода дай ёж")
+        self.assertNotEqual(folded("давай"), folded("даваи"))
+        self.assertEqual(folded("Ёж"), folded("еж"))
+        self.assertEqual(book_refs.surface_tokens("водá водq там"), ["вода", "там"])
+        with self.assertRaises(BadRequest):
+            russian_value("water")
+
+    def test_prevention(self):
+        self.assertEqual(identity({"lemma": "Водá", "pos": "NOUN"})["lemma"], "вода")
+        self.assertEqual(russian_value("Этo водá. NASA"), "Это вода́. NASA")
+        for invalid in ("water", "водq", "NASAв"):
+            with self.assertRaises(BadRequest):
+                identity({"lemma": invalid, "pos": "NOUN"})
+        with self.assertRaises(BadRequest):
+            russian_value("Это водq.")
+        forms = [s for s, _ in ocr.tokenize("Водá, Áнна, Антóн. кoшка вoдq café.")]
+        self.assertEqual(forms, ["вода", "анна", "антон", "кошка"])
+        self.assertEqual(
+            reference_material.non_drill_tokens("ту - ут\nЯ вижу ту кошку."),
+            [None, "я", "вижу", "ту", "кошку"],
+        )
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.db = root / "lexicon.db"
+        self.backups = root / "backups"
+
+    def fixture(self):
+        with sqlite3.connect(self.db) as db:
+            db.executescript(
+                (
+                    Path(__file__).parent / "fixtures/empty_lexicon_schema.sql"
+                ).read_text()
+            )
+            db.executescript(paradigms.SCHEMA)
+            repair.migrate(db)
+            db.executescript("""
+                INSERT INTO books VALUES(1,'First','');
+                INSERT INTO pages VALUES(1,1,1,1,'Водá. Café.','test');
+                INSERT INTO lexemes(id,lemma,pos) VALUES (1,'водá','NOUN'),(2,'кoшка','NOUN'),
+                    (3,'кошка','NOUN'),(4,'тoм','NOUN'),(5,'водq','NOUN');
+                INSERT INTO lexeme_book_prior VALUES(4,1,'том','old','remove','Wrong word','human',1);
+                INSERT INTO senses(id,lexeme_id,meaning) VALUES(1,1,'water');
+                INSERT INTO examples(id,sense_id,russian,english) VALUES(1,1,'Это водá.','Water, café.');
+                INSERT INTO patterns(id,sense_id,pattern) VALUES(1,1,'водá + X');
+                INSERT INTO lexeme_forms VALUES(1,3,'кошка','NOUN','кóшек','bad','gent','manual','fixture');
+            """)
+            for table in ("examples", "patterns"):
+                repair.set_origin(db, table, 1, "ai", "saved-model", "old")
+            db.execute(
+                "UPDATE content_origins SET reviewed_hash=content_hash, reviewed_by='editor'"
+            )
+            db.execute(
+                """INSERT INTO example_patterns SELECT 1,1,e.content_hash,p.content_hash,'manual'
+                FROM content_origins e, content_origins p WHERE e.record_type='examples' AND p.record_type='patterns'"""
+            )
+
+    def test_safe_repairs_keep_review_history_and_source(self):
+        self.fixture()
+        original = self.db.read_bytes()
+        preview = russian_cleanup.clean(self.db, self.backups)
+        self.assertEqual(original, self.db.read_bytes())
+        self.assertEqual(preview["dictionary_fixes"], 4)
+        self.assertEqual(preview["original_ocr"]["mixed_tokens"], 1)
+        self.assertEqual(
+            {r["reason"] for r in preview["unresolved"]},
+            {"ambiguous_or_latin", "collision", "protected_identity"},
+        )
+        result = russian_cleanup.clean(self.db, self.backups, confirmed=True)
+        self.assertEqual(result["applied"], 4)
+        with read_database(Path(result["backup"])) as db:
+            self.assertEqual(
+                db.execute("SELECT lemma FROM lexemes WHERE id=1").fetchone()[0], "водá"
+            )
+        with read_database(self.db) as db:
+            self.assertEqual(
+                [r[0] for r in db.execute("SELECT lemma FROM lexemes ORDER BY id")],
+                ["вода", "кoшка", "кошка", "тoм", "водq"],
+            )
+            self.assertEqual(
+                db.execute("SELECT markdown FROM pages").fetchone()[0], "Водá. Café."
+            )
+            self.assertEqual(
+                tuple(db.execute("SELECT russian,english FROM examples").fetchone()),
+                ("Это вода́.", "Water, café."),
+            )
+            self.assertEqual(
+                tuple(db.execute("SELECT form,form_key FROM lexeme_forms").fetchone()),
+                ("кошек", "кошек"),
+            )
+            for table in ("examples", "patterns"):
+                row = db.execute(f"SELECT * FROM {table}").fetchone()
+                self.assertEqual(
+                    repair.origin(db, table, row),
+                    {"origin": "ai", "reviewed": True, "model": "saved-model"},
+                )
+                link = db.execute("SELECT * FROM example_patterns").fetchone()
+                self.assertEqual(
+                    link[table[:-1] + "_hash"],
+                    repair.fingerprint(repair.record_content(table, row)),
+                )
+        self.assertEqual(
+            russian_cleanup.clean(self.db, self.backups, confirmed=True)[
+                "live_mutation"
+            ],
+            "none",
+        )
+
+    def test_changed_during_backup(self):
+        self.fixture()
+
+        def concurrent_change(*args):
+            with sqlite3.connect(self.db) as db:
+                db.execute("UPDATE examples SET russian='Изменено.'")
+            return "unused"
+
+        with patch.object(russian_cleanup, "_backup", side_effect=concurrent_change):
+            with self.assertRaisesRegex(RuntimeError, "changed"):
+                russian_cleanup.clean(self.db, self.backups, confirmed=True)
+        with read_database(self.db) as db:
+            self.assertEqual(
+                db.execute("SELECT russian FROM examples").fetchone()[0], "Изменено."
+            )
+            self.assertEqual(
+                db.execute("SELECT lemma FROM lexemes WHERE id=1").fetchone()[0], "водá"
+            )

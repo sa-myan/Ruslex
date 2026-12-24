@@ -69,3 +69,11 @@ it('renders only a verified protected local attachment mapping', () => {
     renderTextbookMarkdown('![x](img.png)', { 'img.png': 'javascript:alert(1)' }),
   ).not.toContain('<img');
 });
+
+it('repairs Russian stress in rendered OCR while keeping image keys and translations', () => {
+  const html = renderTextbookMarkdown('**Водá** Антóн кoшка café ![a](водá.jpg)', {
+    'водá.jpg': '/api/source-media/1',
+  });
+  expect(html).toContain('Вода́</strong> Анто́н кошка café');
+  expect(html).toContain('src="/api/source-media/1"');
+});

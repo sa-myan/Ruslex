@@ -1,3 +1,4 @@
+import { russianReading } from './evidence';
 import MarkdownIt from 'markdown-it';
 import katex from '@traptitech/markdown-it-katex';
 
@@ -7,6 +8,10 @@ const markdown = new MarkdownIt({ html: false, breaks: true }).use(katex, {
   trust: false,
   throwOnError: false,
 });
+
+// Correct only visible text, keeping Markdown destinations and media keys intact.
+markdown.renderer.rules.text = (tokens, index) =>
+  markdown.utils.escapeHtml(russianReading(tokens[index].content));
 
 markdown.renderer.rules.table_open = () => '<div class="textbook-table"><table>\n';
 markdown.renderer.rules.table_close = () => '</table></div>\n';

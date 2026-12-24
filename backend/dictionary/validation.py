@@ -5,7 +5,7 @@ without opening either SQLite database or starting the application.
 """
 
 import re
-import unicodedata
+from lexicon_core import russian_text
 from urllib.parse import urlsplit
 
 from .catalog import ANIMACIES, ASPECTS, POS
@@ -42,6 +42,15 @@ def string(
     ):
         fail(f"Invalid {key}")
     return value.strip()
+
+
+def russian_value(text: str) -> str:
+    if text and russian_text.LATIN.search(text) and not russian_text.CYR.search(text):
+        fail("Enter Russian text in Cyrillic")
+    try:
+        return russian_text.checked(text)
+    except ValueError as exc:
+        raise BadRequest(str(exc)) from exc
 
 
 def identifier(data: dict, key: str, *, nullable: bool = False) -> int | None:
@@ -93,7 +102,7 @@ def identity(data: dict, current=None) -> dict:
         fail("Lemma required")
 
     lemma = " ".join(lemma.split()).strip()
-    lemma = unicodedata.normalize("NFC", lemma).replace("\u0301", "").casefold()
+    lemma = russian_text.plain(lemma).casefold()
     pattern = (
         ABBREVIATION_PATTERN
         if kind == "abbreviation"

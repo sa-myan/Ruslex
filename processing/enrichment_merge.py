@@ -20,6 +20,7 @@ from .storage import (
     new_word_ids,
 )
 from .taxonomy import seed_tags
+from lexicon_core import russian_text
 from .validation import validate_lexemes, validate_pages, normalized
 from .workflow import find_or_add_word, insert_senses
 
@@ -168,7 +169,7 @@ def apply_enrichment(workspace: Path) -> dict:
                     db.execute(
                         """INSERT INTO expression_components
                         (expression_id,word_id,position,surface) VALUES (?,?,?,?)""",
-                        (expression_id, word_id, position, component["surface"]),
+                        (expression_id, word_id, position, russian_text.checked(component["surface"])),
                     )
                 statistics["new_expressions"] += 1
             for attestation in expression["attestations"]:

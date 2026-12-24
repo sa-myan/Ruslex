@@ -646,6 +646,7 @@ works on core version 5 or later with the updated processing image.
 ```sh
 ./process.sh book-reconcile
 ./process.sh book-reconcile --entry-id 40 --entry-id 1582
+./process.sh book-reconcile --list-missing-meanings
 ./process.sh book-reconcile --all-books
 ```
 
@@ -671,7 +672,25 @@ unrecognized morphology and discontinuous phrases can still leave gaps.
 - `entry_book_pairs_for_review` counts unresolved entry and book combinations.
   A single combination may have many candidate pages and forms.
 - `proposed_references` lists the only automatic approvals, using the existing
-  unique full-row glossary rule. Explicit prior objections remain protected.
+  unique full-row glossary rule. A bilingual pair of infinitives requires a
+  saved aspect link and an exact stored translation for each proposed verb.
+  A prior AI removal can be resolved only when it explicitly acknowledges
+  the matching sense and objects only to example quality. The report quotes
+  those objections. Human rejections and conflicting decisions remain protected.
+- `entries_by_outcome` counts each entry once. `match_counts` may count
+  multiple forms on one page. Alphabet and syllable drills are filtered
+  locally. A separate usable occurrence on the same page is still considered.
+- `structured_matches` identifies grammar tables and paired verb rows.
+  Table structure helps prioritize review. A conjugation or declension
+  heading alone cannot confirm an entry.
+- `unmatched_entries` lists entries without any confirmed book or match in
+  the full corpus. Wider scans can also count entries with no hits in their
+  remaining books. Those partially sourced entries stay out of this list.
+- `lexical_enrichment` separates missing, inactive and empty senses from
+  inadequate context. Use `--list-missing-meanings` for the complete list.
+- `entries_with_mixed_script_hits` counts entries located using normalized
+  Russian spellings. See [Russian spelling cleanup](WORD_FORMS.md#mixed-latin-and-cyrillic-spellings)
+  for the separate audit and repair of stored dictionary records.
 - `sample` shows a few unresolved passages. Review the scope and proposals
   before confirming. The search does not call a model or read model credentials.
 

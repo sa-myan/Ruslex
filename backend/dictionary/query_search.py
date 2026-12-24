@@ -13,7 +13,8 @@ from .catalog import PARTS_OF_SPEECH, STATUSES
 from .models import Lexeme, Sense
 from .pronunciation import pronunciations_for, display_lemma
 from .abbreviation_display import display as display_abbreviation
-from .inflections import ids_matching as form_ids_matching
+from .inflections import ids_matching as form_ids_matching, known_lemmas
+from lexicon_core.russian_text import plain
 from .query_helpers import (
     LEXICON,
     _page_counts,
@@ -294,7 +295,7 @@ def _filter_sources(queryset, params):
     return queryset.filter(id__in=RawSQL(sql, arguments))
 
 
-def _rank_words(words: list, query: str, english: bool) -> list:
+def _rank_words(words: list, query: str, english: bool, surface: str) -> list:
     matching_senses = defaultdict(list)
     for item in Sense.objects.using(LEXICON).filter(
         lexeme_id__in=[entry.id for entry in words], active=1
@@ -306,11 +307,18 @@ def _rank_words(words: list, query: str, english: bool) -> list:
         if not english
         else set()
     )
+    analyses = known_lemmas(surface) if not english and words else ()
     ranked = []
     for entry in words:
         tier = score(entry.lemma, matching_senses[entry.id], query, english=english)
-        if entry.id in exact_forms and (tier is None or tier > 1):
-            tier = 1
+        if entry.id in exact_forms or (
+            analyses
+            and entry.entry_type == "word"
+            and (folded(entry.lemma), entry.pos) in analyses
+        ):
+            # Exact headwords first, then inflections, then prefix and text hits.
+            if tier != 0:
+                tier = 0.5
         if tier is None:
             continue
         ranked.append((tier, len(entry.lemma), folded(entry.lemma), entry.id, entry))
@@ -318,7 +326,8 @@ def _rank_words(words: list, query: str, english: bool) -> list:
 
 
 def search(params, *, allow_review: bool = False) -> dict:
-    query = folded(params.get("q", "").strip())
+    surface = plain(params.get("q", "").strip()).casefold()
+    query = folded(surface)
     if len(query) > 200:
         raise ValueError("Search text is too long")
 
@@ -331,7 +340,7 @@ def search(params, *, allow_review: bool = False) -> dict:
         words = [entry for entry in words if entry.id in allowed_ids]
     english = bool(re.search("[a-z]", query)) and not bool(re.search("[а-я]", query))
     if query:
-        words = _rank_words(words, query, english)
+        words = _rank_words(words, query, english, surface)
 
     result = paginate(words, page, size)
     result["items"] = summaries(result["items"], {"english": english, "query": query})

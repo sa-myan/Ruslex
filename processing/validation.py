@@ -1,10 +1,11 @@
 """Reject malformed or ungrounded model output before staging."""
 import re
+from lexicon_core import russian_text
 from .prompts import *
 from .taxonomy import TAG_SETS
 
 def normalized(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip().casefold()
+    return re.sub(r"\s+", " ", russian_text.corrected(text)).strip().casefold()
 
 
 def require_string(value, label, max_len=1000, allow_empty=False):
@@ -38,6 +39,7 @@ def validate_senses(senses):
             raise ValueError("Invalid patterns list")
         for pattern in patterns:
             require_string(pattern, "pattern", 160)
+            russian_text.checked(pattern)
             if not RUSSIAN.search(pattern):
                 raise ValueError("Pattern must contain Cyrillic text: " + pattern)
         examples = sense.get("examples")
@@ -46,6 +48,7 @@ def validate_senses(senses):
         for example in examples:
             ru = require_string(example.get("russian"), "Russian example", 350)
             translation = require_string(example.get("english"), "English example", 450)
+            russian_text.checked(ru)
             if not RUSSIAN.search(ru):
                 raise ValueError("Russian example has no Cyrillic")
             if RUSSIAN.search(translation):
@@ -107,7 +110,9 @@ def validate_pages(response, requested):
                 word = require_string(comp.get("lemma"), "component lemma", 100).lower()
                 if not WORD.fullmatch(word) or comp.get("pos") not in VALID_POS:
                     raise ValueError("Invalid expression component")
-                require_string(comp.get("surface"), "component surface", 100)
+                russian_text.checked(
+                    require_string(comp.get("surface"), "component surface", 100)
+                )
             attestations = entry.get("attestations")
             if not isinstance(attestations, list) or not attestations:
                 raise ValueError("Each extracted expression must be attested")
@@ -119,4 +124,3 @@ def validate_pages(response, requested):
         except ValueError as exc:
             raise ValueError(f"Expression {entry.get('lemma', '?')!r}: {exc}") from exc
     return items
-

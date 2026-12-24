@@ -143,7 +143,7 @@ case "$command" in
     esac
     compose run --rm --no-deps "$service" python -m processing.cli "$command" "$@"
     ;;
-  book-references|book-reconcile)
+  book-references|book-reconcile|russian-cleanup)
     case " $* " in
       *" --confirm "*) service=promoter ;;
       *) service=rehearsal ;;

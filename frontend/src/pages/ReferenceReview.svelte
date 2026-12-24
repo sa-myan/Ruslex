@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import ReviewActions from '../components/ReviewActions.svelte';
   import { errorMessage } from '../lib/errors';
-  import { evidenceSegments } from '../lib/evidence';
+  import { evidenceSegments, russianReading } from '../lib/evidence';
   import { request, mutate } from '../lib/http';
   import { readState, writeState } from '../lib/pageState';
 
@@ -216,7 +216,8 @@
           Passage {i + 1}
         {/if}
         <span lang="ru" class="block russian whitespace-pre-wrap"
-          >{#each evidenceSegments(text, item.surface) as part}{#if part.hit}<mark>{part.text}</mark
+          >{#each evidenceSegments(russianReading(text), item.surface) as part}{#if part.hit}<mark
+                >{part.text}</mark
               >{:else}{part.text}{/if}{/each}</span
         >
       </label>

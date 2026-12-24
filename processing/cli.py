@@ -142,10 +142,25 @@ def main(argv=None):
     )
     add_workspace(upgrade)
     upgrade.add_argument("--confirm", action="store_true")
+    spelling = commands.add_parser(
+        "russian-cleanup",
+        help="Inspect or repair mixed Latin and Cyrillic dictionary spellings",
+    )
+    spelling.add_argument("--confirm", action="store_true")
+    spelling.add_argument(
+        "--details",
+        action="store_true",
+        help="List every changed and unresolved record",
+    )
     refs = commands.add_parser("book-references", help="Recover book provenance from promoted workspaces, without AI")
     refs.add_argument("--confirm", action="store_true")
     reconcile = commands.add_parser("book-reconcile", help="Search for missing book references using Russian inflections, offline")
     reconcile.add_argument("--all-books", action="store_true", help="Include missing books for partially referenced entries")
+    reconcile.add_argument(
+        "--list-missing-meanings",
+        action="store_true",
+        help="List all scoped entries without a usable active meaning",
+    )
     reconcile.add_argument("--entry-id", action="append", type=int, default=[], help="Limit to these entries and show passages")
     reconcile.add_argument("--confirm", action="store_true", help="Apply strict glossary proofs and stage ambiguous passages for editors")
     finish_refs = commands.add_parser("book-reconcile-new", help="Reconcile a newly promoted book")
@@ -727,10 +742,22 @@ def main(argv=None):
             from .workspace_upgrade import upgrade
 
             result = upgrade(LIVE_DB, workspace_dir(args.name), confirmed=args.confirm)
+        elif args.command == "russian-cleanup":
+            from .russian_cleanup import clean
+
+            result = clean(
+                LIVE_DB, BACKUP_ROOT, confirmed=args.confirm, details=args.details
+            )
         elif args.command == "book-reconcile":
             from .morphology_references import reconcile
-            result = reconcile(LIVE_DB, BACKUP_ROOT, confirmed=args.confirm,
-                               all_books=args.all_books, entry_ids=args.entry_id)
+            result = reconcile(
+                LIVE_DB,
+                BACKUP_ROOT,
+                confirmed=args.confirm,
+                all_books=args.all_books,
+                entry_ids=args.entry_id,
+                list_missing_meanings=args.list_missing_meanings,
+            )
         elif args.command == "book-reconcile-new":
             from .morphology_references import finish
             result = finish(LIVE_DB, workspace_dir(args.name), BACKUP_ROOT)

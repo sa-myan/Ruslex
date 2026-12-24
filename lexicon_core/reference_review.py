@@ -34,7 +34,11 @@ def install(db):
 
 
 def normalize(value):
-    text = unicodedata.normalize("NFC", value).lower().replace("‑", "-")
+    text = (
+        unicodedata.normalize("NFC", book_refs.ocr_stress(value))
+        .lower()
+        .replace("‑", "-")
+    )
     return " ".join(text.replace("\u0301", "").replace("\u0300", "").split())
 
 
@@ -58,6 +62,33 @@ LEXICAL_REJECTION = re.compile(
 
 def conflicts(history):
     return [r for r in history if r["blocks"] and not example_only(r)]
+
+
+# Restricted to an explicit positive statement about the sense and a separate
+# complaint about example quality. Never infer a gloss from an old removal.
+_GLOSS_OBJECTION = re.compile(
+    r"(?:the )?(?:gloss(?:ary)?|translation) (?:gives|confirms|identifies|establishes|shows) "
+    r"(?:the )?(?:(?P<label>[a-z-]+) )?(?:sense|meaning),? but "
+    r"(?:(?:the )?(?:page|exercise|text) (?:gives|provides|has|contains) no "
+    r"(?:contextual )?(?:example|sentence)(?: of [a-z -]+)?|"
+    r"(?:the )?sentence(?: about [a-z -]+)? leaves the (?:adjective|verb|noun|word) blank)\.?"
+)
+
+
+def acknowledged_gloss(row, gloss):
+    text = " ".join(row["reason"].casefold().split())
+    match = _GLOSS_OBJECTION.fullmatch(text)
+    return (
+        row["decision"] == "remove"
+        and bool(row["model"].strip())
+        and not row["model"].casefold().startswith(("human", "manual"))
+        and not LEXICAL_REJECTION.search(text)
+        and bool(
+            match
+            and match["label"]
+            in (None, "intended", "correct", "listed", gloss.casefold())
+        )
+    )
 
 
 def example_only(row):

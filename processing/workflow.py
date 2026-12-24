@@ -1,4 +1,4 @@
-from lexicon_core import repair
+from lexicon_core import repair, russian_text
 
 """Resumable AI analysis and validated staging (no replacement build)."""
 import json
@@ -320,14 +320,18 @@ def insert_senses(db, lexeme_id: int, senses, *, model=""):
         for pattern in sense["patterns"]:
             cur = db.execute(
                 "INSERT INTO patterns(sense_id,pattern) VALUES(?,?)",
-                (sense_id, pattern.strip()),
+                (sense_id, russian_text.checked(pattern.strip())),
             )
             if repair.installed(db):
                 repair.set_origin(db, "patterns", cur.lastrowid, "ai", model=model)
         for example in sense["examples"]:
             cur = db.execute(
                 "INSERT INTO examples(sense_id,russian,english) VALUES(?,?,?)",
-                (sense_id, example["russian"].strip(), example["english"].strip()),
+                (
+                    sense_id,
+                    russian_text.checked(example["russian"].strip()),
+                    example["english"].strip(),
+                ),
             )
             if repair.installed(db):
                 repair.set_origin(db, "examples", cur.lastrowid, "ai", model=model)
@@ -335,7 +339,9 @@ def insert_senses(db, lexeme_id: int, senses, *, model=""):
 
 
 def find_or_add_word(db, lemma: str, pos: str, missing_words: set[str]):
-    lemma = lemma.strip().lower()
+    lemma = russian_text.checked(
+        russian_text.plain(lemma.strip()), lexical=True
+    ).lower()
     existing = db.execute(
         """SELECT id FROM lexemes WHERE lemma=? AND pos=?
                              AND entry_type IN ('word','abbreviation')""",
