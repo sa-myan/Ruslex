@@ -8,6 +8,7 @@ from collections import defaultdict
 import math
 
 from django.db import connections
+from lexicon_core.book_refs import REVIEWED_PLACES
 
 LEXICON = "lexicon"
 SQL_BATCH_SIZE = 400  # Below SQLite's traditional 999-variable limit.
@@ -25,7 +26,8 @@ def name_kinds():
     if not legacy_rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lexeme_names'"):
         return {}
     # A renamed entry or a newly defined common word must not stay hidden.
-    return {row["id"]: row["kind"] for row in legacy_rows("""
+    return {row["id"]: row["kind"] for row in legacy_rows(REVIEWED_PLACES + """
+        UNION ALL
         SELECT l.id,n.kind FROM lexeme_names n JOIN lexemes l ON l.id=n.lexeme_id
         AND (l.lemma,l.pos,l.entry_type)=(n.lemma,n.pos,n.entry_type)
         WHERE n.kind='geography' OR (l.human_status!='kept' AND l.notes=''

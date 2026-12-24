@@ -155,6 +155,7 @@ def main(argv=None):
     refs = commands.add_parser("book-references", help="Recover book provenance from promoted workspaces, without AI")
     refs.add_argument("--confirm", action="store_true")
     reconcile = commands.add_parser("book-reconcile", help="Search for missing book references using Russian inflections, offline")
+    reconcile.add_argument("--compact", action="store_true", help="Summarize coverage and show proposed witnesses only")
     reconcile.add_argument("--all-books", action="store_true", help="Include missing books for partially referenced entries")
     reconcile.add_argument(
         "--list-missing-meanings",
@@ -167,7 +168,7 @@ def main(argv=None):
         help="Only check strict glossary references. Leave review cards and no-hit labels alone.",
     )
     reconcile.add_argument("--entry-id", action="append", type=int, default=[], help="Limit to these entries and show passages")
-    reconcile.add_argument("--confirm", action="store_true", help="Apply strict glossary proofs and stage ambiguous passages for editors")
+    reconcile.add_argument("--confirm", action="store_true", help="Apply validated references and stage unresolved passages for review")
     finish_refs = commands.add_parser("book-reconcile-new", help="Reconcile a newly promoted book")
     add_workspace(finish_refs)
     finish_refs.add_argument("--confirm", action="store_true", required=True)
@@ -213,10 +214,14 @@ def main(argv=None):
     ref_review.add_argument("--confirm", action="store_true")
     ref_review.add_argument("--explain", action="store_true", help="Report why candidates were excluded (plan/status)")
     ref_review.add_argument("--entry-id", type=int, action="append", default=[],
-                            help="Show decisions for this ID or limit a teaching-material or fresh OCR run (repeatable)")
+                            help="Show decisions for one ID or limit a teaching-material, fresh OCR or staged run (repeatable)")
     ref_scope = ref_review.add_mutually_exclusive_group()
     ref_scope.add_argument("--review-teaching-material", action="store_true",
                            help="Review only legacy teaching-format removals for book membership")
+    ref_scope.add_argument("--review-staged", action="store_true",
+                           help="Use Astra only on unresolved, staged passages")
+    ref_scope.add_argument("--review-import", action="store_true",
+                           help="Limit staged Astra review to the current import receipt")
     ref_scope.add_argument("--review-new-ocr", action="store_true",
                            help="Use Astra on fresh OCR pages for entries with unconfirmed sources")
     media = commands.add_parser(
@@ -795,6 +800,9 @@ def main(argv=None):
                 list_missing_meanings=args.list_missing_meanings,
                 proofs_only=args.proofs_only,
             )
+            if args.compact:
+                for field in ("entries", "sample", "lexical_enrichment", "blocked_glossary_details", "match_counts", "structured_matches"):
+                    result.pop(field, None)
         elif args.command == "book-reconcile-new":
             from .morphology_references import finish
             result = finish(LIVE_DB, workspace_dir(args.name), BACKUP_ROOT)
@@ -834,27 +842,48 @@ def main(argv=None):
             )
         elif args.command == "book-reference-review":
             from . import book_membership
-            work = workspace_dir(args.name) / "book-membership"
+            workspace = workspace_dir(args.name)
+            work = workspace / "book-membership"
+            staged = args.review_staged or args.review_import
+            scope = None
+            if args.review_import:
+                from . import book_finish, book_stress
+                book = book_stress._context(LIVE_DB, workspace)["book"]
+                receipt = book_finish.receipt(workspace, book_finish.REFERENCES, book)
+                scope = {tuple(pair) for pair in (receipt or {}).get("review_pairs", [])}
+                if args.entry_id or args.max_items is not None:
+                    raise ValueError("Use --review-staged for a limited review")
+                work = workspace / "import-reference-review"
+                if not scope or book_finish.receipt(work, "completed.json", book):
+                    print(json.dumps({"review_pairs": len(scope), "already_completed": bool(scope),
+                                      "new_checks": 0, "live_mutation": "none"}))
+                    return
+            elif staged:
+                work = workspace / "staged-reference-review"
             if args.explain and args.action not in ("plan", "status"):
                 raise ValueError("--explain requires plan or status")
             if args.entry_id and (args.action == "apply" or
-                                  (args.action == "run" and not (args.review_teaching_material or args.review_new_ocr))):
-                raise ValueError("--entry-id requires plan, status, or a teaching-material or fresh OCR run")
+                                  (args.action == "run" and not (args.review_teaching_material or args.review_new_ocr or staged))):
+                raise ValueError("--entry-id requires plan, status, or a teaching-material, fresh OCR or staged run")
             if args.action == "run":
                 result = book_membership.run(
                     LIVE_DB, work, model=args.model, workers=args.workers, max_items=args.max_items,
-                    teaching=args.review_teaching_material, fresh=args.review_new_ocr, entry_ids=args.entry_id,
+                    teaching=args.review_teaching_material, fresh=args.review_new_ocr, staged=staged, scope=scope, entry_ids=args.entry_id,
                 )
             elif args.action in ("plan", "status"):
                 result = book_membership.plan(
                     LIVE_DB, work, explain=args.explain, entry_ids=args.entry_id,
-                    teaching=args.review_teaching_material, fresh=args.review_new_ocr,
+                    teaching=args.review_teaching_material, fresh=args.review_new_ocr, staged=staged, scope=scope,
                 )
             else:
                 result = book_membership.apply(
                     LIVE_DB, work, BACKUP_ROOT, confirmed=args.confirm,
-                    teaching=args.review_teaching_material, fresh=args.review_new_ocr,
+                    teaching=args.review_teaching_material, fresh=args.review_new_ocr, staged=staged, scope=scope,
                 )
+                if args.review_import and not result["remaining_pairs"]:
+                    atomic_json(work / "completed.json", {"completed": True, "book": book})
+            if args.review_import:
+                result.pop("positive_proposals", None)
         elif args.command == "source-media":
             from .source_media import attach
 

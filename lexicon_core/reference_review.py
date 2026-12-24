@@ -81,7 +81,7 @@ def acknowledged_gloss(row, gloss):
     return (
         row["decision"] == "remove"
         and bool(row["model"].strip())
-        and not row["model"].casefold().startswith(("human", "manual"))
+        and not row["model"].strip().casefold().startswith(("human", "manual", "editor"))
         and not LEXICAL_REJECTION.search(text)
         and bool(
             match
@@ -101,7 +101,8 @@ def example_only(row):
     reason = row["reason"].lower()
     return (
         row["decision"] == "remove"
-        and row["model"] != "human"
+        and bool(row["model"].strip())
+        and not row["model"].strip().casefold().startswith(("human", "manual", "editor"))
         and not LEXICAL_REJECTION.search(reason)
         and bool(EXAMPLE_LIMITATION.search(reason))
     )

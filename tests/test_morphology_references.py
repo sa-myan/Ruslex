@@ -149,6 +149,19 @@ class MorphologyTests(unittest.TestCase):
             self.assertEqual(queue.counts(db), {})
         self.assertEqual(report["match_counts"]["pages_blocked"], 1)
 
+    def test_new_match_does_not_undo_manual_deferral(self):
+        from processing import book_membership
+
+        self.scan(entry_ids=[1], confirmed=True)
+        with write_database(self.live) as db:
+            self.decide(db, queue.next_item(db, "pending", 0), "defer")
+            db.execute("INSERT INTO pages VALUES(12,1,12,12,'деньги — money','test')")
+        report = self.scan(entry_ids=[1], confirmed=True)
+        self.assertFalse(report["proposed_references"])
+        with read_database(self.live) as db:
+            self.assertEqual(queue.counts(db), {"deferred": 1})
+            self.assertFalse(book_membership.candidates(db, staged=True)[0])
+
     def test_scope_full_and_new_book_only(self):
         with write_database(self.live) as db:
             db.execute("INSERT INTO lexeme_pages VALUES(3,1,'книга','existing',1)")
@@ -758,3 +771,274 @@ class MorphologyTests(unittest.TestCase):
             self.assertEqual(
                 db.execute("SELECT proof FROM lexeme_book_checks").fetchone()[0], text
             )
+
+    @unittest.skipUnless(importlib.util.find_spec("pymorphy3"), "pymorphy3 unavailable")
+    def test_shared_citations_are_membership_only_and_inflections_are_search_keys(self):
+        with write_database(self.live) as db:
+            for i, (name, word, form, text) in enumerate(
+                [
+                    (
+                        "ходить пешком",
+                        "пешком",
+                        "пешком",
+                        "Ходить пешком — полезно для здоровья.",
+                    ),
+                    (
+                        "рабочий день",
+                        "рабочий",
+                        "рабочий",
+                        "Как начинается ваш рабочий день?",
+                    ),
+                    (
+                        "читательский билет",
+                        "читательский",
+                        "читательский",
+                        "Покажите читательский билет.",
+                    ),
+                    (
+                        "друг с другом",
+                        "разговаривать",
+                        "разговаривают",
+                        "они́ разгова́ривают друг с дру́гом",
+                    ),
+                    (
+                        "доброе утро",
+                        "утро",
+                        "утро",
+                        "9.00 Доброе утро. В программе новости.",
+                    ),
+                    ("новый год", "год", "год", "Мы встречаем новый год."),
+                    ("длинная дорога", "дорога", "дорога", "Там длинная дорога."),
+                ],
+                10,
+            ):
+                self.add_entry(db, i, name, "OTHER", "phrase", text)
+                db.execute(
+                    "UPDATE lexemes SET entry_type='expression' WHERE id=?", (i,)
+                )
+                db.execute(
+                    "INSERT INTO lexemes(id,lemma,pos) VALUES(?,?,'OTHER')",
+                    (i + 30, word),
+                )
+                db.execute(
+                    "INSERT INTO lexeme_pages VALUES(?,?,?,?,1)",
+                    (i + 30, i, form, "читательский билет" if i == 12 else text),
+                )
+            db.execute(
+                "INSERT INTO lexeme_book_prior VALUES(15,15,'новый год','rev','remove','The phrase appears only in a list, with no example.','manual:alice',1)"
+            )
+            db.execute("UPDATE pages SET markdown='Потом длинная дорога.' WHERE id=16")
+            db.execute(
+                "UPDATE pages SET markdown='Начало рабочего дня. Рабочий, день. Ходили пешком.' WHERE id=3"
+            )
+            db.execute("DELETE FROM lexeme_book_refs WHERE lexeme_id=10")
+            db.execute("UPDATE pages SET markdown='Мне нужен рабочий день.' WHERE id=1")
+        options = dict(all_books=True, entry_ids=list(range(10, 17)))
+        report = search.reconcile(self.live, self.root / "backups", **options)
+        self.assertEqual(
+            {p["entry_id"] for p in report["proposed_references"]},
+            {10, 11, 12, 13},
+            report["proposed_references"],
+        )
+        self.assertEqual(report["match_counts"]["inflected expression"], 2)
+        self.assertEqual(report["new_review_candidates"], 4)
+        report = search.reconcile(
+            self.live, self.root / "backups", confirmed=True, **options
+        )
+        self.assertEqual(report["applied_references"], 4)
+        with read_database(self.live) as db:
+            self.assertEqual(
+                db.execute("SELECT count(*) FROM lexeme_pages").fetchone()[0], 7
+            )
+            self.assertTrue(
+                db.execute(
+                    "SELECT 1 FROM lexeme_book_refs WHERE lexeme_id=10"
+                ).fetchone()
+            )
+            self.assertFalse(
+                db.execute(
+                    "SELECT 1 FROM book_reference_review WHERE lexeme_id=11 AND page_id=1"
+                ).fetchone()
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT blocks FROM lexeme_book_prior WHERE lexeme_id=15"
+                ).fetchone()[0],
+                1,
+            )
+        self.assertEqual(
+            search.reconcile(
+                self.live, self.root / "backups", confirmed=True, **options
+            )["live_mutation"],
+            "none",
+        )
+
+    def test_new_entries_search_old_books_but_other_entries_do_not_reopen(self):
+        with write_database(self.live) as db:
+            db.execute("DELETE FROM lexeme_book_refs WHERE lexeme_id=1")
+            db.execute("INSERT INTO lexemes(id,lemma,pos) VALUES(4,'домой','ADVB')")
+            db.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(4,'home')")
+        report = self.scan(book_id=2, new_entries={1}, confirmed=True)
+        self.assertIn((1, 1), report["review_pairs"])
+        self.assertNotIn((4, 1), report["review_pairs"])
+        self.assertIn((3, 2), report["review_pairs"])
+
+    def test_shared_gloss_requires_cited_partner_and_exact_identity(self):
+        line = "образовывать / образовать (что?) to form"
+        with write_database(self.live) as db:
+            self.add_entry(
+                db,
+                10,
+                "образовывать",
+                "VERB",
+                "to form",
+                line,
+                "The gloss gives a translation but no example of what is formed or produced.",
+            )
+            self.add_entry(db, 11, "образовать", "VERB", "to form", "Текст")
+            db.execute(
+                "INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type) VALUES(11,10,'aspect_pair')"
+            )
+            db.execute(
+                "INSERT INTO lexeme_pages VALUES(11,10,'образовать',?,1)", (line,)
+            )
+        report = self.scan(entry_ids=[10], confirmed=True)
+        self.assertEqual(report["proposed_references"][0]["format"], "shared_verb_pair")
+        self.assertEqual(report["glossary_example_blocks_resolved"], 1)
+
+    def test_staged_astra_is_scoped_resumable_and_abstention_stays_reviewable(self):
+        import json
+        from processing import book_membership as membership
+
+        self.scan(confirmed=True)
+        calls = []
+
+        def provider(prompt, *args):
+            data = json.loads(prompt.split("INPUT:\n", 1)[1])
+            calls.extend(entry["word"]["id"] for entry in data["entries"])
+            return {
+                "results": [
+                    dict(
+                        key=entry["key"],
+                        decision="present",
+                        reason="Genitive plural.",
+                        excerpt=data["page"],
+                        confidence="high" if "де́нег" in data["page"] else "low",
+                    )
+                    for entry in data["entries"]
+                ]
+            }
+
+        scope = {(1, 1), (3, 2)}
+        work = self.root / "staged"
+        options = dict(
+            model="openai/test-astra", staged=True, provider=provider, scope=scope
+        )
+        with self.assertRaisesRegex(ValueError, "Astra"):
+            membership.run(
+                self.live, work, staged=True, model="openai/test-sol", max_items=2
+            )
+        self.assertEqual(membership.run(self.live, work, **options)["new_checks"], 3)
+        self.assertEqual(membership.run(self.live, work, **options)["new_checks"], 0)
+        self.assertEqual(sorted(calls), [1, 3, 3])
+        with self.assertRaises(ValueError):
+            membership.apply(
+                self.live, work, self.root / "backups", confirmed=True, staged=True
+            )
+        report = membership.apply(
+            self.live,
+            work,
+            self.root / "backups",
+            confirmed=True,
+            staged=True,
+            scope=scope,
+        )
+        self.assertEqual(report["applied"], {"present": 1, "uncertain": 2})
+        with read_database(self.live) as db:
+            self.assertEqual(queue.counts(db), {"pending": 1})
+            item = queue.next_item(db, "pending", 0)
+            self.assertFalse(item["stale"])
+        self.assertEqual(membership.run(self.live, work, **options)["new_checks"], 0)
+
+    def test_import_second_pass_uses_receipt_and_will_not_restart(self):
+        import contextlib
+        import io
+        import json
+        from processing import cli, book_membership
+
+        self.scan(confirmed=True)
+        workspace = self.root / "newbook"
+        workspace.mkdir()
+        (workspace / book_finish.REFERENCES).write_text(
+            json.dumps({"completed": True, "book": "First", "review_pairs": [[1, 1]]})
+        )
+        calls = []
+
+        def provider(prompt, *args):
+            data = json.loads(prompt.split("INPUT:\n", 1)[1])
+            calls.extend(entry["word"]["id"] for entry in data["entries"])
+            return {
+                "results": [
+                    dict(
+                        key=entry["key"],
+                        decision="present",
+                        reason="Money is missing.",
+                        excerpt=data["page"],
+                        confidence="high",
+                    )
+                    for entry in data["entries"]
+                ]
+            }
+
+        run = book_membership.run
+        with patch.multiple(
+            cli,
+            WORK_ROOT=self.root,
+            LIVE_DB=self.live,
+            BACKUP_ROOT=self.root / "backups",
+        ), patch(
+            "processing.book_stress._context", return_value={"book": "First"}
+        ), patch.object(
+            book_membership,
+            "run",
+            side_effect=lambda *a, **kw: run(*a, provider=provider, **kw),
+        ), contextlib.redirect_stdout(
+            io.StringIO()
+        ):
+            for _ in range(2):
+                cli.main(
+                    [
+                        "book-reference-review",
+                        "run",
+                        "newbook",
+                        "--review-import",
+                        "--model",
+                        "openai/test-astra",
+                    ]
+                )
+                cli.main(
+                    [
+                        "book-reference-review",
+                        "apply",
+                        "newbook",
+                        "--review-import",
+                        "--confirm",
+                    ]
+                )
+        self.assertEqual(calls, [1])
+        self.assertTrue(
+            (workspace / "import-reference-review" / "completed.json").exists()
+        )
+        with read_database(self.live) as db:
+            self.assertEqual(queue.counts(db), {"pending": 1})
+
+    @unittest.skipUnless(importlib.util.find_spec("pymorphy3"), "pymorphy3 unavailable")
+    def test_geographic_forms_are_candidates_only(self):
+        with write_database(self.live) as db:
+            self.add_entry(db, 10, "омск", "NOUN", "Omsk", "Мы живём в Омске.")
+            db.execute(
+                "INSERT INTO lexeme_names VALUES(10,'омск','NOUN','word','geography','fixture','test')"
+            )
+        report = search.reconcile(self.live, self.root / "backups", entry_ids=[10])
+        self.assertEqual(report["proposed_references"], [])
+        self.assertEqual(report["entries"][0]["matches"][0]["surface"], "омске")

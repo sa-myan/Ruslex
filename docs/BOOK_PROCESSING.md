@@ -650,10 +650,11 @@ works on core version 5 or later with the updated processing image.
 ./process.sh book-reconcile --all-books
 ```
 
-The default scope covers visible entries with recorded book history but no
-confirmed source. It searches across all saved books. The wider scope also
-checks missing book associations for partially referenced entries. An entry
-with no recorded history is outside both scopes. Use repeatable entry IDs to
+The default scope searches all saved books for ungrouped vocabulary with
+recorded history and no confirmed source. The wider `--all-books` scope also
+checks missing associations for partially referenced entries and visible
+entries without prior provenance. Both skip hidden entries and names set
+aside. Use `--compact` for counts and automatic proposals. Repeat entry IDs to
 limit either scope and print the matching pages and excerpts. Preview output
 may contain private textbook text.
 
@@ -662,8 +663,11 @@ paradigms, including irregular and plural forms. It also checks imported and
 derived surfaces on their original pages. It preserves case and stress in the
 displayed OCR while matching capitalized and accented words. A possible е/ё
 variant, a shared spelling or a generated form alone never proves membership.
-Expressions use contiguous tokens and recorded surfaces. Missing OCR, bad OCR,
-unrecognized morphology and discontinuous phrases can still leave gaps.
+For expressions the search compares consecutive tokens against the possible
+forms at each position. For example, a search for рабочий день can find
+рабочего дня. Recognized geographical entries can also match inflected place
+names. Missing OCR, bad OCR, unrecognized morphology and discontinuous phrases
+can still leave gaps.
 
 - `entries_with_other_forms_only` counts entries with matches but no exact
   headword hit. It includes spelling variants and recorded surfaces.
@@ -671,12 +675,18 @@ unrecognized morphology and discontinuous phrases can still leave gaps.
   It does not establish absence from the original printed books.
 - `entry_book_pairs_for_review` counts unresolved entry and book combinations.
   A single combination may have many candidate pages and forms.
-- `proposed_references` lists the only automatic approvals, using the existing
-  unique full-row glossary rule. A bilingual pair of infinitives requires a
-  saved aspect link and an exact stored translation for each proposed verb.
-  A prior AI removal can be resolved only when it explicitly acknowledges
-  the matching sense and objects only to example quality. The report quotes
-  those objections. Human rejections and conflicting decisions remain protected.
+- `proposed_references` lists automatic approvals. A full bilingual glossary
+  row must have a unique translation match. Paired infinitives require a
+  saved aspect link and the exact stored translation for the proposed verb.
+  A cited partner can support a row previously dismissed for lacking an
+  example. A paraphrased gloss still requires review.
+- A unique, single-sense expression can reuse an accepted excerpt containing
+  that exact expression in context. This applies to adjective-noun,
+  infinitive-adverb and reciprocal constructions. The excerpt must still
+  match that occurrence on the original page. Inferred memberships cannot
+  spread to other entries. Check the witness and source ID in the preview.
+  The report quotes any machine objections resolved solely for example
+  quality. Human rejections and conflicting decisions remain protected.
 - `entries_by_outcome` counts each entry once. `match_counts` may count
   multiple forms on one page. Alphabet and syllable drills are filtered
   locally. A separate usable occurrence on the same page is still considered.
@@ -723,8 +733,8 @@ apply the chosen scope. The default and wider scopes are separate choices.
 ./process.sh book-reconcile --all-books --confirm
 ```
 
-Confirmation backs up the lexicon before changes, applies only the strict
-glossary proofs and stages unresolved passages. Rerunning an unchanged scope
+Confirmation backs up the lexicon before changes, applies the listed proofs
+and stages unresolved passages. Rerunning an unchanged scope
 preserves decisions and deferred work. A concurrent database change interrupts
 staging. Preview again before retrying. No paid processing is repeated.
 
@@ -742,6 +752,30 @@ entries with no hits at the last saved full scan. Adding pages invalidates
 the no-hit label until the next full scan. With excluded books selected,
 you can also exclude pending and deferred matches in those books. This option
 only covers staged candidates, so it cannot certify that a word is absent.
+
+### Optional Astra review of staged references
+
+After confirming the offline scan, check only the remaining eligible pairs.
+Use a dedicated audit name. A run writes checkpoints in the processing
+workspace. Preview the proposed passages before applying.
+
+```sh
+./process.sh book-reference-review plan staged_refs_v1 --review-staged
+./process.sh book-reference-review run staged_refs_v1 --review-staged \
+  --model openai/gpt-6.3-astra --workers 2 --max-items 20
+./process.sh book-reference-review plan staged_refs_v1 --review-staged
+./process.sh book-reference-review apply staged_refs_v1 --review-staged --confirm
+```
+
+Repeat the run with the same name and model to continue. Each run considers
+up to two distinct pages per unresolved entry and book, stopping after the
+first positive witness. The item limit counts new checks. Reuse requires an
+unchanged entry, senses, page, review history and snapshot. The worker skips
+deferred, previously checked or vetoed pages, and never calls a fallback.
+Only high-confidence positive results with a validated quote add membership.
+A definite rejection retires the corresponding candidate. Uncertainty
+remains in **Review inbox → Book references**. For automatic review scoped
+to future imports, see [Book automation](BOOK_AUTOMATION.md).
 
 ## Recover senses from textbook context
 
@@ -1049,7 +1083,10 @@ also identify people, brands or titles. Remove any doubtful selection and
 preview again. The token covers the proposed glosses and evidence. Apply
 adds one meaning and one membership witness per approved entry. It leaves
 other pages, name labels, examples, previous decisions and AI checkpoints
-alone. Neither step calls a model.
+alone. Neither step calls a model. **Names and vocabulary → Geographical
+names** includes reviewed place witnesses while their sources and senses
+remain current. A geographical reading of Владимир does not confirm any
+other page where the name refers to a person.
 
 ### Future book imports
 

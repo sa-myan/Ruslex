@@ -11,7 +11,7 @@ from contextlib import nullcontext
 
 from lexicon_core import book_refs, repair
 from lexicon_core.reference_review import TEACHING_FORMAT, EXAMPLE_LIMITATION, LEXICAL_REJECTION
-from . import book_reference_scan, quality, reference_material
+from . import book_reference_scan, quality, reference_material, staged_references
 from .storage import atomic_json, read_database, write_database
 from .pronunciations import _backup, _check
 from .provider import opencode, ModelResponseError, ContextLimit, response_model, requested_model_only
@@ -61,7 +61,11 @@ def teaching_blockers(history):
     return []
 
 
-def candidates(db, *, record=None, teaching=False, fresh=False, entry_ids=()):
+def candidates(db, *, record=None, teaching=False, fresh=False, staged=False, scope=None, entry_ids=()):
+    if staged:
+        if fresh or teaching:
+            raise ValueError("Choose one review mode")
+        return staged_references.groups(db, entry_ids=entry_ids, record=record, scope=scope)
     if fresh:
         if teaching:
             raise ValueError("Choose either teaching material or fresh OCR")
@@ -151,7 +155,10 @@ def _saved(work, item):
     record = json.loads(path.read_text())
     if record["fingerprint"] != repair.fingerprint(item):
         raise ValueError("Saved membership checkpoint mismatch")
-    return book_refs.check_row(item, record["result"], record["model"])
+    row = book_refs.check_row(item, record["result"], record["model"])
+    if "staged_snapshot" in item and row[4] == "present":
+        staged_references.validate_witness(row)
+    return row
 
 
 def reuse(db, root):
@@ -203,10 +210,10 @@ def reuse(db, root):
 
 
 def run(source, work, *, model, workers=1, max_items=None, provider=opencode,
-        timeout=240, teaching=False, fresh=False, entry_ids=()):
-    if fresh and not re.search(r"(?:^|[-._])astra(?:$|[-._])", model.rsplit("/", 1)[-1], re.I):
+        timeout=240, teaching=False, fresh=False, staged=False, scope=None, entry_ids=()):
+    if (fresh or staged) and not re.search(r"(?:^|[-._])astra(?:$|[-._])", model.rsplit("/", 1)[-1], re.I):
         raise ValueError("Fresh OCR review requires the full ID of an Astra model")
-    if fresh and max_items is None:
+    if (fresh or staged) and max_items is None and scope is None:
         raise ValueError("Set --max-items to bound the fresh OCR review")
     if not 1 <= workers <= MAX_WORKERS or (max_items is not None and max_items < 1):
         raise ValueError("Invalid workers or item limit")
@@ -219,33 +226,40 @@ def run(source, work, *, model, workers=1, max_items=None, provider=opencode,
         if fresh:
             settings["review_new_ocr"] = True
             settings["entry_ids"] = sorted(set(entry_ids))
+        if staged:
+            settings["review_staged"] = True
+            settings["entry_ids"] = sorted(set(entry_ids))
+            settings["scope"] = repair.fingerprint(sorted(scope)) if scope is not None else None
         if manifest.exists() and json.loads(manifest.read_text()) != settings:
             raise ValueError("Review settings changed; use a new review name")
         atomic_json(manifest, settings)
         with read_database(source) as db:
-            groups, blocked, _ = candidates(db, teaching=teaching, fresh=fresh, entry_ids=entry_ids)
+            groups, blocked, _ = candidates(db, teaching=teaching, fresh=fresh, staged=staged, scope=scope, entry_ids=entry_ids)
         done = 0
         resolved = 0
 
         def write(item, value):
             try:
-                book_refs.check_row(item, value, model)
+                row = book_refs.check_row(item, value, model)
+                if staged and row[4] == "present":
+                    staged_references.validate_witness(row)
             except (ValueError, KeyError, TypeError):
                 value = {"decision":"uncertain","confidence":"low","excerpt":"",
                          "reason":"Source witness or decision could not be validated"}
             actual = response_model(model, provider)
-            if fresh and actual != model:
-                raise RuntimeError("Fresh OCR review received a result from a different model")
+            if (fresh or staged) and actual != model:
+                raise RuntimeError("Reference review received a result from a different model")
             atomic_json(_path(work,item), {"fingerprint":repair.fingerprint(item),
                        "result":value,"model":actual})
 
         def batch(items):
             payload = {"page":items[0]["page"],
                        "entries":[{k:v for k,v in item.items() if k!="page"} for item in items]}
-            prompt = (TEACHING_PROMPT if teaching else "") + PROMPT + json.dumps(payload, ensure_ascii=False)
+            guidance = TEACHING_PROMPT if teaching else staged_references.PROMPT if staged else ""
+            prompt = guidance + PROMPT + json.dumps(payload, ensure_ascii=False)
             for attempt in range(2):
                 try:
-                    with requested_model_only() if fresh else nullcontext():
+                    with requested_model_only() if fresh or staged else nullcontext():
                         output = provider(prompt, model, "opencode", timeout)
                     values = output.get("results") if isinstance(output, dict) else None
                     if not isinstance(values,list) or any(not isinstance(v,dict) for v in values):
@@ -287,7 +301,7 @@ def run(source, work, *, model, workers=1, max_items=None, provider=opencode,
             print(f"[AI book-reference-review] checking {len(tasks)} missing pairs in {len(batches)} batches; {resolved} already confirmed in checkpoints", flush=True)
             checkpointed_batches(batches, workers=workers, run=batch)
             done += len(tasks)
-        return {**_report(groups, blocked, work, report_proofs=fresh), "new_checks":done, "live_mutation":"none"}
+        return {**_report(groups, blocked, work, report_proofs=fresh or staged), "new_checks":done, "live_mutation":"none"}
 
 
 def _report(groups, blocked, work, *, report_proofs=False):
@@ -320,15 +334,15 @@ def _report(groups, blocked, work, *, report_proofs=False):
             **({"positive_proposals": proofs} if report_proofs else {})}
 
 
-def plan(source, work, *, explain=False, teaching=False, fresh=False, entry_ids=()):
+def plan(source, work, *, explain=False, teaching=False, fresh=False, staged=False, scope=None, entry_ids=()):
     if explain or entry_ids:
-        return explain_plan(source, work, teaching=teaching, fresh=fresh, entry_ids=entry_ids)
+        return explain_plan(source, work, teaching=teaching, fresh=fresh, staged=staged, scope=scope, entry_ids=entry_ids)
     with read_database(source) as db:
-        groups, blocked, _ = candidates(db, teaching=teaching, fresh=fresh)
-    return _report(groups, blocked, work, report_proofs=fresh)
+        groups, blocked, _ = candidates(db, teaching=teaching, fresh=fresh, staged=staged, scope=scope)
+    return _report(groups, blocked, work, report_proofs=fresh or staged)
 
 
-def explain_plan(source, work, *, teaching=False, fresh=False, entry_ids=()):
+def explain_plan(source, work, *, teaching=False, fresh=False, staged=False, scope=None, entry_ids=()):
     """Explain candidate exclusions from the same scan the review uses."""
     requested = set(entry_ids)
     outcomes = defaultdict(set)
@@ -357,8 +371,8 @@ def explain_plan(source, work, *, teaching=False, fresh=False, entry_ids=()):
 
     with read_database(source) as db:
         groups, blocked, _ = candidates(
-            db, record=record, teaching=teaching, fresh=fresh,
-            entry_ids=entry_ids if teaching or fresh else (),
+            db, record=record, teaching=teaching, fresh=fresh, staged=staged, scope=scope,
+            entry_ids=entry_ids if teaching or fresh or staged else (),
         )
         # A derived reference alone never qualified as an import candidate,
         # so it was also invisible in the previous blocked-pair total.
@@ -373,7 +387,7 @@ def explain_plan(source, work, *, teaching=False, fresh=False, entry_ids=()):
               )
             ORDER BY r.lexeme_id,p.book_id
         """):
-            if (not (teaching or fresh) or not requested or wid in requested) and (wid, book_id) not in outcomes:
+            if (not (teaching or fresh or staged) or not requested or wid in requested) and (wid, book_id) not in outcomes:
                 record((wid, book_id), None, None, "derived_only", (), ())
 
         catalog = {
@@ -396,7 +410,7 @@ def explain_plan(source, work, *, teaching=False, fresh=False, entry_ids=()):
         for outcome in statuses
     )
     return {
-        **_report(groups, blocked, work, report_proofs=fresh),
+        **_report(groups, blocked, work, report_proofs=fresh or staged),
         "unconfirmed_pairs_by_reason": dict(sorted(pair_counts.items())),
         "reason_counts_can_overlap": True,
         "entries": [
@@ -407,7 +421,7 @@ def explain_plan(source, work, *, teaching=False, fresh=False, entry_ids=()):
     }
 
 
-def apply(source, work, backups, *, confirmed, teaching=False, fresh=False):
+def apply(source, work, backups, *, confirmed, teaching=False, fresh=False, staged=False, scope=None):
     if not confirmed:
         raise ValueError("Explicit --confirm required")
     with quality.lock(work):
@@ -417,17 +431,20 @@ def apply(source, work, backups, *, confirmed, teaching=False, fresh=False):
             raise ValueError("Use the same teaching-material option as the saved run")
         if bool(settings.get("review_new_ocr")) != fresh:
             raise ValueError("Use the same fresh OCR option as the saved run")
-        entry_ids = settings.get("entry_ids", ()) if teaching or fresh else ()
+        if bool(settings.get("review_staged")) != staged or (staged and settings.get("scope") != (
+                repair.fingerprint(sorted(scope)) if scope is not None else None)):
+            raise ValueError("Use the same staged scope as the saved run")
+        entry_ids = settings.get("entry_ids", ()) if teaching or fresh or staged else ()
         with read_database(source) as db:
-            groups, blocked, _ = candidates(db, teaching=teaching, fresh=fresh, entry_ids=entry_ids)
-        preview = _report(groups, blocked, work, report_proofs=fresh)
+            groups, blocked, _ = candidates(db, teaching=teaching, fresh=fresh, staged=staged, scope=scope, entry_ids=entry_ids)
+        preview = _report(groups, blocked, work, report_proofs=fresh or staged)
         if not any(v for k,v in preview.items() if k.startswith("checks_")):
             return {**preview, "applied":{}, "backup":None}
         backup = _backup(source, backups, "book-reference-review")
         changes = Counter()
         with write_database(source) as db:
             db.execute("BEGIN IMMEDIATE")
-            groups, _, _ = candidates(db, teaching=teaching, fresh=fresh, entry_ids=entry_ids)
+            groups, _, _ = candidates(db, teaching=teaching, fresh=fresh, staged=staged, scope=scope, entry_ids=entry_ids)
             for items in groups.values():
                 for item in items:
                     row = _saved(work,item)
@@ -437,6 +454,10 @@ def apply(source, work, backups, *, confirmed, teaching=False, fresh=False):
                         "INSERT OR IGNORE INTO lexeme_book_checks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", row,
                     ).rowcount
                     changes[row[4]] += changed
+                    if staged and changed:
+                        if row[12] != settings["model"]:
+                            raise ValueError("Staged membership model changed")
+                        staged_references.apply_check(db, item, row)
                     if teaching and row[4] == "present" and changed:
                         # The accepted witness replaces the block on membership.
                         # Keep the historical example decision and its reason.

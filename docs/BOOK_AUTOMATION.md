@@ -130,10 +130,20 @@ The optional `--workers 3` affects only its AI analysis stages.
    approved in the paronym review.
 5. For newly created workspaces, run the offline
    [morphological reference search](BOOK_PROCESSING.md#reconcile-book-references-by-russian-inflection)
-   on this book only. Skip confirmed entries, accept strict glossary proofs
-   and stage unresolved passages in **Review inbox → Book references**.
-   This stage has its own completion receipt and makes no AI calls. Existing
+   across the new book for all eligible entries and across older books for
+   newly promoted entries, including expressions. Reuse verified citations
+   and glossary rows. Stage unresolved passages in **Review inbox → Book
+   references**. The offline scan has its own receipt. Previously finished
    workspaces keep their original requirements.
+6. To have Astra check unresolved passages during future imports, set
+   `RUSLEX_REFERENCE_MODEL=openai/gpt-6.3-astra` in the server's `.env` or
+   export it before running the usual `book-finish` command. Leave it unset
+   for offline reconciliation alone. The worker checks up to two pages per
+   eligible entry and book from this import, stopping at a confirmed witness.
+   The offline promoter rechecks the queue and applies saved decisions.
+   Uncertainty stays in the inbox. Resume an interrupted pass with the same
+   workspace and model. Existing finish receipts without a review scope
+   cannot trigger a new paid review.
 
 New and unfinished book workspaces use versioned finish requirements.
 A book with no new word entries completes paronyms with zero AI calls.

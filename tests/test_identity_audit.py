@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from importlib.util import find_spec
 
-from lexicon_core import repair, russian_text
+from lexicon_core import book_refs, repair, russian_text
 from processing import forms, identity_audit as audit, ocr, paradigms
 from processing.storage import write_database
 
@@ -405,6 +405,10 @@ class IdentityTests(unittest.TestCase):
                 [(2, 2)],
             )
             self.assertFalse(db.execute("SELECT 1 FROM lexeme_names").fetchone())
+            self.assertEqual(db.execute(book_refs.REVIEWED_PLACES).fetchall(), [(2, "geography")])
+            db.execute("UPDATE senses SET meaning='magazine' WHERE lexeme_id=2")
+            self.assertFalse(db.execute(book_refs.REVIEWED_PLACES).fetchall())
+            db.rollback()
         self.assertFalse(self.cleanup(restored_places=args)["actions"])
 
     def test_place_with_multiple_cases_in_one_witness(self):

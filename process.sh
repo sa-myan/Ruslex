@@ -330,6 +330,11 @@ case "$command" in
     compose run --rm --no-deps worker python -m processing.cli book-paronyms-run "$name" "$@"
     compose run --rm --no-deps promoter python -m processing.cli book-paronyms-apply "$name" --confirm
     compose run --rm --no-deps promoter python -m processing.cli book-reconcile-new "$name" --confirm
+    reference_model=${RUSLEX_REFERENCE_MODEL-$(sed -n 's/^RUSLEX_REFERENCE_MODEL=//p' .env | tail -n 1)}
+    if [ -n "$reference_model" ]; then
+      compose run --rm --no-deps worker python -m processing.cli book-reference-review run "$name" --review-import --model "$reference_model" "$@"
+      compose run --rm --no-deps promoter python -m processing.cli book-reference-review apply "$name" --review-import --confirm
+    fi
     echo 'Book finish succeeded. Review remaining human exceptions in the website.'
     ;;
   book-aftercare)

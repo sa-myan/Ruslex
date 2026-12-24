@@ -267,6 +267,21 @@ class ProcessingLauncherTest(unittest.TestCase):
         self.assertIn("absolute path", result.stderr)
         self.assertEqual(self.log_lines(), [])
 
+    def test_reference_model_is_scoped_to_import_and_uses_separate_promoter(self):
+        self.env["RUSLEX_REFERENCE_MODEL"] = "openai/test-astra"
+        result = self.run_command(
+            "book-finish", "test_book", "--confirm", "--workers", "2"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "worker python -m processing.cli book-reference-review run test_book --review-import --model openai/test-astra --workers 2",
+            self.log_lines()[-2],
+        )
+        self.assertIn(
+            "promoter python -m processing.cli book-reference-review apply test_book --review-import --confirm",
+            self.log_lines()[-1],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

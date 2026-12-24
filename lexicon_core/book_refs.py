@@ -31,6 +31,24 @@ def has_table(db, name=TABLE):
     )
 
 
+# A reviewed place sense belongs in geography searches. It does not turn
+# namesakes into geographical evidence or create an exclusive name label.
+REVIEWED_PLACES = """
+    SELECT DISTINCT c.lexeme_id AS id,'geography' AS kind
+    FROM lexeme_book_checks c JOIN lexemes l ON l.id=c.lexeme_id
+    JOIN pages p ON p.id=c.page_id
+    WHERE c.model='reviewed-place' AND c.decision='present'
+    AND l.human_status!='hidden' AND l.pos='NOUN' AND c.pos=l.pos
+    AND c.lemma=l.lemma AND c.entry_type=l.entry_type AND c.page_text=p.markdown
+    AND length(c.proof)>0 AND instr(p.markdown,c.proof)>0
+    AND c.meanings=(SELECT json_group_array(json_array(id,meaning,description))
+        FROM (SELECT id,meaning,description FROM senses
+              WHERE lexeme_id=c.lexeme_id AND active=1 ORDER BY id))
+    AND EXISTS(SELECT 1 FROM lexeme_book_occurrences o
+        WHERE (o.lexeme_id,o.page_id,o.surface)=(c.lexeme_id,c.page_id,c.surface))
+"""
+
+
 def set_aside(db):
     if not has_table(db, "lexeme_names"):
         return set()

@@ -5,7 +5,7 @@ import re
 import unicodedata
 
 from lexicon_core import book_refs, repair, reference_review, russian_text
-from . import reference_material
+from . import reference_inference, reference_material
 from .pronunciations import _backup, _check
 from .storage import read_database, write_database
 
@@ -86,7 +86,7 @@ def _unconfirmed_entries(db):
     """)} - book_refs.set_aside(db)
 
 
-def _scan(db, *, targets=None, books=None, confirmed=(), extended=False):
+def _scan(db, *, targets=None, books=None, confirmed=(), extended=False, reuse=False):
     missing = _unconfirmed_entries(db) if targets is None else targets
     words = repair.rows(db, """
         SELECT id,lemma,pos,entry_type FROM lexemes WHERE human_status!='hidden'
@@ -168,6 +168,20 @@ def _scan(db, *, targets=None, books=None, confirmed=(), extended=False):
             objections = []
             if extended and (wid, page_id) in blocked:
                 objections = glossary_objections(db, wid, page_id, *key)
+            if (reuse and not objections and kind == "verb_pair"
+                    and (wid, page_id) in blocked and len(allowed_ids) == 2):
+                # The other aspect must already cite this very row. Never infer
+                # that two similar but different English glosses are equal.
+                other = next(iter(allowed_ids - {wid}))
+                if db.execute("""SELECT 1 FROM lexeme_pages e JOIN lexemes l ON e.lexeme_id=l.id
+                    WHERE e.lexeme_id=? AND e.page_id=? AND l.human_status!='hidden'
+                      AND instr(e.context,?)>0""", (other, page_id, witness)).fetchone():
+                    objections = reference_inference.example_objections(db, wid, page_id, key[0])
+                    if objections and any("points to" in o["reason"].casefold() for o in objections):
+                        # A gloss paraphrase needs a sense check, even for aspect pairs.
+                        objections = []
+                    if objections:
+                        kind = "shared_verb_pair"
             if (wid, page_id) in blocked and not objections:
                 blocked_matches[wid, page_id] = {
                     "entry_id": wid, "lemma": targets[wid]["lemma"], "book": title,
@@ -200,7 +214,7 @@ def _scan(db, *, targets=None, books=None, confirmed=(), extended=False):
                     },
                     (
                         "deterministic:verb-pair-v1"
-                        if kind == "verb_pair"
+                        if kind in ("verb_pair", "shared_verb_pair")
                         else "deterministic:glossary-row-v1"
                     ),
                 )

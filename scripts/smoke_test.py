@@ -655,6 +655,22 @@ def check_book_filters(anonymous, connections) -> None:
         check(pages_data["total"] == 1 and pages_data["items"][0]["occurrence_count"] == 0,
               "A confirmed reference is browsable without a contextual example")
 
+        # A reviewed place use is discoverable without a global name label.
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(%s,'Fixture City')",[only_a])
+            item["meanings"] = [{"id":cur.lastrowid,"meaning":"Fixture City","description":""}]
+            row = book_refs.check_row(item,{"decision":"present","confidence":"high",
+                       "excerpt":witness,"reason":"Reviewed use"},"reviewed-place")
+            cur.execute("INSERT INTO lexeme_book_checks VALUES("+",".join(["%s"]*13)+")",row)
+        check_matches("Reviewed place use appears in geography and its own book",
+                      {only_a},identity="geography",include_book_id=a)
+        check_matches("Excluding all books removes reviewed places",
+                      set(),identity="geography",exclude_book_id=books)
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("UPDATE pages SET markdown='Different source' WHERE id=%s",[page])
+        check_matches("A stale place citation cannot confer a name label",
+                      set(),identity="geography")
+
         for filters in (
             {"book_basis": "invalid"},
             {"reference_status": "invalid"},

@@ -4,8 +4,8 @@ from collections import Counter, defaultdict
 import json
 import re
 
-from lexicon_core import book_refs, repair, reference_review as review, russian_text
-from . import paradigms, book_reference_scan, reference_material
+from lexicon_core import book_refs, lexical, repair, reference_review as review, russian_text
+from . import paradigms, book_reference_scan, reference_material, reference_inference
 from .pronunciations import _backup, _check
 from .storage import read_database, write_database
 
@@ -15,7 +15,7 @@ PHRASE = re.compile(rf"{TOKEN.pattern}(?:\s+{TOKEN.pattern})*")
 POS = {"INFN": "VERB", "PRON": "NPRO"}
 
 
-def expansions(lemma, pos, morph):
+def expansions(lemma, pos, morph, *, place=False):
     """Include competing known paradigms for discovery only, never persist them."""
     pos = POS.get(pos, pos)
     if pos not in paradigms.ALLOWED_POS or not paradigms.WORD.fullmatch(lemma):
@@ -33,7 +33,9 @@ def expansions(lemma, pos, morph):
         # e.g. деньги has normal form деньга, but деньгу is not evidence of деньги.
         if plural and not (pos == "NOUN" and {"plur", "nomn"} <= parse.tag.grammemes):
             continue
-        if parse.tag.grammemes & {"Name", "Surn", "Patr", "Geox", "Orgn"}:
+        if parse.tag.grammemes & {"Name", "Surn", "Patr", "Orgn"}:
+            continue
+        if "Geox" in parse.tag.grammemes and not place:
             continue
         for form in parse.lexeme:
             if plural and "plur" not in form.tag.grammemes:
@@ -48,7 +50,7 @@ def key(text):
     return text.replace("ё", "е")
 
 
-def form_index(db, words, morph):
+def form_index(db, words, morph, *, places=()):
     index = defaultdict(lambda: defaultdict(dict))
     covered = set()
 
@@ -75,7 +77,7 @@ def form_index(db, words, morph):
         for wid, w in words.items():
             if w["entry_type"] != "word":
                 continue
-            for form in expansions(review.normalize(w["lemma"]), w["pos"], morph):
+            for form in expansions(review.normalize(w["lemma"]), w["pos"], morph, place=wid in places):
                 add(wid, form, "pymorphy")
                 generated.add(wid)
     return index, covered, generated
@@ -91,7 +93,7 @@ def passage(text, start, end):
     return excerpt
 
 
-def matches(markdown, index, local):
+def matches(markdown, index, local, phrases=None):
     """All token offsets, including overlapping expressions. No substring hits."""
     reading = book_refs.ocr_stress(markdown)
     tokens = list(TOKEN.finditer(reading))
@@ -110,6 +112,13 @@ def matches(markdown, index, local):
                 for wid, forms in entries.items():
                     origin = forms.get(surface, "е/ё variant")
                     hits[wid, surface].setdefault((start, end), origin)
+        if phrases:
+            for wid, last in phrases.find(keys, n):
+                span = reading[token.start():tokens[last].end()]
+                if PHRASE.fullmatch(span) and not re.search(r"\n\s*\n", span):
+                    hits[wid, review.normalize(span)].setdefault(
+                        (token.start(), tokens[last].end()), "inflected expression"
+                    )
     return hits
 
 
@@ -151,6 +160,7 @@ def _scan(
     list_missing_meanings=False,
     proofs_only=False,
     collect_context=None,
+    new_entries=(),
 ):
     confirmed = set(
         map(
@@ -168,7 +178,25 @@ def _scan(
         for r in db.execute("SELECT id FROM books")
         if book_id is None or r[0] == book_id
     }
+    discovery = collect_context is None and not proofs_only
     targets = recorded if all_books or book_id is not None else recorded - associated
+    if discovery:
+        if all_books or book_id is not None:
+            targets = set(lexical.entries(db))
+        targets -= set(lexical.active(db))
+    # Preserve the original scope of context-meaning checkpoints. On promotion
+    # search only the two new parts of the entry-by-book matrix.
+    if new_entries and book_id is None:
+        raise ValueError("New entries require the promoted book")
+    if new_entries:
+        books = {r[0] for r in db.execute("SELECT id FROM books")}
+        confirmed.update(
+            (wid, bid)
+            for wid in targets - set(new_entries)
+            for bid in books
+            if bid != book_id
+        )
+    page_scope = None if new_entries else book_id
     targets = targets - book_refs.set_aside(db)
     if entry_ids:
         targets = targets.intersection(entry_ids)
@@ -181,9 +209,24 @@ def _scan(
         )
         if w["id"] in targets and any((w["id"], bid) not in confirmed for bid in books)
     }
-    # Reuse the strict full-row bilingual rule. All other passages remain private.
+    deferred = set()
+    if collect_context is None and book_refs.has_table(db, review.TABLE):
+        deferred = set(
+            map(
+                tuple,
+                db.execute("""SELECT DISTINCT r.lexeme_id,p.book_id
+            FROM book_reference_review r JOIN pages p ON p.id=r.page_id
+            WHERE r.status='deferred'"""),
+            )
+        )
+    # Resolve exact bilingual rows first, then examine other citations.
     glossary, proofs = book_reference_scan._scan(
-        db, targets=set(words), books=books, confirmed=confirmed, extended=True
+        db,
+        targets=set(words),
+        books=books,
+        confirmed=confirmed | deferred,
+        extended=True,
+        reuse=discovery,
     )
     if proofs_only:
         if list_missing_meanings:
@@ -207,7 +250,18 @@ def _scan(
     inactive = {
         r[0] for r in db.execute("SELECT DISTINCT lexeme_id FROM senses WHERE active=0")
     }
-    index, covered, generated = form_index(db, words, morph)
+    places = set()
+    if discovery and book_refs.has_table(db, "lexeme_names"):
+        places = {r[0] for r in db.execute(book_refs.REVIEWED_PLACES + """
+            UNION ALL SELECT n.lexeme_id,n.kind FROM lexeme_names n JOIN lexemes l
+            ON l.id=n.lexeme_id AND (l.lemma,l.pos,l.entry_type)=(n.lemma,n.pos,n.entry_type)
+            WHERE n.kind='geography'""")}
+    index, covered, generated = form_index(db, words, morph, places=places)
+    phrases = reference_inference.Phrases(words, morph) if discovery else None
+    evidence = (
+        reference_inference.Evidence(db, words, meanings, morph) if discovery else None
+    )
+    shared = set()
     links = defaultdict(list)
     for wid, pid, surface, kind in db.execute("""SELECT lexeme_id,page_id,surface,kind
             FROM lexeme_book_refs ORDER BY lexeme_id,page_id,surface,kind"""):
@@ -221,11 +275,12 @@ def _scan(
             tuple(r[:3]): tuple(r[3:])
             for r in db.execute(
                 """SELECT r.lexeme_id,r.page_id,r.surface,
-            r.snapshot,r.id,r.status FROM book_reference_review r JOIN pages p ON p.id=r.page_id
+            r.snapshot,r.id,r.status,p.book_id FROM book_reference_review r JOIN pages p ON p.id=r.page_id
             WHERE r.status IN ('pending','deferred') AND (? IS NULL OR p.book_id=?)""",
-                (book_id, book_id),
+                (page_scope, page_scope),
             )
             if r[0] in words
+            and (book_id is None or r[6] == book_id or r[0] in new_entries)
         }
         no_hit_records = {
             r[0]: tuple(r) for r in db.execute("SELECT * FROM book_reference_no_hits")
@@ -248,7 +303,7 @@ def _scan(
         """SELECT p.id,p.book_id,p.pdf_page,p.printed_page,b.title,b.edition,p.markdown
             FROM pages p JOIN books b ON b.id=p.book_id WHERE (? IS NULL OR p.book_id=?)
             ORDER BY p.book_id,p.pdf_page,p.id""",
-        (book_id, book_id),
+        (page_scope, page_scope),
     ):
         page = dict(raw)
         bid = page["book_id"]
@@ -263,7 +318,8 @@ def _scan(
             if PHRASE.fullmatch(form):
                 parts = tuple(key(form).split())
                 local[parts[0]][parts].setdefault(wid, {})[form] = kind + " surface"
-        for (wid, surface), offsets in matches(text, index, local).items():
+        citations = None
+        for (wid, surface), offsets in matches(text, index, local, phrases).items():
             pair = (wid, bid)
             if pair in confirmed:
                 continue
@@ -281,6 +337,7 @@ def _scan(
             }
             prior = review.history(db, wid, pid, surface)
             passages = []
+            usable_offsets = []
             formats = set()
             drill_hits = 0
             for start, end in offsets:
@@ -300,13 +357,33 @@ def _scan(
                     surface.split()
                 ):
                     continue
+                usable_offsets.append((start, end))
                 if quote not in passages:
                     passages.append(quote)
             if collect_context and wid in needs_meaning and passages:
                 collect_context(item, page, origin, sorted(formats), passages)
             structure.update(sorted(formats))
             state = "review"
-            if pair in accepted:
+            if (
+                evidence
+                and wid in evidence.expressions
+                and pair not in accepted
+                and pair not in deferred
+                and passages
+                and not review.conflicts(prior)
+            ):
+                if citations is None:
+                    citations = evidence.page(pid)
+                proof = evidence.prove(item, page, usable_offsets, citations)
+                if proof:
+                    row, proposal = proof
+                    proofs.append(row)
+                    glossary["proposed_references"].append(proposal)
+                    accepted.add(pair)
+                    shared.add(pair)
+            if pair in shared:
+                state = "shared_confirmed_on_apply"
+            elif pair in accepted:
                 state = "glossary_confirmed_on_apply"
             elif drill_hits == len(offsets):
                 state = "drill_only"
@@ -364,6 +441,7 @@ def _scan(
                             revision,
                             json.dumps(passages, ensure_ascii=False),
                             reason,
+                            "deferred" if pair in deferred else "pending",
                         )
                     )
                     new_pairs.add(pair)
@@ -387,6 +465,13 @@ def _scan(
                     details[wid].append(detail)
                 elif len(samples) < 6 and all(d["entry_id"] != wid for d in samples):
                     samples.append(detail)
+    if shared:
+        # A stronger citation can occur on a later page of the same book.
+        page_books = dict(db.execute("SELECT id,book_id FROM pages"))
+        candidates = [c for c in candidates if (c[1], page_books[c[2]]) not in shared]
+        queue_pairs -= shared
+        new_pairs -= shared
+        samples = [s for s in samples if (s["entry_id"], s["book_id"]) not in shared]
     candidates.sort()
     stale = sorted(row[1] for row in staged.values())
     # No-hit labels are valid only after a corpus-wide scan. A new book
@@ -413,6 +498,8 @@ def _scan(
         states = outcomes[wid]
         if not states:
             outcome = "no_hit"
+        elif "shared_confirmed_on_apply" in states:
+            outcome = "shared_excerpt_proposed"
         elif "glossary_confirmed_on_apply" in states:
             outcome = "glossary_proposed"
         elif states & {"review", "pending", "deferred"}:
@@ -485,6 +572,8 @@ def _scan(
         "live_mutation": "none",
     }
     report["entries_with_candidates_for_review"] = len({w for w, _ in queue_pairs})
+    if book_id is not None:
+        report["review_pairs"] = sorted(queue_pairs - deferred)
     if entry_ids:
         report["entries"] = [
             {
@@ -547,20 +636,23 @@ def reconcile(source, backups, *, confirmed=False, **options):
         resolved = 0
         for row, proposal in zip(proofs, report["proposed_references"], strict=True):
             if proposal["example_objections"]:
-                objections = book_reference_scan.glossary_objections(
-                    db, *row[:3], proposal["gloss"]
-                )
+                if proposal["format"] in ("shared_expression", "shared_verb_pair"):
+                    objections = reference_inference.example_objections(db, *row[:3])
+                else:
+                    objections = book_reference_scan.glossary_objections(
+                        db, *row[:3], proposal["gloss"]
+                    )
                 if not objections:
-                    raise RuntimeError("Glossary objection changed. Preview again.")
+                    raise RuntimeError("Reference objection changed. Preview again.")
                 # Keep the audit and the rejected example. Resolve only the
-                # verified glossary row's example-quality block on membership.
+                # verified passage’s example-quality block on membership.
                 changed = db.execute(
                     """UPDATE lexeme_book_prior SET blocks=0
                     WHERE lexeme_id=? AND page_id=? AND surface=? AND blocks=1""",
                     row[:3],
                 ).rowcount
                 if changed != len(objections):
-                    raise RuntimeError("Glossary history changed. Preview again.")
+                    raise RuntimeError("Reference history changed. Preview again.")
                 resolved += changed
             db.execute(
                 "INSERT INTO lexeme_book_checks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", row
@@ -570,22 +662,23 @@ def reconcile(source, backups, *, confirmed=False, **options):
                     WHERE lexeme_id=? AND page_id=? AND surface=?""",
                 row[:3],
             ).fetchone():
-                raise ValueError("Glossary proof did not pass publication checks")
-        for priority, wid, pid, surface, revision, passages, reason in candidates:
+                raise ValueError("Reference did not pass publication checks")
+            db.execute("INSERT OR IGNORE INTO lexeme_book_refs VALUES(?,?,?,'import')", row[:3])
+        for priority, wid, pid, surface, revision, passages, reason, status in candidates:
             db.execute(
                 """UPDATE book_reference_review SET status='stale'
                 WHERE lexeme_id=? AND page_id=? AND surface=? AND status IN ('pending','deferred')""",
                 (wid, pid, surface),
             )
             db.execute(
-                """INSERT INTO book_reference_review(priority,lexeme_id,page_id,surface,snapshot,passages,reason)
-                VALUES(?,?,?,?,?,?,?) ON CONFLICT(lexeme_id,page_id,surface,snapshot)
-                DO UPDATE SET status='pending',passages=excluded.passages,reason=excluded.reason,
+                """INSERT INTO book_reference_review(priority,lexeme_id,page_id,surface,snapshot,passages,reason,status)
+                VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(lexeme_id,page_id,surface,snapshot)
+                DO UPDATE SET status=excluded.status,passages=excluded.passages,reason=excluded.reason,
                     priority=excluded.priority WHERE status='stale' """,
-                (priority, wid, pid, surface, revision, passages, reason),
+                (priority, wid, pid, surface, revision, passages, reason, status),
             )
         if groups:
-            # A glossary proof or a staged human review takes priority over grouping.
+            # A proven reference or a staged review takes priority over grouping.
             fresh = identity_cleanup.book_screen(db, options["book_id"], morph)
             remaining = {k:v for k,v in groups.items() if fresh.get(k)==v}
             identity_cleanup.apply_screen(db, options["book_id"], remaining)
@@ -616,7 +709,27 @@ def finish(live, workspace, backups):
         }
     with read_database(live) as db:
         bid = db.execute("SELECT id FROM books WHERE title=?", (book,)).fetchone()[0]
-    result = reconcile(live, backups, confirmed=True, book_id=bid)
+    new_entries = set()
+    if (workspace / "baseline.db").is_file():
+        from .promotion import workspace_paths
+
+        baseline, candidate = workspace_paths(workspace)
+        with read_database(baseline) as old, read_database(
+            candidate
+        ) as new, read_database(live) as current:
+            before = set(lexical.entries(old))
+            imported = lexical.entries(new)
+            new_entries = {
+                wid
+                for wid, w in lexical.entries(current).items()
+                if wid not in before
+                and wid in imported
+                and lexical.key(w) == lexical.key(imported[wid])
+            }
+    result = reconcile(
+        live, backups, confirmed=True, book_id=bid, new_entries=new_entries
+    )
+    result["new_entries_checked_across_books"] = len(new_entries)
     record = {
         "book": book,
         "completed": True,
@@ -638,4 +751,4 @@ def finish(live, workspace, backups):
     if record["missing_meanings"]:
         record["meaning_review"] = "Preview missing meanings with ./process.sh context-meanings plan gaps_v1"
     atomic_json(workspace / book_finish.REFERENCES, record)
-    return record
+    return {k: v for k, v in record.items() if k != "review_pairs"}
