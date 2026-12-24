@@ -13,6 +13,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+from lexicon_core.russian_text import analyzer
 from .pronunciations import _backup, _check
 from .abbreviations import INFLECTING_ABBREVIATIONS
 from .storage import read_database, snapshot, write_database
@@ -68,12 +69,6 @@ def installed(db: sqlite3.Connection) -> bool:
         ).fetchone()
         is not None
     )
-
-
-def analyzer():
-    import pymorphy3
-
-    return pymorphy3.MorphAnalyzer(lang="ru")
 
 
 def _participle_forms(lemma: str, pos: str, morph) -> tuple[list[tuple[str, str]], str]:

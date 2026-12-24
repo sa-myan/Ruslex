@@ -1,5 +1,9 @@
 // Mirror lexicon_core.russian_text. Keep offsets for matching raw witnesses.
-export function russianReading(text: string, keepStress = true): string {
+export function russianReading(
+  text: string,
+  keepStress = true,
+  spellings?: Record<string, string>,
+): string {
   const accented = 'ÁÉÍÓÝáéíóýAEIOYaeioy';
   const russian = 'АЕИОУаеиоуАЕИОУаеиоу';
   const visual = 'ABCEHKMOPTXaceopxy';
@@ -7,6 +11,7 @@ export function russianReading(text: string, keepStress = true): string {
   return text.replace(/[\p{L}\p{M}\p{N}_]+/gu, (token) => {
     const count = token.match(/[А-Яа-яЁё]/gu)?.length ?? 0;
     if (!count || !/\p{Script=Latin}/u.test(token)) return token;
+    if (spellings && Object.hasOwn(spellings, token)) return spellings[token];
     if (token.includes('_')) {
       const parts = token.split('_');
       if (!/[ÁÉÍÓÝáéíóý\u0301]/u.test(token) || !parts.every((p) => /[А-Яа-яЁё]/u.test(p)))

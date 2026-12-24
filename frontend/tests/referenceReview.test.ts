@@ -74,3 +74,18 @@ it('browses alternatives and disables decisions for stale text', async () => {
   expect(button('Reject form').disabled).toBe(true);
   expect(mutate).not.toHaveBeenCalled();
 });
+
+it('shows the OCR reading and keeps the exact source available', async () => {
+  vi.mocked(request).mockResolvedValue({
+    item: {
+      ...item,
+      surface: 'фильмы',
+      passages: ['Вот фúльмы.'],
+      ocr_spellings: { фúльмы: 'фи́льмы' },
+    },
+    counts: { pending: 1 },
+  });
+  component = mount(ReferenceReview, { target: document.body });
+  await vi.waitFor(() => expect(document.querySelector('mark')?.textContent).toBe('фи́льмы'));
+  expect(document.querySelector('details p')?.textContent).toBe('Вот фúльмы.');
+});

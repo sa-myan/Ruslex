@@ -25,6 +25,7 @@
     pdf_page: number;
     printed_page: number;
     markdown: string;
+    ocr_spellings?: Record<string, string>;
     source: string;
     highlight?: { surface: string; context: string } | null;
   };
@@ -54,7 +55,7 @@
         import('../lib/textbookMarkdown'),
       ]);
       book ??= await request<BookContents>(`/api/books/${value.book_id}/pages`);
-      pageHtml = renderTextbookMarkdown(value.markdown, value.images);
+      pageHtml = renderTextbookMarkdown(value.markdown, value.images, value.ocr_spellings);
       page = value;
       writeState(`book:${value.book_id}`, value.page_id);
       busy = false;
@@ -111,6 +112,19 @@
         target="_blank"
         rel="noopener noreferrer">Open original PDF page ↗</a
       >{/if}
+    {#if page.ocr_spellings && Object.keys(page.ocr_spellings).length}
+      <details class="text-sm mt-3">
+        <summary class="cursor-pointer">Suggested OCR readings</summary>
+        <p class="opacity-75 mt-2">
+          The dictionary checks spelling. Stress marks come from the scan.
+        </p>
+        <ul class="mt-2 russian" lang="ru">
+          {#each Object.entries(page.ocr_spellings) as [word, reading]}
+            <li>{word} → {reading}</li>
+          {/each}
+        </ul>
+      </details>
+    {/if}
     <article
       bind:this={article}
       lang="ru"

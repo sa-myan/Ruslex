@@ -77,3 +77,13 @@ it('repairs Russian stress in rendered OCR while keeping image keys and translat
   expect(html).toContain('Вода́</strong> Анто́н кошка café');
   expect(html).toContain('src="/api/source-media/1"');
 });
+
+it('uses additional OCR readings only in visible words and preserves ambiguous text', () => {
+  const html = renderTextbookMarkdown(
+    '**Какiе** фúльмы? ключú ![x](фúльмы.jpg)',
+    { 'фúльмы.jpg': '/api/source-media/2' },
+    { Какiе: 'Какие', фúльмы: 'фи́льмы' },
+  );
+  expect(html).toContain('Какие</strong> фи́льмы? ключú');
+  expect(html).toContain('src="/api/source-media/2"');
+});

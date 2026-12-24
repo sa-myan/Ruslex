@@ -152,13 +152,41 @@ def clean(source, backups, *, confirmed=False, details=False):
         fixes, review = plan(db)
         pages = tokens = 0
         remaining = Counter()
+        excerpts = []
+        morphology_hits = 0
         if book_refs.has_table(db, "pages"):
-            for (text,) in db.execute("SELECT markdown FROM pages"):
+            for pid, bid, printed, text in db.execute(
+                "SELECT id,book_id,printed_page,markdown FROM pages ORDER BY id"
+            ):
                 mixed = ru.mixed_tokens(text)
-                if mixed:
-                    pages += 1
-                    tokens += len(mixed)
-                    remaining.update(t for t in mixed if ru.corrected(t) == t)
+                if not mixed:
+                    continue
+                pages += 1
+                tokens += len(mixed)
+                unresolved = set()
+                for token in mixed:
+                    if ru.corrected(token) != token:
+                        continue
+                    if len(ru.ocr_options(token)) == 1:
+                        morphology_hits += 1
+                        continue
+                    remaining[token] += 1
+                    unresolved.add(token)
+                if details and unresolved:
+                    for match in ru.TOKEN.finditer(text):
+                        if match[0] in unresolved:
+                            excerpts.append(
+                                {
+                                    "book_id": bid,
+                                    "page_id": pid,
+                                    "printed_page": printed,
+                                    "token": match[0],
+                                    "known_spellings": list(ru.ocr_options(match[0])),
+                                    "excerpt": text[
+                                        max(0, match.start() - 90) : match.end() + 90
+                                    ],
+                                }
+                            )
         report = {
             "dictionary_fixes": len(fixes),
             "fixes_by_field": dict(
@@ -171,6 +199,8 @@ def clean(source, backups, *, confirmed=False, details=False):
                 "pages_with_mixed_tokens": pages,
                 "mixed_tokens": tokens,
                 "automatically_normalized_for_reading": tokens - remaining.total(),
+                "normalized_with_morphology": morphology_hits,
+                **({"unresolved_excerpts": excerpts} if details else {}),
                 "remaining_mixed_tokens": remaining.total(),
                 "remaining_distinct_spellings": len(remaining),
                 "unresolved_spellings": dict(

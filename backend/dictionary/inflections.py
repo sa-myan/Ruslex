@@ -9,6 +9,7 @@ from functools import lru_cache
 import re
 
 from django.db import connections
+from lexicon_core.russian_text import analyzer
 from .search_rank import folded
 
 from .query_helpers import LEXICON, legacy_rows
@@ -73,20 +74,13 @@ def ids_matching(form_key: str, permitted: set[int]) -> set[int]:
     }
 
 
-@lru_cache(maxsize=1)
-def _analyzer():
-    import pymorphy3
-
-    return pymorphy3.MorphAnalyzer(lang="ru")
-
-
 @lru_cache(maxsize=2048)
 def known_lemmas(surface: str) -> frozenset[tuple[str, str]]:
     """One step from a known inflection to its lemma. No guesses or relations."""
     if len(surface) > 80 or not re.fullmatch(r"[а-яё]+(?:[-‑][а-яё]+)*", surface):
         return frozenset()
     matches = set()
-    for parse in _analyzer().parse(surface.replace("‑", "-")):
+    for parse in analyzer().parse(surface.replace("‑", "-")):
         if not parse.is_known or parse.tag.grammemes & {
             "Name",
             "Surn",

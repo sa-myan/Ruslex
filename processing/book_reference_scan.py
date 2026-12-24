@@ -4,7 +4,7 @@ from collections import defaultdict
 import re
 import unicodedata
 
-from lexicon_core import book_refs, repair, reference_review
+from lexicon_core import book_refs, repair, reference_review, russian_text
 from . import reference_material
 from .pronunciations import _backup, _check
 from .storage import read_database, write_database
@@ -39,7 +39,8 @@ def _glossary_key(line):
 def _glossary_lines(markdown, extended, aspect_pairs):
     for raw in markdown.splitlines():
         witness = raw.strip()
-        line = book_refs.ocr_stress(witness) if extended else witness
+        # A morphological spelling repair is useful for discovery only.
+        line = russian_text.corrected(witness, preserve_stress=False) if extended else witness
         # Joining words across a typographical separator is discovery only.
         if witness.count("_") != line.count("_"):
             continue

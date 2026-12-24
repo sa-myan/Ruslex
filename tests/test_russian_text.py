@@ -1,3 +1,4 @@
+import importlib.util
 import sqlite3
 import tempfile
 import unittest
@@ -47,6 +48,65 @@ class RussianTextTests(unittest.TestCase):
         )
         for token in ("большúм", "ABC_шкóла", "_журнáл_", "пример_имя", "наш__журнáл"):
             self.assertEqual(ru.corrected(token), token)
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("pymorphy3"), "requires local Russian morphology"
+    )
+    def test_dictionary_assisted_ocr_reading(self):
+        text = "Какiе фúльмы? Вiktор Вiktóром dóкторскую ктò кнúги"
+        expected = "Какие фи́льмы? Виктор Викто́ром до́кторскую кто̀ кни́ги"
+        self.assertEqual(ru.ocr_reading(text), expected)
+        self.assertEqual(
+            ru.ocr_stress(text), "Какие фильмы? Виктор Виктором докторскую кто книги"
+        )
+        self.assertEqual(len(ru.ocr_stress(text)), len(text))
+        self.assertEqual(ru.ocr_reading(expected), expected)
+        self.assertEqual(
+            [w for w, _ in ocr.tokenize(text)],
+            "какие фильмы виктор виктором докторскую кто книги".split(),
+        )
+        self.assertEqual(ru.ocr_spellings("кнúги úгры"), {"кнúги": "кни́ги"})
+        for token in (
+            "ABC",
+            "café",
+            "кнúгú",
+            "Xкнúги",
+            "úгры",
+            "ключú",
+            "поздравлúтельные",
+            "ID_кнúги",
+        ):
+            self.assertEqual(ru.ocr_reading(token), token)
+        # Only the reading layer may use a dictionary inference.
+        self.assertEqual(ru.corrected("кнúги"), "кнúги")
+        with self.assertRaises(BadRequest):
+            russian_value("кнúги")
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("pymorphy3"), "requires local Russian morphology"
+    )
+    def test_unknown_and_ambiguous_ocr_excerpts_are_read_only(self):
+        self.fixture()
+        raw = "Спортивные úгры. Вот ключú. Это поздравлúтельные. Вот фúльмы."
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE pages SET markdown=?", (raw,))
+        original = self.db.read_bytes()
+        summary = russian_cleanup.clean(self.db, self.backups)["original_ocr"]
+        self.assertNotIn("unresolved_excerpts", summary)
+        details = russian_cleanup.clean(self.db, self.backups, details=True)[
+            "original_ocr"
+        ]
+        self.assertEqual(original, self.db.read_bytes())
+        self.assertEqual(details["normalized_with_morphology"], 1)
+        self.assertEqual(details["remaining_mixed_tokens"], 3)
+        excerpts = details["unresolved_excerpts"]
+        self.assertEqual(
+            [r["token"] for r in excerpts], ["úгры", "ключú", "поздравлúтельные"]
+        )
+        self.assertEqual([len(r["known_spellings"]) for r in excerpts], [2, 2, 0])
+        self.assertTrue(
+            all(r["excerpt"] == raw and r["page_id"] == 1 for r in excerpts)
+        )
 
     def test_prevention(self):
         self.assertEqual(identity({"lemma": "Водá", "pos": "NOUN"})["lemma"], "вода")

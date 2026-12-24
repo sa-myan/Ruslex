@@ -1920,7 +1920,7 @@ def check_reference_review(anonymous, reviewer, editor, connections) -> None:
     with transaction.atomic(using="lexicon"):
         db = connections["lexicon"].connection
         book = db.execute("INSERT INTO books(title,edition) VALUES('Reference fixture','review')").lastrowid
-        text = "Мы ищем новую тестоссылку."
+        text = "Мы ищем новую тестоссылку. Какiе фúльмы? Вот ключú."
         page = db.execute("INSERT INTO pages(book_id,pdf_page,printed_page,markdown,source) VALUES(?,5,4,?,'test')",
                           (book, text)).lastrowid
         word = db.execute("INSERT INTO lexemes(lemma,pos,entry_type,human_status) VALUES('тестоссылка','NOUN','word','kept')").lastrowid
@@ -1933,6 +1933,11 @@ def check_reference_review(anonymous, reviewer, editor, connections) -> None:
         item = editor.get(endpoint,{"after":rid-1}).json()["item"]
         check(item["passages"] == [text] and item["printed_page"] == 4 and not item["stale"],
               "Editor sees exact OCR and printed page")
+        page_data = editor.get(f"/api/textbook-pages/{page}").json()
+        check(page_data["markdown"] == text and
+              item["ocr_spellings"] == page_data["ocr_spellings"] ==
+              {"Какiе":"Какие", "фúльмы":"фи́льмы"},
+              "Display corrections retain raw passages and exclude ambiguous OCR")
         check(any(c["id"]=="references" and c["pending"] for c in editor.get("/api/review/inbox").json()["categories"]),
               "Unconfirmed references appear in the editor inbox")
         route = f"/api/reference-review/{rid}/decision"

@@ -10,8 +10,10 @@ const markdown = new MarkdownIt({ html: false, breaks: true }).use(katex, {
 });
 
 // Correct only visible text, keeping Markdown destinations and media keys intact.
-markdown.renderer.rules.text = (tokens, index) =>
-  markdown.utils.escapeHtml(russianReading(tokens[index].content));
+markdown.renderer.rules.text = (tokens, index, _options, env) => {
+  const { spellings } = env as { spellings?: Record<string, string> };
+  return markdown.utils.escapeHtml(russianReading(tokens[index].content, true, spellings));
+};
 
 markdown.renderer.rules.table_open = () => '<div class="textbook-table"><table>\n';
 markdown.renderer.rules.table_close = () => '</table></div>\n';
@@ -50,6 +52,7 @@ markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
 export function renderTextbookMarkdown(
   source: string,
   images: Record<string, string> = {},
+  spellings: Record<string, string> = {},
 ): string {
-  return markdown.render(source, { images });
+  return markdown.render(source, { images, spellings });
 }

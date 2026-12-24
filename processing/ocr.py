@@ -42,7 +42,7 @@ def tokenize(markdown: str) -> list[tuple[str, str]]:
     clean = re.sub(r"!\[[^]]*\]\([^)]*\)", " ", clean)
     clean = re.sub(r"\[([^]]+)\]\([^)]*\)", r"\1", clean)
     clean = re.sub(r"https?://\S+|<[^>]+>", " ", clean)
-    clean = russian_text.corrected(clean)
+    clean = russian_text.ocr_reading(clean)
     result = []
     dotted_spans = []
     for match in DOTTED_MATCH.finditer(clean):
@@ -337,9 +337,7 @@ def import_book(
     if first < 1 or last < first:
         raise ValueError("Invalid first/last PDF pages")
     if analyzer is None:
-        import pymorphy3
-
-        analyzer = pymorphy3.MorphAnalyzer(lang="ru")
+        analyzer = russian_text.analyzer()
     pages = [(n + page_shift, md) for n, md in input_pages(source)]
     selected = [(num, md) for num, md in pages if first <= num <= last]
     if not selected or len({num for num, _ in selected}) != len(selected):

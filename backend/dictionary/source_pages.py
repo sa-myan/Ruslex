@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from lexicon_core.russian_text import ocr_spellings
 from .query_helpers import legacy_rows
 
 
@@ -118,6 +119,7 @@ def get(page_id: int) -> dict:
 
     conn = connections["lexicon"]
     conn.ensure_connection()
+    result["ocr_spellings"] = ocr_spellings(result["markdown"])
     result["images"] = {}
     result["original_pdf"] = None
     if repair.installed(conn.connection):

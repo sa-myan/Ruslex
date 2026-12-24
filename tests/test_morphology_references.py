@@ -715,3 +715,22 @@ class MorphologyTests(unittest.TestCase):
             self.assertEqual(
                 db.execute("SELECT proof FROM lexeme_book_checks").fetchone()[0], text
             )
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("pymorphy3"), "requires local Russian morphology"
+    )
+    def test_inferred_script_correction_is_discovery_only(self):
+        text = "фúльмы – films"
+        with write_database(self.live) as db:
+            self.add_entry(db, 10, "фильмы", "NOUN", "films", text)
+        result = self.scan(entry_ids=[10], confirmed=True)
+        self.assertEqual(result["proposed_references"], [])
+        self.assertEqual(result["new_review_candidates"], 1)
+        with write_database(self.live) as db:
+            item = queue.next_item(db, "pending", 0)
+            self.assertEqual(item["passages"], [text])
+            self.assertEqual(item["surface"], "фильмы")
+            self.decide(db, item, "approve")
+            self.assertEqual(
+                db.execute("SELECT proof FROM lexeme_book_checks").fetchone()[0], text
+            )

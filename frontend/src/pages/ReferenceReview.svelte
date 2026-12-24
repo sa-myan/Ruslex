@@ -24,6 +24,7 @@
     printed_page: number | null;
     pdf_page: number;
     passages: string[];
+    ocr_spellings?: Record<string, string>;
     reason: string;
     prior: string[];
   };
@@ -207,6 +208,7 @@
       </div>
     {/if}
     {#each item.passages as text, i}
+      {@const reading = russianReading(text, true, item.ocr_spellings)}
       <label
         class="block border rounded-lg p-4 mb-3 break-words"
         class:border-primary={passage === i}
@@ -216,11 +218,17 @@
           Passage {i + 1}
         {/if}
         <span lang="ru" class="block russian whitespace-pre-wrap"
-          >{#each evidenceSegments(russianReading(text), item.surface) as part}{#if part.hit}<mark
+          >{#each evidenceSegments(reading, item.surface) as part}{#if part.hit}<mark
                 >{part.text}</mark
               >{:else}{part.text}{/if}{/each}</span
         >
       </label>
+      {#if reading !== text}
+        <details class="mb-3 text-sm">
+          <summary class="cursor-pointer">Original OCR for passage {i + 1}</summary>
+          <p lang="ru" class="russian whitespace-pre-wrap mt-2 break-words">{text}</p>
+        </details>
+      {/if}
     {/each}
     <p class="text-sm opacity-70">
       Approval saves one book reference. Rejection covers this form on this page only. Other pages

@@ -121,8 +121,20 @@ stressed Latin í in Russian words such as `спасíбо` and the short prepos
 The reader and scanner recognize accented Russian words joined by an
 underscore, such as `наш_журнáл`. A match across that separator requires
 review before it can support a book reference. Historical letters such as
-`ѣ` retain their original spelling. Ambiguous Latin accents such as `ú`
-remain in the diagnostic report.
+`ѣ` retain their original spelling.
+
+For remaining OCR tokens, the reader, import tokenizer and reference scanner
+try a small set of letter substitutions against the local Russian dictionary.
+For example, `ú` can represent either `и` or `у`. Exactly one known form is
+required for a suggested reading. The check preserves printed stress without
+verifying it. It never changes stored dictionary fields, the original text or
+a saved witness. A suggested reading alone cannot establish membership.
+
+Open **Suggested OCR readings** on the textbook page or expand the original
+OCR below a corrected passage in reference review. The private
+`russian-cleanup --details` output includes page numbers, exact surrounding
+text and candidate spellings for the remaining ambiguous or unknown forms.
+Use the printed source before making any correction to those forms.
 The details may contain private text. The unresolved list is diagnostic only.
 Check it for homographs, protected identities and ambiguous spellings.
 The command never merges entries or reassigns references.
