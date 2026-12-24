@@ -18,8 +18,11 @@ imports, not required by the fake-analyzer safety tests.
 `./manage.sh test` uses a separate admin DB and a copy of the live lexicon.
 It cannot write to the production DB: the container mounts only the source
 lexicon read-only, has no access to admin.db/processing/reference, and creates
-both test databases in ephemeral /tmp. The full frontend Vitest suite now runs
-in CI alongside Svelte checks and the build. A separate CI job runs the
+both test databases and any migration backup in a disposable Docker volume
+mounted at `/tmp`. Docker removes the volume when the test container exits.
+Allow enough free space on Docker's filesystem for at least two copies of
+the lexicon plus SQLite migration overhead. The frontend Vitest suite runs in
+CI alongside Svelte checks and the build. A separate CI job runs the
 Django smoke tests against a seeded, disposable lexicon with abbreviations,
 pronunciation review and inflection schemas enabled. Browser checks still needed: search,
 sense editing, public notes, tags, relations, hidden words, save messages,

@@ -31,8 +31,8 @@ case "$command" in
   shell) docker compose exec web python manage.py shell ;;
   test)
     # Only a read-only lexicon source is supplied. The smoke runner creates
-    # its own isolated lexicon/admin copies under /tmp; it cannot write live data,
-    # read OpenRussian, or access AI credentials, and has no network.
+    # its own isolated lexicon/admin copies in a disposable Docker volume.
+    # The test has no network and no access to OpenRussian or AI credentials.
     [ -f .env ] || { echo 'Missing .env; run ./manage.sh init first.' >&2; exit 1; }
     data_root=$(sed -n 's/^DATA_ROOT=//p' .env | tail -n 1)
     uid=$(sed -n 's/^PUID=//p' .env | tail -n 1)
@@ -41,7 +41,7 @@ case "$command" in
     case "$uid" in ''|*[!0-9]*) echo 'PUID must be numeric' >&2; exit 1 ;; esac
     case "$gid" in ''|*[!0-9]*) echo 'PGID must be numeric' >&2; exit 1 ;; esac
     docker run --rm --network none --read-only \
-      --tmpfs /tmp:rw,nosuid,nodev,size=256m \
+      --mount type=volume,destination=/tmp \
       --user "$uid:$gid" \
       -v "$data_root/lexicon:/data/lexicon:ro" \
       -e DATA_DIR=/data \

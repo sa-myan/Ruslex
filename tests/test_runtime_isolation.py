@@ -64,12 +64,15 @@ class RuntimeIsolationTests(unittest.TestCase):
                 "--network",
                 "none",
                 "--read-only",
+                "--mount",
+                "type=volume,destination=/tmp",
                 "/srv/test-only-ruslex/lexicon:/data/lexicon:ro",
                 "ruslex:local",
                 "/app/scripts/smoke_test.py",
             ):
                 self.assertIn(required, args)
             self.assertNotIn("--env-file", args)
+            self.assertNotIn("--tmpfs", args)
             self.assertFalse(
                 any(
                     "/processing" in a
@@ -88,6 +91,7 @@ class RuntimeIsolationTests(unittest.TestCase):
         )
         self.assertIn('-v "$db_path:/data/lexicon/lexicon.db:ro"', script)
         self.assertIn("--network none --read-only", script)
+        self.assertIn("--mount type=volume,destination=/tmp", script)
         self.assertNotIn('-v "$data_root:/data:ro"', script)
 
     def test_smoke_launcher_rejects_invalid_root_before_docker(self):
