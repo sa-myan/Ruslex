@@ -155,9 +155,12 @@ def main(argv=None):
     ref_review.add_argument("--confirm", action="store_true")
     ref_review.add_argument("--explain", action="store_true", help="Report why candidates were excluded (plan/status)")
     ref_review.add_argument("--entry-id", type=int, action="append", default=[],
-                            help="Show decisions for this entry ID or limit a teaching-material run (repeatable)")
-    ref_review.add_argument("--review-teaching-material", action="store_true",
-                            help="Review only legacy teaching-format removals for book membership")
+                            help="Show decisions for this ID or limit a teaching-material or fresh OCR run (repeatable)")
+    ref_scope = ref_review.add_mutually_exclusive_group()
+    ref_scope.add_argument("--review-teaching-material", action="store_true",
+                           help="Review only legacy teaching-format removals for book membership")
+    ref_scope.add_argument("--review-new-ocr", action="store_true",
+                           help="Use Astra on fresh OCR pages for entries with unconfirmed sources")
     media = commands.add_parser(
         "source-media", help="Attach local OCR images and original PDF"
     )
@@ -732,22 +735,22 @@ def main(argv=None):
             if args.explain and args.action not in ("plan", "status"):
                 raise ValueError("--explain requires plan or status")
             if args.entry_id and (args.action == "apply" or
-                                  (args.action == "run" and not args.review_teaching_material)):
-                raise ValueError("--entry-id requires plan, status, or a teaching-material run")
+                                  (args.action == "run" and not (args.review_teaching_material or args.review_new_ocr))):
+                raise ValueError("--entry-id requires plan, status, or a teaching-material or fresh OCR run")
             if args.action == "run":
                 result = book_membership.run(
                     LIVE_DB, work, model=args.model, workers=args.workers, max_items=args.max_items,
-                    teaching=args.review_teaching_material, entry_ids=args.entry_id,
+                    teaching=args.review_teaching_material, fresh=args.review_new_ocr, entry_ids=args.entry_id,
                 )
             elif args.action in ("plan", "status"):
                 result = book_membership.plan(
                     LIVE_DB, work, explain=args.explain, entry_ids=args.entry_id,
-                    teaching=args.review_teaching_material,
+                    teaching=args.review_teaching_material, fresh=args.review_new_ocr,
                 )
             else:
                 result = book_membership.apply(
                     LIVE_DB, work, BACKUP_ROOT, confirmed=args.confirm,
-                    teaching=args.review_teaching_material,
+                    teaching=args.review_teaching_material, fresh=args.review_new_ocr,
                 )
         elif args.command == "source-media":
             from .source_media import attach

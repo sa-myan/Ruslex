@@ -615,6 +615,17 @@ current headword and one unique dictionary entry's stored English gloss.
 Prior exclusions on the page still apply. Inspect the quoted proposals
 before adding `--confirm` to publish them with a backup. Neither command uses AI.
 
+If strict glossary scanning finds no evidence, use a separate
+`book-reference-review` with `--review-new-ocr`. The plan and run shortlist
+contextual lines containing an exact headword on previously unreviewed pages.
+The scope only covers entries with recorded provenance and no confirmed book
+source. It prioritizes pages with existing provenance, with at most two
+candidate pages per entry and book in a run's initial scan. Run requires
+`--max-items` and an exact Astra model ID from the available OpenCode models.
+The provider stays on that model. Inspect `positive_proposals` and their
+verbatim quotes with `plan --review-new-ocr` before any confirmed apply.
+Run and plan leave the live dictionary untouched.
+
 Under Dictionary → Filters → Books, **Book reference status** distinguishes
 confirmed references, unconfirmed book sources, and entries with no recorded
 book source. This status applies across all books and can be combined with

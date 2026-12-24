@@ -1,10 +1,12 @@
 """Book associations survive excerpt loss, migration, and promotion."""
 
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from lexicon_core import book_refs, repair
 from processing import book_reference_scan, book_references, book_membership
@@ -64,6 +66,8 @@ class BookReferenceTests(unittest.TestCase):
         self.assertEqual(preview["ai_calls"], 0)
         self.assertEqual(preview["entries_with_exact_headword_hits"], 4)
         self.assertEqual(preview["previously_blocked_glossary_matches"], 1)
+        self.assertEqual(preview["blocked_glossary_details"][0]["prior_decisions"][0]["reason"],
+                         "Only a personal name.")
         self.assertEqual(preview["entries_with_deterministic_proof"], 1)
         self.assertEqual(preview["proposed_references"][0]["entry_id"], 1)
 
@@ -80,6 +84,68 @@ class BookReferenceTests(unittest.TestCase):
         again = book_reference_scan.scan(self.live, self.root / "backups", confirmed=True)
         self.assertEqual(again["live_mutation"], "none")
         self.assertEqual(again["proposed_references"], [])
+
+    def test_fresh_ocr_review_only_sends_new_context_to_astra(self):
+        from processing.provider import models_for
+
+        astra = "openai/test-astra"
+        with sqlite3.connect(self.live) as db:
+            db.executemany("INSERT INTO lexemes(id,lemma,pos) VALUES(?,?,?)",
+                           [(6, "том", "NOUN"), (7, "деньги", "NOUN")])
+            db.executemany("INSERT INTO senses(lexeme_id,meaning) VALUES(?,?)",
+                           [(6, "volume"), (7, "money")])
+            db.executemany("INSERT INTO pages VALUES(?,2,?,?,?,'fixture')", [
+                (3, 3, 3, "Том купил вчера новую книгу."),
+                (4, 4, 4, "На том месте стояла старая школа."),
+                (5, 5, 5, "Она копит деньги на ремонт квартиры."),
+                (6, 6, 6, "деньги, дом, улица"),
+            ])
+            db.executemany("INSERT INTO lexeme_book_refs VALUES(?,?,?,'derived')",
+                           [(6, 3, "том"), (7, 5, "деньги")])
+            db.execute("INSERT INTO lexeme_book_prior VALUES(?,?,?,?,?,?,?,?)",
+                       book_refs.prior_row((6, 4, "том"), "previous", "remove",
+                                           "The demonstrative form.", "legacy"))
+        work = self.root / "astra-fresh"
+        calls = []
+
+        def provider(prompt, model, executable, timeout):
+            self.assertEqual(models_for(model), (astra,))
+            data = json.loads(prompt.split("INPUT:\n", 1)[1])
+            self.assertEqual(data["page"], "Она копит деньги на ремонт квартиры.")
+            calls.extend(entry["word"]["id"] for entry in data["entries"])
+            return {"results": [
+                {"key": entry["key"], "decision": "present", "confidence": "high",
+                 "reason": "Saving money for repairs.", "excerpt": data["page"]}
+                for entry in data["entries"]
+            ]}
+
+        ids = [6, 7]
+        self.assertEqual(book_membership.plan(
+            self.live, work, fresh=True, entry_ids=ids,
+        )["eligible_missing_pairs"], 1)
+        with self.assertRaisesRegex(ValueError, "Astra"):
+            book_membership.run(self.live, work, model="openai/test-sol",
+                                fresh=True, max_items=1, provider=provider)
+        with patch.dict(os.environ, {
+            "RUSLEX_AI_PRIMARY_MODEL": astra,
+            "RUSLEX_AI_FALLBACK_MODEL": "antigravity/something-else",
+        }):
+            result = book_membership.run(self.live, work, model=astra, fresh=True,
+                                         max_items=2, entry_ids=ids, provider=provider)
+            book_membership.run(self.live, work, model=astra, fresh=True,
+                                max_items=2, entry_ids=ids, provider=provider)
+        self.assertEqual(calls, [7])
+        self.assertEqual(result["positive_proposals"][0]["page_id"], 5)
+        self.assertEqual(result["positive_proposals"][0]["model"], astra)
+
+        with self.assertRaisesRegex(ValueError, "same fresh OCR option"):
+            book_membership.apply(self.live, work, self.root / "backups", confirmed=True)
+        applied = book_membership.apply(self.live, work, self.root / "backups",
+                                        fresh=True, confirmed=True)
+        self.assertEqual(applied["applied"], {"present": 1})
+        with sqlite3.connect(self.live) as db:
+            self.assertEqual(list(db.execute("SELECT lexeme_id,page_id FROM lexeme_book_occurrences")), [(7, 5)])
+            self.assertEqual(db.execute("SELECT blocks FROM lexeme_book_prior").fetchone()[0], 1)
 
     def test_legacy_admission_and_rejected_record_migration(self):
         with sqlite3.connect(self.live) as db:

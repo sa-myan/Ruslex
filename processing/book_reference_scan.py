@@ -35,15 +35,19 @@ def _glossary_key(line):
     return None
 
 
-def _scan(db):
+def _unconfirmed_entries(db):
     if not book_refs.has_table(db, book_refs.CHECKS):
         raise ValueError("Deploy the book reference schema upgrade first")
-    missing = {row[0] for row in db.execute("""
+    return {row[0] for row in db.execute("""
         SELECT l.id FROM lexemes l
         WHERE l.human_status!='hidden'
           AND EXISTS (SELECT 1 FROM lexeme_book_refs r WHERE r.lexeme_id=l.id)
           AND NOT EXISTS (SELECT 1 FROM lexeme_book_occurrences o WHERE o.lexeme_id=l.id)
     """)}
+
+
+def _scan(db):
+    missing = _unconfirmed_entries(db)
     words = repair.rows(db, """
         SELECT id,lemma,pos,entry_type FROM lexemes WHERE human_status!='hidden'
     """)
@@ -76,7 +80,7 @@ def _scan(db):
 
     headword_matches = set()
     accepted = {}
-    blocked_matches = set()
+    blocked_matches = {}
     pages_scanned = 0
     for page in db.execute("""
         SELECT p.id,p.book_id,p.printed_page,p.markdown,b.title
@@ -103,7 +107,19 @@ def _scan(db):
             if wid not in targets or (wid, book_id) in accepted:
                 continue
             if (wid, page_id) in blocked:
-                blocked_matches.add((wid, page_id))
+                blocked_matches[wid, page_id] = {
+                    "entry_id": wid, "lemma": targets[wid]["lemma"], "book": title,
+                    "page_id": page_id, "printed_page": printed_page, "witness": witness,
+                    "prior_decisions": [
+                        dict(row) for row in db.execute("""
+                            SELECT surface,decision,reason FROM lexeme_book_prior
+                            WHERE lexeme_id=? AND page_id=? AND blocks=1
+                            UNION
+                            SELECT surface,decision,reason FROM lexeme_book_checks
+                            WHERE lexeme_id=? AND page_id=? AND decision!='present'
+                        """, (wid, page_id, wid, page_id))
+                    ],
+                }
                 continue
             word = targets[wid]
             item = {
@@ -130,6 +146,7 @@ def _scan(db):
         "entries_with_exact_headword_hits": len(headword_matches),
         "entries_with_deterministic_proof": len({wid for wid, _ in accepted}),
         "previously_blocked_glossary_matches": len(blocked_matches),
+        "blocked_glossary_details": list(blocked_matches.values()),
         "proposed_references": [detail for _, detail in accepted.values()],
         "ai_calls": 0,
         "live_mutation": "none",
@@ -157,3 +174,80 @@ def scan(source, backups, *, confirmed=False):
         **report, "applied_references": applied,
         "backup": str(backup), "live_mutation": "backup_guarded_additive",
     }
+
+
+def fresh_candidates(db, *, record=None, entry_ids=()):
+    """Find new exact headword candidates in saved OCR, excluding assessed pages."""
+    missing = _unconfirmed_entries(db)
+    if entry_ids:
+        missing.intersection_update(entry_ids)
+    if not missing:
+        return {}, 0, 0
+    words = {row["id"]: row for row in repair.rows(db, """
+        SELECT id,lemma,pos,entry_type FROM lexemes WHERE human_status!='hidden'
+    """) if row["id"] in missing}
+    meanings = defaultdict(list)
+    for row in repair.rows(db, """
+        SELECT lexeme_id,id,meaning,description FROM senses WHERE active=1 ORDER BY id
+    """):
+        wid = row.pop("lexeme_id")
+        if wid in words:
+            meanings[wid].append(row)
+    by_headword = defaultdict(list)
+    for wid, word in words.items():
+        headword = " ".join(_source_headword(word["lemma"]).split())
+        if meanings[wid] and re.fullmatch(HEADWORD, headword):
+            by_headword[headword].append(wid)
+    if not by_headword:
+        return {}, 0, 0
+
+    reviewed = {tuple(row) for row in db.execute("""
+        SELECT lexeme_id,page_id FROM lexeme_book_prior
+        UNION SELECT lexeme_id,page_id FROM lexeme_book_checks
+        UNION SELECT lexeme_id,page_id FROM _rx_evidence
+    """)}
+    provenance = {tuple(row) for row in db.execute("""
+        SELECT lexeme_id,page_id FROM lexeme_book_refs
+    """)}
+    # Long phrases take priority at the same text offset. Preserve case,
+    # stress-normalized spelling and token boundaries, including hyphens.
+    names = sorted(by_headword, key=lambda value: (-len(value), value))
+    headwords = re.compile(
+        r"(?<![\w‑-])(?=(" + "|".join(re.escape(name) for name in names) + r")(?![\w‑-]))"
+    )
+    matches = defaultdict(list)
+    for page_id, book_id, markdown in db.execute("""
+        SELECT id,book_id,markdown FROM pages ORDER BY book_id,pdf_page
+    """):
+        best_by_word = {}
+        for raw_line in markdown.splitlines():
+            line = " ".join(_source_headword(raw_line).split())
+            if len(line) < 16 or "|" in line or line.startswith("#"):
+                continue
+            for match in headwords.finditer(line):
+                surface = match.group(1)
+                context_size = len(book_refs.surface_tokens(line)) - len(surface.split())
+                if context_size < 3:
+                    continue
+                for wid in by_headword[surface]:
+                    if (wid, page_id) not in reviewed:
+                        best_by_word[wid] = max(context_size, best_by_word.get(wid, 0))
+        for wid, context_size in best_by_word.items():
+            word = words[wid]
+            surface = " ".join(_source_headword(word["lemma"]).split())
+            item = {
+                "key": f"{wid}-{page_id}-{repair.fingerprint(surface)[:12]}",
+                "link": {"lexeme_id": wid, "page_id": page_id, "surface": surface},
+                "word": word, "meanings": meanings[wid], "page": markdown, "prior": [],
+                "fresh_ocr_review": True,
+            }
+            rank = ((wid, page_id) not in provenance, -min(context_size, 12), page_id)
+            matches[wid, book_id].append((rank, item))
+
+    groups = {}
+    for group, items in sorted(matches.items(), key=lambda pair: (min(r for r, _ in pair[1]), pair[0])):
+        groups[group] = [item for _, item in sorted(items, key=lambda pair: pair[0])[:2]]
+        if record is not None:
+            for item in groups[group]:
+                record(group, item["link"]["page_id"], item["link"]["surface"], "eligible", (), ())
+    return groups, 0, 0

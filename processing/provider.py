@@ -196,6 +196,15 @@ def fixed_verifier(function):
     return guarded
 
 
+@contextmanager
+def requested_model_only():
+    token = _independent_verifier.set(True)
+    try:
+        yield
+    finally:
+        _independent_verifier.reset(token)
+
+
 def models_for(model):
     # Explicit opt-in for just the configured primary, never unrelated models.
     primary = os.environ.get("RUSLEX_AI_PRIMARY_MODEL", "").strip()
