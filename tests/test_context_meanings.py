@@ -1,4 +1,5 @@
 import json
+import importlib.util
 import sqlite3
 import tempfile
 import unittest
@@ -44,6 +45,7 @@ class ContextMeaningTests(unittest.TestCase):
             "analyzer",
             return_value=unittest.mock.Mock(parse=lambda _: []),
         )
+        self.morph = morph
         morph.start()
         self.addCleanup(morph.stop)
         with sqlite3.connect(self.live) as db:
@@ -138,6 +140,127 @@ class ContextMeaningTests(unittest.TestCase):
             db.execute("INSERT INTO lexeme_book_refs VALUES(2,2,'бежать','import')")
         self.assertEqual(self.command()["remaining_ai_entries"], 1)
         self.assertEqual(self.command()["entries_ready"], 0)
+
+    def list_fixture(self):
+        with write_database(self.live) as db:
+            db.execute(
+                "INSERT INTO lexemes(id,lemma,pos) VALUES(1341,'ботинок','NOUN')"
+            )
+            db.execute(
+                "INSERT INTO pages VALUES(305,1,305,307,'Пальто́, стул, трамва́й, оде́жда, боти́нки, дискоте́ка, шкаф.','test')"
+            )
+            db.execute(
+                "INSERT INTO lexeme_book_refs VALUES(1341,305,'ботинки','import')"
+            )
+            db.execute(
+                "INSERT INTO lexeme_forms(lexeme_id,lemma_at_generation,pos_at_generation,form,form_key,grammemes,created_at) VALUES(1341,'ботинок','NOUN','ботинки','ботинки','plur,nomn','now')"
+            )
+            db.execute(
+                "INSERT INTO lexeme_book_prior VALUES(?,?,?,?,?,?,?,?)",
+                book_refs.prior_row(
+                    (1341, 305, "ботинки"),
+                    "fp",
+                    "remove",
+                    "The plural form appears only as an item in a mixed sorting list.",
+                    "openai/old",
+                ),
+            )
+
+    @unittest.skipUnless(importlib.util.find_spec("pymorphy3"), "needs morphology")
+    def test_list_review_is_separate_and_cannot_publish_membership(self):
+        self.morph.stop()
+        self.list_fixture()
+        self.command("run")
+        original = {p: p.read_bytes() for p in self.work.glob("*.json")}
+        summary = self.command(compact=True)
+        self.assertEqual(summary["protected_entries_by_reason"], {"list_candidate": 1})
+        self.assertEqual(summary["entries_ready"], 1)
+        self.assertIn("cat", summary["summary"][0])
+        self.assertEqual(self.command(review_lists=True)["remaining_ai_entries"], 1)
+
+        def shoe(prompt, *args):
+            data = json.loads(prompt.split("INPUT:\n")[-1])
+            self.assertEqual(data["entry"]["id"], 1341)
+            return {
+                "id": 1341,
+                "decision": "supported",
+                "confidence": "high",
+                "reason": "Plural clothing item.",
+                "senses": [
+                    {
+                        "meaning": "shoe",
+                        "membership": "present",
+                        "passage": 0,
+                        "quote": "оде́жда, боти́нки, дискоте́ка",
+                    }
+                ],
+            }
+
+        result = self.command("run", review_lists=True, provider=shoe)
+        self.assertEqual(result["new_checks"], 1)
+        self.assertEqual(result["references_ready"], 0)
+        self.assertEqual(
+            self.command("run", review_lists=True, provider=None)["new_checks"], 0
+        )
+        self.assertEqual(
+            self.command("apply", confirmed=True, review_lists=True)["applied"],
+            {"senses": 1, "references": 0},
+        )
+        with read_database(self.live) as db:
+            self.assertEqual(
+                tuple(db.execute("SELECT lexeme_id,meaning FROM senses").fetchone()),
+                (1341, "shoe"),
+            )
+            self.assertEqual(
+                db.execute("SELECT blocks FROM lexeme_book_prior").fetchone()[0], 1
+            )
+            self.assertEqual(
+                db.execute("SELECT count(*) FROM lexeme_book_occurrences").fetchone()[
+                    0
+                ],
+                0,
+            )
+        self.assertEqual(self.command("run", provider=None)["new_checks"], 0)
+        self.assertEqual(
+            original, {p: p.read_bytes() for p in self.work.glob("*.json")}
+        )
+
+    @unittest.skipUnless(importlib.util.find_spec("pymorphy3"), "needs morphology")
+    def test_list_review_excludes_competitors_and_editor_decisions(self):
+        self.morph.stop()
+        self.list_fixture()
+        with write_database(self.live) as db:
+            db.execute("INSERT INTO lexemes(id,lemma,pos) VALUES(3,'ботинки','NOUN')")
+        self.assertEqual(self.command(review_lists=True)["entries_scanned"], 0)
+        with write_database(self.live) as db:
+            db.execute("DELETE FROM lexemes WHERE id=3")
+            db.execute("UPDATE lexeme_book_prior SET model='human'")
+        self.assertEqual(self.command(review_lists=True)["entries_scanned"], 0)
+        with write_database(self.live) as db:
+            db.execute(
+                "UPDATE lexeme_book_prior SET model='old',reason=reason||' The only occurrence is a shop name.'"
+            )
+        self.assertEqual(
+            self.command(compact=True)["protected_entries_by_reason"],
+            {"name_or_title": 1},
+        )
+        self.assertEqual(self.command(review_lists=True)["entries_scanned"], 0)
+
+    def test_compact_preserves_abstention_without_rechecking(self):
+        def abstain(*args):
+            return {
+                **respond(*args),
+                "decision": "abstain",
+                "reason": "Possibly a name.",
+            }
+
+        self.command("run", provider=abstain)
+        result = self.command(compact=True, entry_ids=[1])
+        self.assertIn("Possibly a name.", result["summary"][0])
+        self.assertEqual(
+            self.command("run", review_lists=True, provider=None)["new_checks"], 0
+        )
+        self.assertEqual(self.command("run", provider=None)["new_checks"], 0)
 
     def test_missing_definition_objection_does_not_restore_removed_reference(self):
         self.prior("No listed meanings for the word.")

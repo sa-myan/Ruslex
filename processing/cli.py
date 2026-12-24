@@ -181,6 +181,8 @@ def main(argv=None):
     meanings.add_argument("--max-items", type=int)
     meanings.add_argument("--entry-id", type=int, action="append", default=[])
     meanings.add_argument("--details", action="store_true", help="Show private passages on plan or status")
+    meanings.add_argument("--compact", action="store_true", help="Summarize protected entries and saved proposals on plan/status")
+    meanings.add_argument("--review-lists", action="store_true", help="Separate meaning-only review of protected vocabulary lists")
     meanings.add_argument("--confirm", action="store_true")
     ref_review = commands.add_parser("book-reference-review", help="Review only unresolved book membership")
     ref_review.add_argument("action", choices=("run","plan","status","apply"))
@@ -791,6 +793,7 @@ def main(argv=None):
                 LIVE_DB, workspace_dir(args.name) / "context-meanings", BACKUP_ROOT,
                 action=args.action, model=args.model, workers=args.workers,
                 max_items=args.max_items, entry_ids=args.entry_id, details=args.details,
+                compact=args.compact, review_lists=args.review_lists,
                 confirmed=args.confirm,
             )
         elif args.command == "book-reference-review":

@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from lexicon_core import book_refs, reference_review, repair, russian_text
 from . import book_reference_scan, morphology_references, quality, reference_material
 from .lexical_pos import is_infinitive_shape
+from . import vocabulary_lists
 from .parallel import process_batches
 from .progress import AIProgress
 from .pronunciations import _backup, _check
@@ -72,7 +73,7 @@ def _policy(history):
     return access
 
 
-def _candidates(db, entry_ids):
+def _candidates(db, entry_ids, *, review_lists=False, exclusions=None):
     # Never refill a deliberately disabled sense or invalidate an existing
     # membership witness (its fingerprint includes the exact active sense list).
     rows = repair.rows(
@@ -133,6 +134,13 @@ def _candidates(db, entry_ids):
                 }
             )
 
+    # Keep optional diagnostics outside the existing checkpoint fingerprint.
+    list_candidates = defaultdict(list)
+    competing = defaultdict(set)
+    if review_lists or exclusions is not None:
+        for other, lemma in db.execute("SELECT id,lemma FROM lexemes"):
+            competing[reference_review.normalize(lemma)].add(other)
+
     def collect(item, page, origin, formats, passages):
         wid, pid, surface = (
             item["link"][k] for k in ("lexeme_id", "page_id", "surface")
@@ -140,9 +148,28 @@ def _candidates(db, entry_ids):
         target = items[wid]
         history = past[wid, pid]
         policy = _policy(history)
+        destination = target["passages"]
         if policy == "excluded":
             target["excluded"]["protected_or_conflicting_page"] += 1
-            return
+            if not review_lists and exclusions is None:
+                return
+            reason = vocabulary_lists.classify(
+                item["word"], surface, origin, history, morph, competing
+            )
+            if reason == "list_candidate":
+                passages = [
+                    raw
+                    for raw in passages
+                    if vocabulary_lists.valid_excerpt(raw, surface)
+                ]
+                if not passages:
+                    reason = "list_identity_unresolved"
+            if exclusions is not None:
+                exclusions[wid].add(reason)
+            if not review_lists or reason != "list_candidate":
+                return
+            destination = list_candidates[wid]
+            policy = "meaning_only"
         if origin in ("derived surface", "import surface", "е/ё variant"):
             policy = "meaning_only"
         glossary_rows = []
@@ -168,7 +195,7 @@ def _candidates(db, entry_ids):
             except ValueError:
                 target["excluded"]["unusable_quote"] += 1
                 continue
-            target["passages"].append(
+            destination.append(
                 {
                     "page_id": pid,
                     "book_id": page["book_id"],
@@ -191,6 +218,14 @@ def _candidates(db, entry_ids):
     morphology_references._scan(
         db, entry_ids=list(items), morph=morph, collect_context=collect
     )
+    if review_lists:
+        # Only entries never eligible in the ordinary run. In particular, an
+        # abstention or completed result must not cause a second paid request.
+        items = {
+            wid: {**item, "passages": list_candidates[wid], "list_only": True}
+            for wid, item in items.items()
+            if not item["passages"] and list_candidates.get(wid)
+        }
     for item in items.values():
         # Prefer several different pages to repeated occurrences on a single page.
         seen = set()
@@ -263,6 +298,8 @@ def _validate(item, value):
     senses = value.get("senses")
     if not isinstance(senses, list) or not 1 <= len(senses) <= 3:
         raise ValueError("Expected one to three attested senses")
+    if item.get("list_only") and len(senses) != 1:
+        raise ValueError("A list must support exactly one meaning")
     seen = set()
     validated = []
     for sense in senses:
@@ -298,6 +335,10 @@ def _validate(item, value):
             book_refs.surface_tokens(p["surface"]),
         ):
             raise ValueError("The quotation must retain the form outside a drill")
+        if item.get("list_only") and not vocabulary_lists.valid_excerpt(
+            quote, p["surface"]
+        ):
+            raise ValueError("Include the item and its surrounding list")
         membership = (
             "present"
             if (p["policy"] == "reference" and sense.get("membership") == "present")
@@ -374,7 +415,8 @@ def _run(work, items, model, workers, max_items, provider):
                 {k: v for k, v in p.items() if k != "guard"} for p in item["passages"]
             ],
         }
-        prompt = PROMPT + json.dumps(payload, ensure_ascii=False)
+        guidance = vocabulary_lists.GUIDANCE if item.get("list_only") else ""
+        prompt = guidance + PROMPT + json.dumps(payload, ensure_ascii=False)
         for attempt in range(2):
             try:
                 with requested_model_only():
@@ -595,6 +637,8 @@ def execute(
     workers=1,
     max_items=None,
     details=False,
+    compact=False,
+    review_lists=False,
     confirmed=False,
     provider=opencode,
 ):
@@ -604,24 +648,34 @@ def execute(
         raise ValueError("Use --confirm only with apply. Preview with plan first.")
     if action != "run" and (model or max_items is not None or workers != 1):
         raise ValueError("Model, workers and item limits apply only to run")
+    if compact and (details or action not in ("plan", "status")):
+        raise ValueError("Use --compact only on plan or status without --details")
+    if review_lists:
+        work = work.with_name("context-meaning-lists")
     if action == "run":
         with quality.lock(work):
             with read_database(live) as db:
                 db.execute("BEGIN")
-                items = _candidates(db, entry_ids)
+                items = _candidates(db, entry_ids, review_lists=review_lists)
             completed = _run(work, items, model, workers, max_items, provider)
             summary, _ = _plan(work, items, False)
             # Keep private passages and proposals out of persistent processing logs.
             summary.pop("proposals")
             return {**summary, "new_checks": completed}
     if action != "apply":
+        exclusions = defaultdict(set) if compact else None
         with read_database(live) as db:
             db.execute("BEGIN")
-            items = _candidates(db, entry_ids)
-        return _plan(work, items, details)[0]
+            items = _candidates(
+                db, entry_ids, review_lists=review_lists, exclusions=exclusions
+            )
+        report = _plan(work, items, details or compact)[0]
+        if compact:
+            return vocabulary_lists.compact(report, exclusions, entry_ids)
+        return report
     with quality.lock(work), write_database(live) as db:
         version = db.execute("PRAGMA data_version").fetchone()[0]
-        items = _candidates(db, entry_ids)
+        items = _candidates(db, entry_ids, review_lists=review_lists)
         summary, accepted = _plan(work, items, False)
         if not accepted:
             return {**summary, "backup": None, "applied": {}}

@@ -814,3 +814,38 @@ verified backup before changes, and inserts new senses with their origin in
 one transaction. It can add one membership witness per supported entry and
 book. It preserves review decisions, notes, existing examples and original
 OCR. It creates no new usage examples or relations. No AI runs during apply.
+
+### Inspect saved results and reconsider vocabulary lists
+
+~~~sh
+./process.sh context-meanings plan gaps_v1 --compact
+./process.sh context-meanings plan gaps_v1 --compact --entry-id 1505 --entry-id 358
+./process.sh context-meanings plan gaps_v1 --review-lists --details
+~~~
+
+These previews are offline. The compact report groups protected entries by
+reason, lists abstentions and shows one line per proposed sense with its
+quotation and publication status. Specifying IDs also shows reasons for
+abstentions. The quotes are private. A list candidate takes precedence in
+the breakdown if a different page was excluded for another reason.
+
+The optional list pass considers only entries without a usable passage in
+the ordinary pass. It requires an earlier machine rejection solely about
+the format, a noun in a comma- or semicolon-separated list, matching known
+noun analyses, and no competing headword for the surface. Names, competing
+analyses, editor decisions and other objections stay excluded on that page.
+The model must quote the item with neighbours and can abstain. Even a supported
+meaning leaves the example rejection and book-membership block in place.
+
+Use the exact Astra ID from OpenCode and the same flag throughout this
+separate pass. Check the plan before applying. For example, to review one
+entry while preserving the main audit, use the following commands.
+
+~~~sh
+./process.sh context-meanings run gaps_v1 --review-lists --entry-id 1341 --model "$ASTRA"
+./process.sh context-meanings plan gaps_v1 --review-lists --entry-id 1341
+./process.sh context-meanings apply gaps_v1 --review-lists --entry-id 1341 --confirm
+~~~
+
+The list pass has separate checkpoints in `/work/NAME/context-meaning-lists/`.
+Omitting `--review-lists` selects the ordinary audit, including for apply.
