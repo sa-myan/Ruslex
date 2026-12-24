@@ -597,6 +597,17 @@ from the retained OCR or were rejected before; leaving them unconfirmed is
 safer than reattaching a wrong occurrence. The review restores a witness
 per missing pair, not every possible occurrence of that word.
 
+For legacy stress, pronunciation and form drills, use a separate audit with
+`--review-teaching-material` on each command. This option only reconsiders
+removals whose recorded reason identifies a qualifying teaching format and
+objects to the lack of an example. A quote must establish the lexeme's identity
+from a paradigm, glossary or meaningful context. Unlabelled lists, spelling
+matches, conflicting decisions, titles and derived links remain insufficient.
+For a trial, pass repeatable `--entry-id ID` on `run` to limit the audit and on
+`plan` to see the proposed source quotes. A confirmed apply uses the scope of
+the saved run. It preserves the earlier contextual-example decisions and
+resolves membership blocks only for accepted witnesses.
+
 Future evidence audits request an independent membership decision in the
 same model call. A suitable short glossary witness may establish membership
 without being published as a contextual example. Existing evidence receipts,

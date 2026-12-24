@@ -153,7 +153,9 @@ def main(argv=None):
     ref_review.add_argument("--confirm", action="store_true")
     ref_review.add_argument("--explain", action="store_true", help="Report why candidates were excluded (plan/status)")
     ref_review.add_argument("--entry-id", type=int, action="append", default=[],
-                            help="Show saved decisions for this entry ID (repeatable, plan/status)")
+                            help="Show decisions for this entry ID or limit a teaching-material run (repeatable)")
+    ref_review.add_argument("--review-teaching-material", action="store_true",
+                            help="Review only legacy teaching-format removals for book membership")
     media = commands.add_parser(
         "source-media", help="Attach local OCR images and original PDF"
     )
@@ -720,14 +722,26 @@ def main(argv=None):
         elif args.command == "book-reference-review":
             from . import book_membership
             work = workspace_dir(args.name) / "book-membership"
-            if (args.explain or args.entry_id) and args.action not in ("plan", "status"):
-                raise ValueError("--explain and --entry-id require plan or status")
+            if args.explain and args.action not in ("plan", "status"):
+                raise ValueError("--explain requires plan or status")
+            if args.entry_id and (args.action == "apply" or
+                                  (args.action == "run" and not args.review_teaching_material)):
+                raise ValueError("--entry-id requires plan, status, or a teaching-material run")
             if args.action == "run":
-                result = book_membership.run(LIVE_DB, work, model=args.model, workers=args.workers, max_items=args.max_items)
+                result = book_membership.run(
+                    LIVE_DB, work, model=args.model, workers=args.workers, max_items=args.max_items,
+                    teaching=args.review_teaching_material, entry_ids=args.entry_id,
+                )
             elif args.action in ("plan", "status"):
-                result = book_membership.plan(LIVE_DB, work, explain=args.explain, entry_ids=args.entry_id)
+                result = book_membership.plan(
+                    LIVE_DB, work, explain=args.explain, entry_ids=args.entry_id,
+                    teaching=args.review_teaching_material,
+                )
             else:
-                result = book_membership.apply(LIVE_DB, work, BACKUP_ROOT, confirmed=args.confirm)
+                result = book_membership.apply(
+                    LIVE_DB, work, BACKUP_ROOT, confirmed=args.confirm,
+                    teaching=args.review_teaching_material,
+                )
         elif args.command == "source-media":
             from .source_media import attach
 

@@ -312,6 +312,80 @@ class BookReferenceTests(unittest.TestCase):
         self.assertEqual(self.live.read_bytes(), before)
         self.assertFalse(work.exists())
 
+    def test_teaching_review_preserves_lexical_rejections_and_prior_decisions(self):
+        sample = [
+            (6, "том", "NOUN", "Том читает книгу.", "том",
+             "The matching form is a person's name, not a book volume."),
+            (7, "бежать", "VERB", "бежать — бежал, бежала", "бежать",
+             "The verb appears only in a list of forms, with no usage illustrating a meaning."),
+            (8, "мало", "ADVB", "мало, давно, рано", "мало",
+             "It appears only in a stress drill list, with no context showing a small amount."),
+            (9, "доброе утро", "OTHER", "Программа «Доброе утро»", "Доброе утро",
+             "The phrase occurs only in a program title, not as a greeting in use."),
+            (10, "деньги", "NOUN", "Деньги", "деньги", ""),
+            (11, "бежать", "VERB", "бежать — бежал, бежала", "бежал",
+             "The form drill gives no subject or situation to distinguish the verb's senses."),
+        ]
+        with sqlite3.connect(self.live) as db:
+            for wid, lemma, pos, page, surface, reason in sample:
+                if wid != 11:
+                    db.execute("INSERT INTO lexemes(id,lemma,pos) VALUES(?,?,?)", (wid, lemma, pos))
+                db.execute("INSERT INTO pages VALUES(?,2,?,?,?,'fixture')", (wid, wid, wid, page))
+                key = (7 if wid == 11 else wid, wid, surface)
+                db.execute("INSERT INTO lexeme_book_refs VALUES(?,?,?,?)",
+                           (*key, "import" if reason else "derived"))
+                if reason:
+                    db.execute("INSERT INTO lexeme_book_prior VALUES(?,?,?,?,?,?,?,?)",
+                               book_refs.prior_row(key, str(wid), "remove", reason, "legacy"))
+            # Even a matching teaching-format objection cannot supersede a
+            # second decision about the lexical identity of a candidate.
+            db.execute("INSERT INTO lexeme_book_prior VALUES(?,?,?,?,?,?,?,?)",
+                       book_refs.prior_row((7, 11, "бежал"), "extra", "remove",
+                                           "The form belongs to a different lexeme.", "legacy"))
+
+        work = self.root / "teaching-review"
+        ids = [6, 7, 8, 9, 10]
+        preview = book_membership.plan(self.live, work, teaching=True, entry_ids=ids)
+        self.assertEqual(preview["eligible_missing_pairs"], 2)
+        calls = []
+
+        def provider(prompt, model, executable, timeout):
+            self.assertIn("Every candidate below had its contextual example removed", prompt)
+            entry = json.loads(prompt.split("INPUT:\n", 1)[1])["entries"][0]
+            wid = entry["word"]["id"]
+            calls.append(wid)
+            if wid == 7:
+                decision = {"decision": "present", "confidence": "high",
+                            "excerpt": "бежать — бежал, бежала", "reason": "The headword has its past forms."}
+            else:
+                decision = {"decision": "present", "confidence": "high",
+                            "excerpt": "мало", "reason": "Unlabelled stress drill."}
+            return {"results": [{"key": entry["key"], **decision}]}
+
+        result = book_membership.run(self.live, work, model="model", teaching=True,
+                                     entry_ids=ids, provider=provider)
+        self.assertEqual(result["checks_present"], 1)
+        self.assertEqual(result["checks_uncertain"], 1)
+        self.assertEqual(calls, [7, 8])
+        self.assertFalse(book_membership.plan(self.live, work)["checks_present"])
+        review = book_membership.plan(self.live, work, teaching=True, entry_ids=[7])
+        self.assertEqual(review["entries"][0]["unconfirmed_candidates"][0]["saved_proposal"]["witness"],
+                         "бежать — бежал, бежала")
+        with self.assertRaisesRegex(ValueError, "same teaching-material option"):
+            book_membership.apply(self.live, work, self.root / "backups", confirmed=True)
+
+        applied = book_membership.apply(self.live, work, self.root / "backups",
+                                        confirmed=True, teaching=True)
+        self.assertEqual(applied["applied"], {"present": 1, "uncertain": 1, "teaching_blocks_resolved": 1})
+        with sqlite3.connect(self.live) as db:
+            self.assertEqual(list(db.execute("SELECT lexeme_id,page_id FROM lexeme_book_occurrences")), [(7, 7)])
+            self.assertEqual(list(db.execute("SELECT decision,reason FROM lexeme_book_prior WHERE blocks=0")),
+                             [("remove", sample[1][5])])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM lexeme_pages").fetchone()[0], 0)
+        book_membership.run(self.live, work, model="model", teaching=True,
+                            entry_ids=ids, provider=provider)
+        self.assertEqual(calls, [7, 8])
+
     def test_exact_glossary_witness_and_historical_veto(self):
         self.assertEqual(book_refs.exact_proof("том — volume", "том", "том — volume"),"том — volume")
         for excerpt in ("том","том —","Том — volume","том — book"):

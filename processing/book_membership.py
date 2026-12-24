@@ -1,9 +1,11 @@
 """Targeted recovery of missing book membership, not a new evidence audit.
 
 Only one positive, disambiguated witness is needed for a missing word/book
-pair. Old negative decisions are vetoes. Workers never write the live DB.
+pair. Teaching-format removals can be reviewed separately. Workers never write
+the live DB.
 """
 import json
+import re
 from collections import Counter, defaultdict
 
 from lexicon_core import book_refs, repair
@@ -29,7 +31,53 @@ INPUT:
 """
 
 
-def candidates(db, *, record=None):
+TEACHING_PROMPT = """Every candidate below had its contextual example removed.
+The saved reason concerns a teaching format and does not establish membership.
+Check whether the OCR positively identifies the intended lexeme. An explicit
+paradigm linking a headword and its inflection, a gloss, or a meaningful
+context can do that. An unlabelled pronunciation or stress list, neighbouring
+unrelated words, a title, and a spelling alone cannot. Keep every ambiguity,
+wrong sense, or possible grammatical homograph unconfirmed. For a positive
+answer, quote the smallest contiguous source text that shows the association
+and explain which part of the quote identifies the lexeme.
+"""
+TEACHING_FORMAT = re.compile(
+    r"\b(?:pronunciation (?:example|drill|exercise|list)|"
+    r"stress (?:drill|exercise|list)|form drill|(?:inflection|conjugation|declension) (?:drill|exercise|table)|"
+    r"list of (?:inflected )?forms)\b"
+)
+EXAMPLE_LIMITATION = re.compile(
+    r"\b(?:does not illustrate|no (?:use|usage|context|contextual|subject|sentence|example)|"
+    r"without (?:a |any )?(?:use|usage|context|sentence|example))\b"
+)
+LEXICAL_REJECTION = re.compile(
+    r"\b(?:homograph|ambiguous|proper name|personal name|person['’]s name|surname|"
+    r"title|program|programme|demonstrative|different (?:word|lexeme|lemma|meaning|sense|part of speech)|"
+    r"wrong|incorrect|ocr|typo|unrelated|absent|no (?:occurrence|match)|"
+    r"not as|not (?:the|this) (?:word|lexeme|lemma|intended|noun|verb|adjective|adverb)|"
+    r"does not (?:mean|refer to|identify|establish|distinguish))\b"
+)
+
+
+def teaching_removal(decision, reason):
+    """Recheck only recorded formatting objections with a specific teaching format."""
+    text = " ".join(reason.casefold().split())
+    return (
+        decision == "remove"
+        and TEACHING_FORMAT.search(text) is not None
+        and EXAMPLE_LIMITATION.search(text) is not None
+        and LEXICAL_REJECTION.search(text) is None
+    )
+
+
+def teaching_blockers(history):
+    blockers = [row for row in history if row[-1]]
+    if blockers and all(teaching_removal(row[1], row[2]) for row in blockers):
+        return blockers
+    return []
+
+
+def candidates(db, *, record=None, teaching=False, entry_ids=()):
     if not book_refs.has_table(db, book_refs.CHECKS):
         raise ValueError("Deploy schema version 5 before reference review")
     confirmed = set(map(tuple, db.execute("""SELECT DISTINCT c.lexeme_id,p.book_id
@@ -53,11 +101,12 @@ def candidates(db, *, record=None):
     """):
         checked[wid, pid, surface, revision].append((decision, reason))
     groups = {}
+    requested = set(entry_ids)
     blocked = set()
     page_tokens = {}
     for wid, pid, surface in db.execute("""SELECT lexeme_id,page_id,surface
         FROM lexeme_book_refs WHERE kind='import' ORDER BY lexeme_id,page_id,surface"""):
-        if wid not in words or pid not in pages:
+        if wid not in words or pid not in pages or (requested and wid not in requested):
             continue
         page = pages[pid]
         group = (wid, page["book_id"])
@@ -70,13 +119,18 @@ def candidates(db, *, record=None):
         decisions = []
         if not book_refs.contains_surface(page_tokens[pid], book_refs.surface_tokens(surface)):
             outcome = "surface_missing_from_ocr"
-        elif any(row[-1] for row in history):
+        elif teaching and not teaching_blockers(history):
+            outcome = "not_a_teaching_removal"
+        elif not teaching and any(row[-1] for row in history):
             outcome = "blocked_by_prior_decision"
         else:
             item = {"key": f"{wid}-{pid}-{repair.fingerprint(surface)[:12]}",
                     "link": dict(zip(("lexeme_id","page_id","surface"),key)),
                     "word": words[wid], "meanings": meanings[wid], "page": page["markdown"],
                     "prior": history}
+            if teaching:
+                # Separate the checkpoints without changing the source revision.
+                item["review_teaching_material"] = True
             decisions = checked.get((*key, book_refs.revision(item)), [])
             if decisions:
                 outcome = "already_checked"
@@ -154,17 +208,21 @@ def reuse(db, root):
     return count
 
 
-def run(source, work, *, model, workers=1, max_items=None, provider=opencode, timeout=240):
+def run(source, work, *, model, workers=1, max_items=None, provider=opencode,
+        timeout=240, teaching=False, entry_ids=()):
     if not 1 <= workers <= MAX_WORKERS or (max_items is not None and max_items < 1):
         raise ValueError("Invalid workers or item limit")
     with quality.lock(work):
         manifest = work / "manifest.json"
         settings = {"model": model, "version": 1}
+        if teaching:
+            settings["review_teaching_material"] = True
+            settings["entry_ids"] = sorted(set(entry_ids))
         if manifest.exists() and json.loads(manifest.read_text()) != settings:
             raise ValueError("Review settings changed; use a new review name")
         atomic_json(manifest, settings)
         with read_database(source) as db:
-            groups, blocked, _ = candidates(db)
+            groups, blocked, _ = candidates(db, teaching=teaching, entry_ids=entry_ids)
         done = 0
         resolved = 0
 
@@ -180,7 +238,7 @@ def run(source, work, *, model, workers=1, max_items=None, provider=opencode, ti
         def batch(items):
             payload = {"page":items[0]["page"],
                        "entries":[{k:v for k,v in item.items() if k!="page"} for item in items]}
-            prompt = PROMPT + json.dumps(payload, ensure_ascii=False)
+            prompt = (TEACHING_PROMPT if teaching else "") + PROMPT + json.dumps(payload, ensure_ascii=False)
             for attempt in range(2):
                 try:
                     output = provider(prompt, model, "opencode", timeout)
@@ -247,15 +305,15 @@ def _report(groups, blocked, work):
             **dict(counts), "live_mutation":"none"}
 
 
-def plan(source, work, *, explain=False, entry_ids=()):
+def plan(source, work, *, explain=False, teaching=False, entry_ids=()):
     if explain or entry_ids:
-        return explain_plan(source, work, entry_ids=entry_ids)
+        return explain_plan(source, work, teaching=teaching, entry_ids=entry_ids)
     with read_database(source) as db:
-        groups, blocked, _ = candidates(db)
+        groups, blocked, _ = candidates(db, teaching=teaching)
     return _report(groups, blocked, work)
 
 
-def explain_plan(source, work, *, entry_ids=()):
+def explain_plan(source, work, *, teaching=False, entry_ids=()):
     """Explain candidate exclusions from the same scan the review uses."""
     requested = set(entry_ids)
     outcomes = defaultdict(set)
@@ -283,7 +341,9 @@ def explain_plan(source, work, *, entry_ids=()):
             })
 
     with read_database(source) as db:
-        groups, blocked, _ = candidates(db, record=record)
+        groups, blocked, _ = candidates(
+            db, record=record, teaching=teaching, entry_ids=entry_ids if teaching else (),
+        )
         # A derived reference alone never qualified as an import candidate,
         # so it was also invisible in the previous blocked-pair total.
         for wid, book_id in db.execute("""
@@ -297,7 +357,7 @@ def explain_plan(source, work, *, entry_ids=()):
               )
             ORDER BY r.lexeme_id,p.book_id
         """):
-            if (wid, book_id) not in outcomes:
+            if (not teaching or not requested or wid in requested) and (wid, book_id) not in outcomes:
                 record((wid, book_id), None, None, "derived_only", (), ())
 
         catalog = {
@@ -305,6 +365,16 @@ def explain_plan(source, work, *, entry_ids=()):
             for row in db.execute("SELECT id,lemma,pos FROM lexemes WHERE human_status!='hidden'")
             if row[0] in requested
         }
+    for (wid, _), items in groups.items():
+        if wid not in requested:
+            continue
+        by_candidate = {(p["page_id"], p["surface"]): p for p in entries[wid]}
+        for item in items:
+            row = _saved(work, item)
+            if row:
+                by_candidate[row[1], row[2]]["saved_proposal"] = {
+                    "decision": row[4], "witness": row[10], "reason": row[11],
+                }
     pair_counts = Counter(
         outcome for pair, statuses in outcomes.items() if pair not in groups
         for outcome in statuses
@@ -321,21 +391,51 @@ def explain_plan(source, work, *, entry_ids=()):
     }
 
 
-def apply(source, work, backups, *, confirmed):
+def apply(source, work, backups, *, confirmed, teaching=False):
     if not confirmed:
         raise ValueError("Explicit --confirm required")
-    preview = plan(source, work)
-    if not any(v for k,v in preview.items() if k.startswith("checks_")):
-        return {**preview, "applied":{}, "backup":None}
-    backup = _backup(source, backups, "book-reference-review")
-    changes = Counter()
-    with write_database(source) as db:
-        db.execute("BEGIN IMMEDIATE")
-        groups, _, _ = candidates(db)
-        for items in groups.values():
-            for item in items:
-                row = _saved(work,item)
-                if row:
-                    changes[row[4]] += db.execute("INSERT OR IGNORE INTO lexeme_book_checks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",row).rowcount
-        _check(db)
-    return {**preview, "applied":dict(changes),"backup":str(backup),"live_mutation":"backup_guarded_additive"}
+    with quality.lock(work):
+        manifest = work / "manifest.json"
+        settings = json.loads(manifest.read_text()) if manifest.is_file() else {}
+        if bool(settings.get("review_teaching_material")) != teaching:
+            raise ValueError("Use the same teaching-material option as the saved run")
+        entry_ids = settings.get("entry_ids", ()) if teaching else ()
+        with read_database(source) as db:
+            groups, blocked, _ = candidates(db, teaching=teaching, entry_ids=entry_ids)
+        preview = _report(groups, blocked, work)
+        if not any(v for k,v in preview.items() if k.startswith("checks_")):
+            return {**preview, "applied":{}, "backup":None}
+        backup = _backup(source, backups, "book-reference-review")
+        changes = Counter()
+        with write_database(source) as db:
+            db.execute("BEGIN IMMEDIATE")
+            groups, _, _ = candidates(db, teaching=teaching, entry_ids=entry_ids)
+            for items in groups.values():
+                for item in items:
+                    row = _saved(work,item)
+                    if not row:
+                        continue
+                    changed = db.execute(
+                        "INSERT OR IGNORE INTO lexeme_book_checks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", row,
+                    ).rowcount
+                    changes[row[4]] += changed
+                    if teaching and row[4] == "present" and changed:
+                        # The accepted witness replaces the block on membership.
+                        # Keep the historical example decision and its reason.
+                        blockers = teaching_blockers(item["prior"])
+                        softened = db.executemany("""
+                            UPDATE lexeme_book_prior SET blocks=0
+                            WHERE lexeme_id=? AND page_id=? AND surface=? AND fingerprint=?
+                              AND decision=? AND reason=? AND model=? AND blocks=1
+                        """, [(*row[:3], *prior[:-1]) for prior in blockers]).rowcount
+                        if not blockers or softened != len(blockers):
+                            raise RuntimeError("Teaching-material decision changed during apply")
+                        accepted = db.execute("""
+                            SELECT 1 FROM lexeme_book_occurrences
+                            WHERE lexeme_id=? AND page_id=? AND surface=?
+                        """, row[:3]).fetchone()
+                        if not accepted:
+                            raise RuntimeError("Teaching witness failed publication safeguards")
+                        changes["teaching_blocks_resolved"] += softened
+            _check(db)
+        return {**preview, "applied":dict(changes),"backup":str(backup),"live_mutation":"backup_guarded_additive"}
