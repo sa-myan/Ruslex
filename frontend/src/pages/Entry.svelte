@@ -204,7 +204,7 @@
     </div>
     <div class="flex gap-2 flex-wrap">
       <button class="btn btn-outline btn-sm" onclick={() => navigate(`/word/${wordId}/references`)}
-        >References ({entry.source_page_count})</button
+        >References ({entry.reference_page_count ?? entry.source_page_count})</button
       >
       {#if $editMode}
         <button
@@ -420,6 +420,24 @@
       }}>Delete entry</button
     >{/if}
   <ExternalLinks {entry} {saveChange} />
+
+  {#if entry.book_references?.length}
+    <section class="surface p-5 mt-5">
+      <div class="panel-header">
+        <h3 class="text-xl font-semibold">Book references</h3>
+        <button class="btn btn-outline btn-sm" onclick={() => navigate(`/word/${wordId}/references`)}>All pages</button>
+      </div>
+      {#each entry.book_references as book}
+        <div class="py-2 border-b border-base-300">
+          <strong>{book.title}{book.edition ? ` · ${book.edition}` : ''}</strong>
+          <p class="text-sm opacity-70">{book.page_count} referenced pages · {book.verified_page_count} with saved evidence</p>
+        </div>
+      {/each}
+      {#if entry.reference_page_count > entry.source_page_count}
+        <p class="text-sm opacity-70 mt-3">Import references record where vocabulary was discovered; only saved evidence confirms a contextual use.</p>
+      {/if}
+    </section>
+  {/if}
 
   {#if entry.sources.length || entry.source_page_count}
     <section class="surface p-5 mt-5">

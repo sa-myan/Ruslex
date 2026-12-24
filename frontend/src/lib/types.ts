@@ -236,6 +236,8 @@ export interface Entry extends Summary {
   sources: Source[];
   sources_total: number;
   source_page_count: number;
+  reference_page_count: number;
+  book_references: { book_id: number; title: string; edition: string; page_count: number; verified_page_count: number }[];
 }
 
 export interface RefPage {
@@ -246,6 +248,7 @@ export interface RefPage {
   pdf_page: number;
   printed_page: number;
   occurrence_count: number;
+  derived_only: number;
 }
 
 export interface ReviewNext {

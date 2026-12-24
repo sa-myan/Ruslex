@@ -134,6 +134,13 @@ case "$command" in
     compose run --rm --no-deps -d --name "ruslex-ai-$name" worker python -m processing.cli "$@"
     echo "AI job running. Logs survive container removal: ./process.sh logs (list runs), then ./process.sh logs WORKSPACE --follow"
     ;;
+  book-references)
+    case " $* " in
+      *" --confirm "*) service=promoter ;;
+      *) service=rehearsal ;;
+    esac
+    compose run --rm --no-deps "$service" python -m processing.cli "$command" "$@"
+    ;;
   workspace-upgrade) compose run --rm --no-deps rehearsal python -m processing.cli workspace-upgrade "$@" ;;
   source-media|book-promote)
     for arg in "$@"; do

@@ -198,8 +198,9 @@ def sources(
              WHERE l.entry_type='expression' AND l.human_status!='hidden' """
     values = []
     if book_id is not None:
-        sql += """AND EXISTS (
-           SELECT 1 FROM lexeme_pages lp JOIN pages p ON p.id=lp.page_id
+        from lexicon_core.book_refs import table as reference_table
+        sql += f"""AND EXISTS (
+           SELECT 1 FROM {reference_table(db)} lp JOIN pages p ON p.id=lp.page_id
            WHERE lp.lexeme_id=l.id AND p.book_id=?) """
         values.append(book_id)
     sql += " GROUP BY l.id ORDER BY l.id"

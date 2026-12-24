@@ -528,11 +528,59 @@ Open **Filters: book, page, tags, grammar** and set each book to **Include**,
 **Exclude**, or **Ignore**. To find entries in Book 2 that Ruslex has not
 recorded in Book 1, include Book 2 and exclude Book 1. Choose **At least one**,
 **All**, or **Exactly one** when including several books. Every excluded book
-removes any entry recorded in that book. With no included books, the
+removes any entry associated with that book under the chosen basis. With no included books, the
 comparison starts from the whole dictionary.
 
-Membership uses saved textbook occurrences. If you restrict the page range
+By default membership uses recorded book associations, not only saved evidence. If you restrict the page range
 while including several books, select which included book the range applies
 to. Book membership and exclusions still use the full books. Other dictionary
 filters and the unique entry count apply to the same results, and the URL
 preserves your selections.
+
+### Recover book references without restoring rejected evidence
+
+Core schema version 4 separates book provenance from supported contextual
+excerpts. `lexeme_book_refs` stores original lexical admissions and page
+associations (including derived vocabulary such as expression components and
+participle parent verbs). The `lexeme_pages` table still stores only surviving
+textbook evidence. An imported or derived reference is not a claim that the
+specific meaning appears on every referenced page.
+
+After finishing active processing and deploying the schema upgrade, rebuild
+the processing image and recover any additional associations from saved
+**promoted** book workspaces:
+
+```bash
+./process.sh build
+./process.sh book-references
+./process.sh book-references --confirm
+./process.sh book-references
+```
+
+The first and last commands are read-only. Confirmation creates a verified
+backup and inserts only new provenance records whose historical entry identity,
+book/edition, page number and OCR text still match the live database. It never
+edits the original workspaces, meanings, completed checks, or rejected excerpts.
+The schema migration already reconstructs associations from saved admissions,
+surviving evidence, candidate/adjudication records and quality recovery history;
+this additional command also recovers legacy expression references held only in
+finished candidates. The report identifies remaining unassociated entries,
+possible stress/family followup and differences from saved relationship scan
+scopes. It does not automatically reopen or rerun those audits.
+
+The dictionary's **Book reference basis** defaults to **All recorded
+associations** (the vocabulary imported or derived from a book). Select
+**Verified evidence only** when you specifically want contextual attestation.
+The entry's book references and reference-page list show pages without a
+verified excerpt separately from pages with one. The full-page reader does
+not highlight an unverified reference as evidence. Excluding every book
+under the default basis returns entries with no recorded association, which
+may include manually added words, truly unassociated entries, and legacy
+entries whose source cannot be recovered.
+
+New OCR admissions and expressions record their book/page provenance before
+evidence adjudication; future book-scoped enrichment, relationship and
+construction extraction, headword stress and families use the broader recorded
+association scope. Automatic acceptance rules requiring actual textbook
+evidence still use the verified excerpt table. Existing audit receipts and
+frozen input snapshots are preserved.

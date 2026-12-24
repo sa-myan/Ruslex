@@ -369,6 +369,9 @@ class CoreRepairTests(unittest.TestCase):
         self.assertIsNone(published)
         self.assertIsNone(pending)
         self.assertEqual(decision[0], "uncertain")
+        self.assertTrue(self.db.execute(
+            "SELECT 1 FROM lexeme_book_refs WHERE lexeme_id=3 AND page_id=1"
+        ).fetchone())
 
     def test_quality_stale_meaning_cannot_be_applied(self):
         self.db.commit()

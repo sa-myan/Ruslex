@@ -4,6 +4,8 @@ Spelling similarity only retrieves a bounded candidate list. It never establishe
 root identity or direct derivation. An explicit AI critic checks each suggestion.
 """
 
+from lexicon_core.book_refs import table as reference_table
+
 import json
 import math
 import os
@@ -71,7 +73,7 @@ def inputs(db, book=None, only_missing=True):
         selected = {
             r[0]
             for r in db.execute(
-                "SELECT DISTINCT lp.lexeme_id FROM lexeme_pages lp JOIN pages p ON p.id=lp.page_id WHERE p.book_id=?",
+                f"SELECT DISTINCT lp.lexeme_id FROM {reference_table(db)} lp JOIN pages p ON p.id=lp.page_id WHERE p.book_id=?",
                 (books[0]["id"],),
             )
         }
@@ -431,7 +433,7 @@ def applied_status(source, work, manifest, *, remember=False):
             if manifest["only_missing"]:
                 sql += " AND NOT EXISTS(SELECT 1 FROM family_members m WHERE m.lexeme_id=l.id)"
             if manifest["book"]:
-                sql += (" AND EXISTS(SELECT 1 FROM lexeme_pages lp JOIN pages p ON p.id=lp.page_id "
+                sql += (f" AND EXISTS(SELECT 1 FROM {reference_table(db)} lp JOIN pages p ON p.id=lp.page_id "
                         "JOIN books b ON b.id=p.book_id WHERE lp.lexeme_id=l.id AND b.title=?)")
                 params = (manifest["book"],)
             total = len(covered)

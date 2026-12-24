@@ -337,6 +337,8 @@ def capture(db, *, book: str | None = None, morph=None) -> dict:
             added["short_to_full_links"] += cursor.rowcount
     from .paradigms import for_new_lexemes
     generated_forms = for_new_lexemes(db, ids_for_forms, morph)
+    from lexicon_core.book_refs import derived
+    derived(db)
     return {
         "added": dict(added), "generated_forms": generated_forms,
         "eligible": dict(statuses),

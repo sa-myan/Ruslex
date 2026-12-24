@@ -596,7 +596,27 @@ def check_book_filters(anonymous, connections) -> None:
               {first["items"][0]["id"], second["items"][0]["id"]} == {only_b, bc},
               "Book filtering precedes counting and pagination")
 
+        # A rejected excerpt must no longer be the sole representation of
+        # book membership. Preserve its import reference and distinguish it
+        # from real contextual evidence in both entry and reference APIs.
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("DELETE FROM lexeme_pages WHERE lexeme_id=%s", [only_a])
+        check_matches("Exclude every book retains only genuinely unassociated entries",
+                      {unlinked}, exclude_book_id=books)
+        check_matches("An import reference survives loss of all validated evidence",
+                      {only_a, ab}, include_book_id=a)
+        check_matches("Verified-only comparison does not treat import provenance as evidence",
+                      {ab}, include_book_id=a, book_basis="verified")
+        detail = anonymous.get(f"/api/lexemes/{only_a}").json()
+        check(detail["source_page_count"] == 0 and detail["reference_page_count"] == 1
+              and detail["book_references"][0]["book_id"] == a,
+              "Entry detail exposes recovered book association without mislabelling evidence")
+        pages_data = anonymous.get(f"/api/lexemes/{only_a}/reference-pages").json()
+        check(pages_data["total"] == 1 and pages_data["items"][0]["occurrence_count"] == 0,
+              "Reference page remains browsable even without a validated excerpt")
+
         for filters in (
+            {"book_basis": "invalid"},
             {"include_book_id": [a, b], "pdf_page": 10},
             {"include_book_id": [a, b], "page_book_id": c, "pdf_page": 10},
             {"include_book_id": b, "exclude_book_id": b},

@@ -17,6 +17,7 @@ from .inflections import ids_matching as form_ids_matching
 from .query_helpers import (
     LEXICON,
     _page_counts,
+    book_reference_table,
     _sql_placeholders,
     legacy_rows,
     paginate,
@@ -191,14 +192,16 @@ def _source_number(raw, label):
     return number
 
 
-# Apply the same occurrence source for membership and page evidence.
-OCCURRENCE_SELECT = (
-    "SELECT lp.lexeme_id FROM lexeme_pages lp JOIN pages p ON p.id=lp.page_id"
-)
+# A book association survives excerpt rejection. Page filtering follows
+# the same recorded references, without claiming every page is verified.
+def _occurrence_select(basis):
+    table = "lexeme_pages" if basis == "verified" else book_reference_table()
+    return f"SELECT lp.lexeme_id FROM {table} lp JOIN pages p ON p.id=lp.page_id"
 
 
-def _book_matches(books, count=None):
-    sql = OCCURRENCE_SELECT + f" WHERE p.book_id IN ({_sql_placeholders(len(books))})"
+
+def _book_matches(books, count=None, *, basis="recorded"):
+    sql = _occurrence_select(basis) + f" WHERE p.book_id IN ({_sql_placeholders(len(books))})"
     args = sorted(books)
     if count is not None:
         sql += " GROUP BY lp.lexeme_id HAVING COUNT(DISTINCT p.book_id) = %s"
@@ -218,14 +221,17 @@ def _filter_sources(queryset, params):
     if included & excluded:
         raise ValueError("A book cannot be both included and excluded")
 
+    basis = params.get("book_basis", "recorded")
+    if basis not in {"recorded", "verified"}:
+        raise ValueError("Invalid book reference basis")
     mode = params.get("book_match", "any")
     if mode not in {"any", "all", "one"}:
         raise ValueError("Invalid book matching mode")
     if included:
         count = {"any": None, "all": len(included), "one": 1}[mode]
-        queryset = queryset.filter(id__in=_book_matches(included, count))
+        queryset = queryset.filter(id__in=_book_matches(included, count, basis=basis))
     if excluded:
-        queryset = queryset.exclude(id__in=_book_matches(excluded))
+        queryset = queryset.exclude(id__in=_book_matches(excluded, basis=basis))
 
     pages = {
         key: _source_number(params[key], "source page")
@@ -260,7 +266,7 @@ def _filter_sources(queryset, params):
         if pages.get(f"{column}_min", 1) > pages.get(f"{column}_max", 2**63):
             raise ValueError("Page range start must not exceed its end")
 
-    sql = OCCURRENCE_SELECT + " WHERE " + " AND ".join(conditions)
+    sql = _occurrence_select(basis) + " WHERE " + " AND ".join(conditions)
     return queryset.filter(id__in=RawSQL(sql, arguments))
 
 

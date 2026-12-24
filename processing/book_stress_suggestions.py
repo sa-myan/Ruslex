@@ -5,6 +5,8 @@ suggestions, kept separate from OpenRussian options and never auto-applied.
 """
 from __future__ import annotations
 
+from lexicon_core.book_refs import table as reference_table
+
 import json
 from collections import Counter
 from datetime import datetime, timezone
@@ -83,12 +85,12 @@ def _preview(live, workspace, book_id, model, proposals):
         )} if installed(db) else set()
         active = {}
         for row in db.execute(
-            """SELECT l.id,l.human_status,l.entry_type,
+            f"""SELECT l.id,l.human_status,l.entry_type,
                       EXISTS(SELECT 1 FROM lexeme_pronunciations p
                              WHERE p.lexeme_id=l.id
                                AND p.verification IN ('verified','source_backed')) verified
                FROM lexemes l WHERE l.id IN
-                   (SELECT DISTINCT lp.lexeme_id FROM lexeme_pages lp
+                   (SELECT DISTINCT lp.lexeme_id FROM {reference_table(db)} lp
                     JOIN pages p ON p.id=lp.page_id WHERE p.book_id=?)""", (book_id,)
         ):
             active[row["id"]] = dict(row)
@@ -147,7 +149,7 @@ def stage(live: Path, reference: Path, workspace: Path, backups: Path,
             ).fetchone():
                 continue
             if not db.execute(
-                """SELECT 1 FROM lexeme_pages lp JOIN pages p ON p.id=lp.page_id
+                f"""SELECT 1 FROM {reference_table(db)} lp JOIN pages p ON p.id=lp.page_id
                    WHERE lp.lexeme_id=? AND p.book_id=? LIMIT 1""",
                 (word_id, book_id),
             ).fetchone():

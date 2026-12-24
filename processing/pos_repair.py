@@ -24,6 +24,7 @@ BAD_VERB_POS = {"PRTF", "PRTS", "GRND"}
 ALLOWED_REFERENCES = {
     "senses",
     "lexeme_pages",
+    "lexeme_book_refs",
     "lexeme_pronunciations",
     "lexeme_forms",
     "external_links",
@@ -380,6 +381,11 @@ def _copy_children(db, source: int, destination: int, tables: set[str]) -> Count
             (destination, *tuple(ref)),
         )
         changes["attestations_copied"] += cur.rowcount
+
+    if "lexeme_book_refs" in tables:
+        db.execute("""INSERT OR IGNORE INTO lexeme_book_refs
+            SELECT ?,page_id,surface,kind FROM lexeme_book_refs WHERE lexeme_id=?""",
+            (destination, source))
 
     if "external_links" in tables:
         for ref in db.execute(

@@ -565,7 +565,7 @@ class FamilyTests(unittest.TestCase):
             origins = repair.rows(db, "SELECT * FROM content_origins")
             for table in ("family_review_items", "family_members", "word_families"):
                 db.execute("DROP TABLE " + table)
-            db.execute("DELETE FROM _rx_versions WHERE version=3")
+            db.execute("DELETE FROM _rx_versions WHERE version>=3")
             db.commit()
             self.assertTrue(repair.migrate(db)["changed"])
             self.assertEqual(repair.rows(db, "SELECT * FROM content_origins"), origins)

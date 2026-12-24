@@ -57,6 +57,17 @@ The same backed-up deployment adds explicit families, editable membership, prefi
 
 `maintain` now also discovers families after evidence/examples/provenance. `book-finish` runs a book-scoped family audit after promotion and stress, using the book's saved model. It applies clear AI agreements and stages uncertain cases. Book status keeps this stage unfinished until application succeeds. A second pass with the same AI is a consistency check, not independent reference verification.
 
+## Book references (core schema version 4)
+
+The backed-up additive migration preserves all earlier cleanup and processing.
+It introduces durable import provenance independent of evidence quality.
+Follow [Recover book references](BOOK_PROCESSING.md#recover-book-references-without-restoring-rejected-evidence)
+after deploying and building the worker. Only saved, identity-matched records
+are recovered; no paid model calls or full-book reprocessing are needed.
+Keep completed workspaces. Unpromoted v3 workspaces can use the existing
+`workspace-upgrade` rehearsal and confirmation before resuming; an unchanged
+v3 quality-completion receipt remains valid.
+
 ## Audit existing evidence and example coverage
 
 After deployment, this foreground command performs guarded deterministic POS repair, evidence, examples, reliable provenance backfill, then word-family discovery, with a backup before each data-application phase:

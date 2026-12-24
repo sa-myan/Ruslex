@@ -67,7 +67,7 @@ def _directory(root: Path, name: str) -> Path:
 
 
 def evidence(live: Path, reference: Path, root: Path, *,
-             book: str | None = None) -> tuple[list[dict], str]:
+             book: str | None = None, legacy_book_scope: bool = False) -> tuple[list[dict], str]:
     """Snapshot of only active unresolved words, with stable meaning IDs."""
     summary = diagnose(live, reference, root)
     raw = json.loads(Path(summary["report"]).read_text(encoding="utf-8"))
@@ -85,9 +85,11 @@ def evidence(live: Path, reference: Path, root: Path, *,
                 raise ValueError(
                     f"Book title {book!r} must match exactly one imported edition"
                 )
+            from lexicon_core.book_refs import table
+            scope = "lexeme_pages" if legacy_book_scope else table(db)
             book_ids = {
                 row[0] for row in db.execute(
-                    """SELECT DISTINCT lp.lexeme_id FROM lexeme_pages lp
+                    f"""SELECT DISTINCT lp.lexeme_id FROM {scope} lp
                        JOIN pages p ON p.id=lp.page_id WHERE p.book_id=?""",
                     (editions[0][0],)
                 )
@@ -119,6 +121,17 @@ def evidence(live: Path, reference: Path, root: Path, *,
             item["evidence_hash"] = _hash(item)
             result.append(item)
     return result, summary["reference_sha256"]
+
+
+def _audit_evidence(live, reference, work_root, *, book, manifest=None):
+    cases, fingerprint = evidence(live, reference, work_root, book=book)
+    if book and manifest and manifest.get("case_hash") != _hash(cases):
+        # Old completed/partially completed runs used the excerpt-only scope.
+        # Reuse it only if the complete input and reference hashes still match.
+        legacy, legacy_fingerprint = evidence(live, reference, work_root, book=book, legacy_book_scope=True)
+        if manifest.get("case_hash") == _hash(legacy) and manifest.get("reference_sha256") == legacy_fingerprint:
+            return legacy, legacy_fingerprint
+    return cases, fingerprint
 
 
 def _valid_stressed(reading: str, lemma: str) -> bool:
@@ -287,11 +300,12 @@ def analyze(live: Path, reference: Path, work_root: Path, *, name: str,
         raise ValueError("Verifier must be a different model ID")
     root = _directory(work_root, name)
     with (nullcontext() if dry_run else lock(root)):
-        cases, fingerprint = evidence(live, reference, work_root, book=book)
+        file = root / "manifest.json"
+        saved_scope = json.loads(file.read_text(encoding="utf-8")) if file.exists() else None
+        cases, fingerprint = _audit_evidence(live, reference, work_root, book=book, manifest=saved_scope)
         manifest = {"case_hash": _hash(cases), "reference_sha256": fingerprint,
                     "model": model, "verify_model": verify_model,
                     "batch_size": batch_size, "book": book}
-        file = root / "manifest.json"
         if file.exists():
             saved = json.loads(file.read_text(encoding="utf-8"))
             if saved != manifest:
@@ -396,8 +410,8 @@ def analyze(live: Path, reference: Path, work_root: Path, *, name: str,
 def plan(live: Path, reference: Path, work_root: Path, name: str) -> dict:
     root = _directory(work_root, name)
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-    cases, fingerprint = evidence(live, reference, work_root,
-                                  book=manifest.get("book"))
+    cases, fingerprint = _audit_evidence(live, reference, work_root,
+                                  book=manifest.get("book"), manifest=manifest)
     if manifest["reference_sha256"] != fingerprint or manifest["case_hash"] != _hash(cases):
         raise RuntimeError("AI input is stale: a live sense, lexeme or reference changed")
     results = _completed(root, cases)
@@ -517,8 +531,8 @@ def apply(live: Path, reference: Path, work_root: Path, backups: Path,
     with connect_reference(reference) as ref, write_database(live) as db:
         db.execute("BEGIN IMMEDIATE")
         manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-        cases, fingerprint = evidence(live, reference, work_root,
-                                      book=manifest.get("book"))
+        cases, fingerprint = _audit_evidence(live, reference, work_root,
+                                      book=manifest.get("book"), manifest=manifest)
         if (manifest["reference_sha256"] != fingerprint or
                 manifest["case_hash"] != _hash(cases)):
             raise RuntimeError("Live evidence changed during application")

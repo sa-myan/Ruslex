@@ -37,6 +37,11 @@ def status(workspace: Path, book: str) -> dict:
                FROM lexeme_pages lp JOIN pages p ON p.id=lp.page_id
                WHERE p.book_id=?""", (book_id,)
         ).fetchone()[0]
+        from lexicon_core.book_refs import table as reference_table
+        associated = db.execute(
+            f"""SELECT COUNT(DISTINCT lp.lexeme_id) FROM {reference_table(db)} lp
+                JOIN pages p ON p.id=lp.page_id WHERE p.book_id=?""", (book_id,)
+        ).fetchone()[0]
         before_ids = {row[0] for row in original.execute("SELECT id FROM lexemes")}
         new_entries = [
             row for row in db.execute(
@@ -132,6 +137,7 @@ def status(workspace: Path, book: str) -> dict:
             "pages_imported": pages, "review_decisions": statuses,
             "pending_forms": remaining, "uncertain_forms": uncertain,
             "distinct_attested_lexemes": attested,
+            "distinct_book_associated_lexemes": associated,
             "new_word_entries": len(new_entries), "new_word_review_status": new_statuses,
             "new_entry_types": dict(Counter(row["entry_type"] for row in new_entries)),
             "ready_to_plan": remaining == 0,

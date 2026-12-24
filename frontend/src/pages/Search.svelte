@@ -33,6 +33,7 @@
   let bookMatch = $state<BookMatch>(
     initialBookMatch === 'all' || initialBookMatch === 'one' ? initialBookMatch : 'any',
   );
+  let bookBasis = $state(initial.get("book_basis") === "verified" ? "verified" : "recorded");
   let pageBookId = $state(initial.get('page_book_id') ?? '');
   const initialPageKind =
     initial.has('printed_page') ||
@@ -122,6 +123,7 @@
     includedBooks = [];
     excludedBooks = [];
     bookMatch = 'any';
+    bookBasis = 'recorded';
     pageBookId = '';
     schedule();
   }
@@ -138,6 +140,7 @@
     if (kind) params.set('entry_type', kind);
     for (const id of includedBooks) params.append('include_book_id', id);
     for (const id of excludedBooks) params.append('exclude_book_id', id);
+    if (bookBasis === 'verified') params.set('book_basis', bookBasis);
     if (includedBooks.length > 1 && bookMatch !== 'any') params.set('book_match', bookMatch);
     if (pageRangeActive && pageBookId) params.set('page_book_id', pageBookId);
     if (pageFrom) params.set(`${pageKind}_page_min`, pageFrom);
@@ -285,6 +288,14 @@
           </label>
         {/each}
       </div>
+      <label class="field mt-3">
+        <span>Book reference basis</span>
+        <select bind:value={bookBasis} onchange={schedule}>
+          <option value="recorded">All recorded associations</option>
+          <option value="verified">Verified evidence only</option>
+        </select>
+      </label>
+      <p class="text-xs opacity-65 mt-2">Recorded associations include imported and derived vocabulary without a verified excerpt.</p>
       {#if includedBooks.length > 1}
         <label class="field mt-3">
           <span>Match included books</span>
@@ -376,12 +387,12 @@
 {#if includedLabels.length || excludedLabels.length}
   <p class="text-sm opacity-75 mb-3">
     {#if includedLabels.length === 1}
-      In {includedLabels[0]}.
+      {bookBasis === "verified" ? "Saved evidence in" : "Associated with"} {includedLabels[0]}.
     {:else if includedLabels.length > 1}
-      In {bookModes[bookMatch].toLowerCase()} of {includedLabels.join(', ')}.
+      {bookBasis === "verified" ? "Saved evidence in" : "Associated with"} {bookModes[bookMatch].toLowerCase()} of {includedLabels.join(', ')}.
     {/if}
     {#if excludedLabels.length}
-      Excluding entries found in {excludedLabels.join(' or ')}.
+      Excluding entries {bookBasis === "verified" ? "with saved evidence in" : "associated with"} {excludedLabels.join(' or ')}.
     {/if}
   </p>
 {/if}
@@ -427,7 +438,7 @@
         {#each word.tags.slice(0, 5) as tag}
           <span class="badge badge-sm badge-outline">{tag.name}</span>
         {/each}
-        <span class="text-xs opacity-50">{word.page_count} pages</span>
+        <span class="text-xs opacity-50">{word.page_count} ref. pages</span>
       </div>
     </a>
   {/each}

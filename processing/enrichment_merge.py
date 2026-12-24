@@ -195,6 +195,8 @@ def apply_enrichment(workspace: Path) -> dict:
                     (expression_id, page_id, surface, surface),
                 )
                 statistics["expression_attestations"] += int(cursor.rowcount > 0)
+        from lexicon_core.book_refs import derived
+        derived(db)
         if db.execute("PRAGMA foreign_key_check").fetchall():
             raise RuntimeError("Enrichment introduced foreign-key violations")
     statistics["relationship_suggestions"] = len(suggestions)

@@ -5,6 +5,8 @@ idempotent, backup-protected, and verifies identifiers, attestation and senses.
 """
 
 from __future__ import annotations
+
+from lexicon_core.book_refs import table as reference_table
 from lexicon_core.repair import pair_evidence
 
 import hashlib
@@ -87,9 +89,9 @@ def _valid(db, row: dict, book_id: int) -> bool:
             ).fetchone()
         ):
             return False
-    # The source *as originally proposed* must be attested in the selected book.
+    # The original source must be associated with the selected book.
     if not db.execute(
-        """SELECT 1 FROM lexeme_pages lp JOIN pages p ON p.id=lp.page_id
+        f"""SELECT 1 FROM {reference_table(db)} lp JOIN pages p ON p.id=lp.page_id
            WHERE lp.lexeme_id=? AND p.book_id=? LIMIT 1""",
         (row["source_id"], book_id),
     ).fetchone():

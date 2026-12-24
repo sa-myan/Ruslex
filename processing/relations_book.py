@@ -6,6 +6,8 @@ only into the disposable candidate database. Other links require human review.
 """
 from __future__ import annotations
 
+from lexicon_core.book_refs import table as reference_table
+
 import hashlib
 import json
 import re
@@ -54,7 +56,7 @@ def _eligible(db, book: str) -> tuple[list[dict], dict]:
            WHERE entry_type='word' AND human_status!='hidden'"""
     )}
     ids = [row[0] for row in db.execute(
-        """SELECT DISTINCT lp.lexeme_id FROM lexeme_pages lp
+        f"""SELECT DISTINCT lp.lexeme_id FROM {reference_table(db)} lp
            JOIN pages p ON p.id=lp.page_id WHERE p.book_id=?
            ORDER BY lp.lexeme_id""", (book_id,)
     ) if row[0] in words]

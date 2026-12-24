@@ -88,11 +88,11 @@
 <button class="btn btn-ghost btn-sm mb-5" onclick={() => navigate(`/word/${wordId}`)}
   >← Entry</button
 >
-<p class="kicker">Source evidence</p>
+<p class="kicker">Book references</p>
 <h2 class="text-3xl font-bold mt-2 mb-2">References</h2>
 {#if entry}
   <p class="mb-6 opacity-65">
-    <strong class="russian">{entry.lemma}</strong> · {entry.sources_total} evidence excerpts on
+    <strong class="russian">{entry.lemma}</strong> · {entry.reference_page_count ?? entry.source_page_count} referenced pages · {entry.sources_total} evidence excerpts on
     {entry.source_page_count} pages
   </p>
 {/if}
@@ -112,7 +112,7 @@
         <strong class="block">{page.title}</strong>
         <small>PDF {page.pdf_page} · printed {page.printed_page}</small>
 
-        <small class="block opacity-50">{page.occurrence_count} evidence excerpts</small>
+        <small class="block opacity-50">{page.occurrence_count ? `${page.occurrence_count} evidence excerpts` : page.derived_only ? "Derived from book vocabulary" : "Import reference · no verified excerpt"}</small>
       </button>
     {/each}
     {#if pages && pages.pages > 1}
@@ -138,6 +138,15 @@
     {/if}
   </section>
   <section class="surface p-5">
+    {#if selected}
+      <div class="mb-4">
+        <strong>{selected.title} · printed {selected.printed_page}</strong>
+        <a class="link link-primary text-sm ml-2" href={`/textbook-page/${selected.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>
+        {#if !selected.occurrence_count}
+          <p class="text-sm opacity-70 mt-2">This is an import or derived-vocabulary reference, not a verified occurrence. No contextual excerpt was retained.</p>
+        {/if}
+      </div>
+    {/if}
     <h3 class="font-bold mb-3">Evidence excerpts ({sources?.total ?? 0})</h3>
     {#each sources?.items ?? [] as item}
       <div class="py-4 border-b border-base-300">

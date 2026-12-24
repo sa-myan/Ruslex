@@ -67,7 +67,7 @@ it('restores legacy links and can subtract one book with the existing page range
   await vi.waitFor(() => expect(field('Book 2 · Second edition').value).toBe('include'));
   change('Book 1', 'exclude');
   await waitForBookFilter({ include_book_id: ['2'], exclude_book_id: ['1'], page: ['1'] });
-  expect(document.body.textContent).toContain('Excluding entries found in Book 1');
+  expect(document.body.textContent).toContain('Excluding entries associated with Book 1');
 });
 
 it('waits for a page range book when matching multiple books', async () => {
@@ -85,4 +85,14 @@ it('waits for a page range book when matching multiple books', async () => {
   expect(searches()).toBe(before);
   change('Page range book', '3');
   await waitForBookFilter({ page_book_id: ['3'], book_match: ['one'], pdf_page_min: ['20'] });
+});
+
+it('keeps the strict evidence basis separate and persists it in the URL', async () => {
+  history.replaceState({}, '', '/?exclude_book_id=1&exclude_book_id=2&exclude_book_id=3');
+  component = mount(Search, { target: document.body });
+  await vi.waitFor(() => expect(field('Book reference basis').value).toBe('recorded'));
+  change('Book reference basis', 'verified');
+  await waitForBookFilter({ exclude_book_id: ['1', '2', '3'], book_basis: ['verified'] });
+  change('Book reference basis', 'recorded');
+  await waitForBookFilter({ book_basis: [] });
 });

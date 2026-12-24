@@ -111,10 +111,10 @@ still hit shared provider quotas; timing is not guaranteed to scale linearly.
 ./process.sh book-status book3 --book 'Book Three'
 ```
 
-On core schema version 3, `book-finish` runs these steps in order.
+On core schema version 3 or later, `book-finish` runs these steps in order.
 The optional `--workers 3` affects only its AI analysis stages.
 
-1. Promote the book with a backup, generate inflections and link attested
+1. Promote the book with a backup, preserve its recorded page associations independently of curated evidence, generate inflections and link attested
    participles. Stage relationship and construction proposals for review.
 2. Analyze unresolved headword stress and ё for words attested in the book.
    Stage saved unresolved stress suggestions in the pronunciation editor
@@ -232,7 +232,7 @@ A book is automatically processed only when `book-status` shows:
 - `headword_ai_complete: true`
 - `all_automatic_stages_complete: true`
 
-On core schema version 3, also check `stages.word_families: complete`. This
+On core schema version 3 or later, also check `stages.word_families: complete`. This
 indicates that the family stage finished and applied its results. Unresolved
 OCR forms, readings without source support, meaning conflicts, relationship
 and construction proposals, and uncertain family assignments can still

@@ -4,6 +4,8 @@ Workers write immutable proposals only. Applying is backed up, fingerprint-
 checked, transactional, and never overwrites human examples or notes.
 """
 
+from lexicon_core.book_refs import table as reference_table
+
 import fcntl
 import json
 import re
@@ -108,7 +110,7 @@ def inputs(db, kind, book=None, only_candidates=False, sense_ids=None):
             r["lexeme_id"]
             for r in repair.rows(
                 db,
-                "SELECT DISTINCT lp.lexeme_id FROM lexeme_pages lp JOIN pages p ON p.id=lp.page_id JOIN books b ON b.id=p.book_id WHERE b.title=?",
+                f"SELECT DISTINCT lp.lexeme_id FROM {reference_table(db)} lp JOIN pages p ON p.id=lp.page_id JOIN books b ON b.id=p.book_id WHERE b.title=?",
                 (book,),
             )
         }

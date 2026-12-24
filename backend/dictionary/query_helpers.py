@@ -69,12 +69,21 @@ def tags_for_senses(sense_ids: list[int]) -> dict[int, list[dict]]:
     return grouped
 
 
+def book_reference_table() -> str:
+    from lexicon_core.book_refs import table
+
+    conn = connections[LEXICON]
+    conn.ensure_connection()
+    return table(conn.connection)
+
+
 def _page_counts(word_ids: list[int]) -> dict[int, int]:
     counts = {}
+    table = book_reference_table()
     for batch in _batches(word_ids):
         rows = legacy_rows(
             f"""SELECT lexeme_id, COUNT(DISTINCT page_id) AS n
-                FROM lexeme_pages
+                FROM {table}
                 WHERE lexeme_id IN ({_sql_placeholders(len(batch))})
                 GROUP BY lexeme_id""",
             batch,

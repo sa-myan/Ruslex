@@ -9,7 +9,7 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 
-VERSION = 3
+VERSION = 4
 PRIVATE_PREFIX = "_rx_"
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS source_media(id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -338,7 +338,8 @@ def undo(db, event_id, actor, *, editor=False):
         ]
         if not ready:
             raise ValueError("Cyclic recovery dependencies need manual repair")
-        ordered.extend(sorted(ready))
+        # Restore provenance before evidence/candidate triggers can create it.
+        ordered.extend(sorted(ready, key=lambda t: (t != "lexeme_book_refs", t)))
         pending.difference_update(ready)
     for table in ordered:
         records = snapshot[table]
@@ -417,6 +418,7 @@ def migrate(db):
     # review snapshot refresh. Preserve all work completed since core version 1.
     from .paronym_explanations import upgrade as upgrade_paronyms
     from .families import install as install_families
+    from .book_refs import install as install_book_refs
 
     if (
         installed(db)
@@ -428,6 +430,9 @@ def migrate(db):
                 upgrade_paronyms(db)
                 db.execute("INSERT INTO _rx_versions VALUES(2,?)", (now(),))
             install_families(db)
+            if not db.execute("SELECT 1 FROM _rx_versions WHERE version=3").fetchone():
+                db.execute("INSERT INTO _rx_versions VALUES(3,?)", (now(),))
+            book_references = install_book_refs(db)
             db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
             if db.execute("PRAGMA foreign_key_check").fetchall():
                 raise ValueError("Migration introduced foreign key violations")
@@ -437,7 +442,7 @@ def migrate(db):
         except Exception:
             db.rollback()
             raise
-        return {"version": VERSION, "changed": True}
+        return {"version": VERSION, "changed": True, "book_references": book_references}
     db.execute("PRAGMA foreign_keys=OFF")
     try:
         db.execute("BEGIN IMMEDIATE")
@@ -591,6 +596,8 @@ def migrate(db):
         upgrade_paronyms(db)
         db.execute("INSERT INTO _rx_versions VALUES(2,?)", (now(),))
         install_families(db)
+        db.execute("INSERT INTO _rx_versions VALUES(3,?)", (now(),))
+        book_references = install_book_refs(db)
         db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
         if db.execute("PRAGMA foreign_key_check").fetchall():
             raise ValueError("Migration introduced foreign key violations")
@@ -602,6 +609,7 @@ def migrate(db):
             "changed": True,
             "deleted_legacy_entries": removed,
             "normalized_aliases": normalized,
+            "book_references": book_references,
         }
     except Exception:
         db.rollback()

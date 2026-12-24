@@ -31,6 +31,7 @@ TABLE_ORDER = (
     "patterns",
     "examples",
     "sense_tags",
+    "lexeme_book_refs",
     "lexeme_pages",
     "external_links",
     "expression_components",
@@ -64,6 +65,7 @@ def _schema(db) -> dict:
         ).fetchone()
         if found is None:
             if name in {
+                "lexeme_book_refs",
                 "content_origins",
                 "lexeme_metadata",
                 "example_patterns",
@@ -250,6 +252,8 @@ def promote(live: Path, workspace: Path, backups: Path, *, confirmed=False) -> d
                     placeholders = ", ".join("?" for _ in columns)
                     sql = f'INSERT INTO "{name}" ({quoted}) VALUES ({placeholders})'
                     production.executemany(sql, rows.values())
+                from lexicon_core.book_refs import derived
+                derived(production)
                 new_ids = {identity[0] for identity in changes["lexemes"][1]}
                 automatic_stress = backfill_new_lexemes(
                     production,

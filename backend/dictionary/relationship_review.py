@@ -171,15 +171,15 @@ def decide(item_id: int, action: object, notes: object = "", *, actor="manual") 
                     raise BadRequest(
                         "Words or meanings changed since staging; refresh this proposal before approval"
                     )
-            # The proposal's original source (before optional symmetric
-            # canonicalization) must be supported by an actual book occurrence.
+            # The proposal must still be associated with the source book.
+            from lexicon_core.book_refs import table as reference_table
             cur.execute(
-                """SELECT 1 FROM lexeme_pages lp JOIN pages p ON p.id=lp.page_id
+                f"""SELECT 1 FROM {reference_table(db)} lp JOIN pages p ON p.id=lp.page_id
                    WHERE p.book_id=%s AND lp.lexeme_id IN (%s,%s) LIMIT 1""",
                 [book_id, a, b],
             )
             if cur.fetchone() is None:
-                raise BadRequest("Book attestation for the proposal is missing")
+                raise BadRequest("Book association for the proposal is missing")
             cur.execute(
                 "SELECT pos,aspect,human_status FROM lexemes WHERE id IN (%s,%s)",
                 [a, b],

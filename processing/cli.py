@@ -142,6 +142,8 @@ def main(argv=None):
     )
     add_workspace(upgrade)
     upgrade.add_argument("--confirm", action="store_true")
+    refs = commands.add_parser("book-references", help="Recover book provenance from promoted workspaces, without AI")
+    refs.add_argument("--confirm", action="store_true")
     media = commands.add_parser(
         "source-media", help="Attach local OCR images and original PDF"
     )
@@ -701,6 +703,10 @@ def main(argv=None):
             from .workspace_upgrade import upgrade
 
             result = upgrade(LIVE_DB, workspace_dir(args.name), confirmed=args.confirm)
+        elif args.command == "book-references":
+            from .book_references import recover
+
+            result = recover(LIVE_DB, WORK_ROOT, BACKUP_ROOT, confirmed=args.confirm)
         elif args.command == "source-media":
             from .source_media import attach
 

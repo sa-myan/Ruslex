@@ -318,6 +318,21 @@ def _component_rows(word_id: int, private_notes: bool) -> tuple[list[dict], list
     return component_rows, occurs_in
 
 
+def _entry_book_references(word_id: int) -> list[dict]:
+    from .query_helpers import book_reference_table
+
+    table = book_reference_table()
+    return legacy_rows(
+        f"""SELECT b.id book_id,b.title,b.edition,COUNT(DISTINCT p.id) page_count,
+            COUNT(DISTINCT CASE WHEN EXISTS(
+                SELECT 1 FROM lexeme_pages e WHERE e.lexeme_id=r.lexeme_id AND e.page_id=r.page_id
+            ) THEN p.id END) verified_page_count
+            FROM {table} r JOIN pages p ON p.id=r.page_id JOIN books b ON b.id=p.book_id
+            WHERE r.lexeme_id=%s GROUP BY b.id ORDER BY b.title,b.id""",
+        [word_id],
+    )
+
+
 def _entry_source_sample(word_id: int) -> tuple[list[dict], dict]:
     sample = legacy_rows(
         """SELECT b.id book_id, b.title, b.edition, p.id AS page_id, p.pdf_page, p.printed_page,
@@ -386,6 +401,7 @@ def detail(word_id: int, *, private_notes: bool = False) -> dict:
 
     components, occurs_in = _component_rows(word_id, private_notes)
     sources, totals = _entry_source_sample(word_id)
+    references = _entry_book_references(word_id)
     readings = pronunciations_for([word_id]).get(word_id, [])
     associations = sense_ids_for([r["id"] for r in readings])
     for reading in readings:
@@ -425,6 +441,8 @@ def detail(word_id: int, *, private_notes: bool = False) -> dict:
         "components": components,
         "occurs_in": occurs_in,
         "constructions": construction_links(word_id),
+        "book_references": references,
+        "reference_page_count": sum(row["page_count"] for row in references),
         "sources": sources,
         "sources_total": totals["n"],
         "source_page_count": totals["p"],

@@ -11,7 +11,7 @@ This file retains references, books, tags, statistics, and review navigation.
 from .catalog import STATUSES
 from .models import Book, Lexeme, Tag
 from .query_detail import detail
-from .query_helpers import LEXICON, legacy_rows, one, paginate, tags_for_senses
+from .query_helpers import LEXICON, legacy_rows, one, paginate, tags_for_senses, book_reference_table
 from .query_search import search, summaries
 
 
@@ -57,10 +57,15 @@ def references(
 
 def reference_pages(word_id: int, page: int = 1, size: int = 60) -> dict:
     _check_entry_exists(word_id)
+    table = book_reference_table()
+    derived = ("MIN(CASE WHEN lp.kind='derived' THEN 1 ELSE 0 END)"
+               if table != "lexeme_pages" else "0")
     rows = legacy_rows(
-        """SELECT b.id book_id, b.title, b.edition, p.id page_id, p.pdf_page,
-                  p.printed_page, COUNT(*) occurrence_count
-           FROM lexeme_pages lp
+        f"""SELECT b.id book_id, b.title, b.edition, p.id page_id, p.pdf_page,
+                  p.printed_page, (SELECT COUNT(*) FROM lexeme_pages e
+                    WHERE e.lexeme_id=lp.lexeme_id AND e.page_id=p.id) occurrence_count,
+                  {derived} derived_only
+           FROM {table} lp
            JOIN pages p ON p.id = lp.page_id
            JOIN books b ON b.id = p.book_id
            WHERE lp.lexeme_id=%s GROUP BY p.id

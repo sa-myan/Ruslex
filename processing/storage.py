@@ -1,4 +1,6 @@
 """SQLite snapshots, stage files, and immutable source manifest."""
+from lexicon_core.book_refs import table as reference_table
+
 import hashlib
 import json
 import re
@@ -110,7 +112,7 @@ def inputs(db, stage: str, *, book: str | None = None,
         """
         values = []
         if book:
-            sql += """AND EXISTS (SELECT 1 FROM lexeme_pages lp
+            sql += f"""AND EXISTS (SELECT 1 FROM {reference_table(db)} lp
                 JOIN pages p ON p.id=lp.page_id
                 JOIN books b ON b.id=p.book_id
                 WHERE lp.lexeme_id=l.id AND b.title=?) """
