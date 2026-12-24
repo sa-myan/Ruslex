@@ -608,6 +608,18 @@ For a trial, pass repeatable `--entry-id ID` on `run` to limit the audit and on
 the saved run. It preserves the earlier contextual-example decisions and
 resolves membership blocks only for accepted witnesses.
 
+Run `./process.sh book-references --scan` to scan saved OCR for entries with
+book history and no confirmed source. It reports exact headword hits and
+proposes a reference only for a complete bilingual glossary row matching the
+current headword and one unique dictionary entry's stored English gloss.
+Prior exclusions on the page still apply. Inspect the quoted proposals
+before adding `--confirm` to publish them with a backup. Neither command uses AI.
+
+Under Dictionary → Filters → Books, **Book reference status** distinguishes
+confirmed references, unconfirmed book sources, and entries with no recorded
+book source. This status applies across all books and can be combined with
+the existing book and page filters.
+
 Future evidence audits request an independent membership decision in the
 same model call. A suitable short glossary witness may establish membership
 without being published as a contextual example. Existing evidence receipts,

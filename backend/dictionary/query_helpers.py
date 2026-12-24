@@ -77,6 +77,14 @@ def book_reference_table() -> str:
     return occurrence_table(conn.connection)
 
 
+def book_provenance_table() -> str:
+    from lexicon_core.book_refs import table
+
+    conn = connections[LEXICON]
+    conn.ensure_connection()
+    return table(conn.connection)
+
+
 def _page_counts(word_ids: list[int]) -> dict[int, int]:
     counts = {}
     table = book_reference_table()

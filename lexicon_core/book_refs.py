@@ -145,6 +145,17 @@ def report(db):
     """Counts for filters and diagnostic followup, with no claim of exact corpus coverage."""
     if not has_table(db):
         raise RuntimeError("Deploy the book reference schema upgrade first")
+    without_source, unconfirmed = db.execute("""
+        SELECT COUNT(*) FILTER (WHERE NOT has_provenance),
+               COUNT(*) FILTER (WHERE has_provenance)
+        FROM (
+            SELECT EXISTS(SELECT 1 FROM lexeme_book_refs r WHERE r.lexeme_id=l.id) AS has_provenance
+            FROM lexemes l
+            WHERE l.human_status!='hidden' AND NOT EXISTS(
+                SELECT 1 FROM lexeme_book_occurrences o WHERE o.lexeme_id=l.id
+            )
+        )
+    """).fetchone()
     return {
         "books": [
             dict(
@@ -169,11 +180,9 @@ def report(db):
             LEFT JOIN verified v ON v.book_id=a.book_id AND v.lexeme_id=a.lexeme_id
             GROUP BY b.id ORDER BY b.id""")
         ],
-        "entries_without_book_association": db.execute("""SELECT COUNT(*) FROM lexemes l
-            WHERE l.human_status!='hidden' AND NOT EXISTS(
-            SELECT 1 FROM lexeme_book_occurrences r WHERE r.lexeme_id=l.id)""").fetchone()[0],
-        "entries_with_provenance_but_no_confirmed_reference": db.execute("""SELECT COUNT(DISTINCT r.lexeme_id)
-            FROM lexeme_book_refs r WHERE NOT EXISTS(SELECT 1 FROM lexeme_book_occurrences c WHERE c.lexeme_id=r.lexeme_id)""").fetchone()[0],
+        "entries_without_book_association": without_source + unconfirmed,
+        "entries_with_provenance_but_no_confirmed_reference": unconfirmed,
+        "entries_without_any_recorded_book_source": without_source,
     }
 
 # Raw provenance is intentionally never the public source of book membership.

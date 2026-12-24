@@ -17,6 +17,15 @@
     one: 'Exactly one',
   };
   type BookMatch = keyof typeof bookModes;
+  const referenceStatuses = {
+    '': 'Any',
+    confirmed: 'Confirmed book reference',
+    unconfirmed: 'Unconfirmed book source',
+    none: 'No recorded book source',
+  };
+  type ReferenceStatus = keyof typeof referenceStatuses;
+  const initialReferenceStatus = initial.get('reference_status');
+
   const initialBookIds = [...new Set(initial.getAll('include_book_id'))];
   const legacyBookId = initial.get('book_id');
   const initialBookMatch = initial.get('book_match');
@@ -34,6 +43,10 @@
     initialBookMatch === 'all' || initialBookMatch === 'one' ? initialBookMatch : 'any',
   );
   let bookBasis = $state(initial.get("book_basis") === "verified" ? "verified" : "recorded");
+  let referenceStatus = $state<ReferenceStatus>(
+    initialReferenceStatus === 'confirmed' || initialReferenceStatus === 'unconfirmed' ||
+      initialReferenceStatus === 'none' ? initialReferenceStatus : '',
+  );
   let pageBookId = $state(initial.get('page_book_id') ?? '');
   const initialPageKind =
     initial.has('printed_page') ||
@@ -124,6 +137,7 @@
     excludedBooks = [];
     bookMatch = 'any';
     bookBasis = 'recorded';
+    referenceStatus = '';
     pageBookId = '';
     schedule();
   }
@@ -141,6 +155,7 @@
     for (const id of includedBooks) params.append('include_book_id', id);
     for (const id of excludedBooks) params.append('exclude_book_id', id);
     if (bookBasis === 'verified') params.set('book_basis', bookBasis);
+    if (referenceStatus) params.set('reference_status', referenceStatus);
     if (includedBooks.length > 1 && bookMatch !== 'any') params.set('book_match', bookMatch);
     if (pageRangeActive && pageBookId) params.set('page_book_id', pageBookId);
     if (pageFrom) params.set(`${pageKind}_page_min`, pageFrom);
@@ -260,7 +275,7 @@
     <fieldset aria-labelledby="book-filter-label" class="min-w-0 border-t border-base-300 pt-3">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
         <h3 id="book-filter-label" class="text-sm font-semibold">Books</h3>
-        {#if includedBooks.length || excludedBooks.length}
+        {#if includedBooks.length || excludedBooks.length || referenceStatus}
           <button type="button" class="btn btn-ghost btn-xs" onclick={clearBooks}
             >Clear books</button
           >
@@ -295,7 +310,17 @@
           <option value="verified">Saved contextual evidence only</option>
         </select>
       </label>
-      <p class="text-xs opacity-65 mt-2">Confirmed occurrences require source support, even without a full example. Excluding all books also shows entries whose source remains unconfirmed.</p>
+      <label class="field mt-3">
+        <span>Book reference status</span>
+        <select bind:value={referenceStatus} onchange={schedule}>
+          {#each Object.entries(referenceStatuses) as [value, label]}
+            <option {value}>{label}</option>
+          {/each}
+        </select>
+      </label>
+      {#if referenceStatus === 'unconfirmed'}
+        <p class="text-xs opacity-65 mt-2">Book history exists, but no occurrence is confirmed.</p>
+      {/if}
       {#if includedBooks.length > 1}
         <label class="field mt-3">
           <span>Match included books</span>
@@ -384,8 +409,9 @@
   </span>
 </div>
 
-{#if includedLabels.length || excludedLabels.length}
+{#if includedLabels.length || excludedLabels.length || referenceStatus}
   <p class="text-sm opacity-75 mb-3">
+    {#if referenceStatus}{referenceStatuses[referenceStatus]}.{/if}
     {#if includedLabels.length === 1}
       {bookBasis === "verified" ? "Saved evidence in" : "Associated with"} {includedLabels[0]}.
     {:else if includedLabels.length > 1}

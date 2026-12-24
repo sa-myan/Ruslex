@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from lexicon_core import book_refs, repair
-from processing import book_references, book_membership
+from processing import book_reference_scan, book_references, book_membership
 from processing.promotion import create_workspace, promote
 
 
@@ -40,6 +40,46 @@ class BookReferenceTests(unittest.TestCase):
             """)
         with sqlite3.connect(self.live) as db:
             repair.migrate(db)
+
+    def test_deterministic_scan_only_recovers_unique_unblocked_glossary_rows(self):
+        with sqlite3.connect(self.live) as db:
+            db.execute("UPDATE pages SET markdown='Книга лежит на столе.\n| кни́га | book |' WHERE id=1")
+            db.execute("UPDATE pages SET markdown=? WHERE id=2", (
+                "Том читает книгу.\nтом — volume\nстолик — table\n"
+                "стол объявлен | table\nтайна — mystery\nслово — word\n",
+            ))
+            db.executemany("INSERT INTO lexemes(id,lemma,pos) VALUES(?,?,?)",
+                           [(6,"том","NOUN"), (7,"тайна","ADVB"), (8,"слово","NOUN")])
+            db.executemany("INSERT INTO senses(lexeme_id,meaning) VALUES(?,?)",
+                           [(2,"table"), (3,"mystery"), (6,"volume"), (7,"mystery"), (8,"word")])
+            db.executemany("INSERT INTO lexeme_book_refs VALUES(?,?,?,'derived')",
+                           [(2, 2, "стол"), (3, 2, "тайна"), (6, 2, "том")])
+            db.execute("INSERT INTO lexeme_book_prior VALUES(?,?,?,?,?,?,?,?)",
+                       book_refs.prior_row((6, 2, "тома"), "old", "remove",
+                                           "Only a personal name.", "legacy"))
+
+        before = self.live.read_bytes()
+        preview = book_reference_scan.scan(self.live, self.root / "backups")
+        self.assertEqual(self.live.read_bytes(), before)
+        self.assertEqual(preview["ai_calls"], 0)
+        self.assertEqual(preview["entries_with_exact_headword_hits"], 4)
+        self.assertEqual(preview["previously_blocked_glossary_matches"], 1)
+        self.assertEqual(preview["entries_with_deterministic_proof"], 1)
+        self.assertEqual(preview["proposed_references"][0]["entry_id"], 1)
+
+        result = book_reference_scan.scan(self.live, self.root / "backups", confirmed=True)
+        self.assertEqual(result["applied_references"], 1)
+        self.assertTrue(Path(result["backup"]).is_file())
+        with sqlite3.connect(self.live) as db:
+            self.assertEqual(list(db.execute("SELECT lexeme_id FROM lexeme_book_occurrences")), [(1,)])
+            self.assertFalse(db.execute("SELECT 1 FROM lexeme_pages").fetchone())
+            report = book_refs.report(db)
+            self.assertEqual(report["entries_with_provenance_but_no_confirmed_reference"], 3)
+            self.assertEqual(report["entries_without_any_recorded_book_source"], 4)
+
+        again = book_reference_scan.scan(self.live, self.root / "backups", confirmed=True)
+        self.assertEqual(again["live_mutation"], "none")
+        self.assertEqual(again["proposed_references"], [])
 
     def test_legacy_admission_and_rejected_record_migration(self):
         with sqlite3.connect(self.live) as db:

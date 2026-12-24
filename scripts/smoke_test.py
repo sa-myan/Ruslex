@@ -603,6 +603,13 @@ def check_book_filters(anonymous, connections) -> None:
                       {only_a, unlinked}, exclude_book_id=books)
         check_matches("Raw provenance is not a confirmed book occurrence",
                       {ab}, include_book_id=a)
+        check_matches("No recorded book source excludes raw provenance",
+                      {unlinked}, reference_status="none", exclude_book_id=books)
+        check_matches("Unconfirmed source includes only entries with raw provenance",
+                      {only_a}, reference_status="unconfirmed", exclude_book_id=books)
+        check_matches("Confirmed source status precedes pagination",
+                      {only_b, ab, bc, only_c}, reference_status="confirmed")
+
         detail = anonymous.get(f"/api/lexemes/{only_a}").json()
         check(detail["source_page_count"] == 0 and detail["reference_page_count"] == 0,
               "Entry detail does not expose unconfirmed provenance")
@@ -624,6 +631,11 @@ def check_book_filters(anonymous, connections) -> None:
                       {only_a, ab}, include_book_id=a)
         check_matches("Contextual-only filtering excludes a glossary witness",
                       {ab}, include_book_id=a, book_basis="verified")
+        check_matches("A glossary witness counts as a confirmed book reference",
+                      {only_a, only_b, ab, bc, only_c}, reference_status="confirmed")
+        check_matches("Confirmed glossary entry leaves the unconfirmed source category",
+                      set(), reference_status="unconfirmed")
+
         detail = anonymous.get(f"/api/lexemes/{only_a}").json()
         check(detail["source_page_count"] == 0 and detail["reference_page_count"] == 1
               and detail["book_references"][0]["book_id"] == a,
@@ -634,6 +646,7 @@ def check_book_filters(anonymous, connections) -> None:
 
         for filters in (
             {"book_basis": "invalid"},
+            {"reference_status": "invalid"},
             {"include_book_id": [a, b], "pdf_page": 10},
             {"include_book_id": [a, b], "page_book_id": c, "pdf_page": 10},
             {"include_book_id": b, "exclude_book_id": b},

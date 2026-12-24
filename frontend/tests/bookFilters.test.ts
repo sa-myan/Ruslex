@@ -96,3 +96,14 @@ it('keeps the strict evidence basis separate and persists it in the URL', async 
   change('Book reference basis', 'recorded');
   await waitForBookFilter({ book_basis: [] });
 });
+
+it('separates no recorded source from unconfirmed source and preserves book exclusions', async () => {
+  history.replaceState({}, '', '/?exclude_book_id=1&reference_status=none&page=2');
+  component = mount(Search, { target: document.body });
+  await vi.waitFor(() => expect(field('Book reference status').value).toBe('none'));
+  await waitForBookFilter({ reference_status: ['none'], exclude_book_id: ['1'] });
+  change('Book reference status', 'unconfirmed');
+  await waitForBookFilter({ reference_status: ['unconfirmed'], exclude_book_id: ['1'], page: ['1'] });
+  change('Book reference status', '');
+  await waitForBookFilter({ reference_status: [], exclude_book_id: ['1'] });
+});

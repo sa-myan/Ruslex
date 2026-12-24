@@ -18,6 +18,7 @@ from .query_helpers import (
     LEXICON,
     _page_counts,
     book_reference_table,
+    book_provenance_table,
     _sql_placeholders,
     legacy_rows,
     paginate,
@@ -192,8 +193,7 @@ def _source_number(raw, label):
     return number
 
 
-# A book association survives excerpt rejection. Page filtering follows
-# the same recorded references, without claiming every page is verified.
+# Book and page filters only count confirmed occurrences or saved excerpts.
 def _occurrence_select(basis):
     table = "lexeme_pages" if basis == "verified" else book_reference_table()
     return f"SELECT lp.lexeme_id FROM {table} lp JOIN pages p ON p.id=lp.page_id"
@@ -220,6 +220,21 @@ def _filter_sources(queryset, params):
         included.add(legacy_book)
     if included & excluded:
         raise ValueError("A book cannot be both included and excluded")
+
+    reference_status = params.get("reference_status", "")
+    if reference_status not in {"", "confirmed", "unconfirmed", "none"}:
+        raise ValueError("Invalid book reference status")
+    if reference_status:
+        confirmed = RawSQL(f"SELECT lexeme_id FROM {book_reference_table()}", [])
+        if reference_status == "confirmed":
+            queryset = queryset.filter(id__in=confirmed)
+        else:
+            queryset = queryset.exclude(id__in=confirmed)
+            provenance = RawSQL(f"SELECT lexeme_id FROM {book_provenance_table()}", [])
+            if reference_status == "unconfirmed":
+                queryset = queryset.filter(id__in=provenance)
+            else:
+                queryset = queryset.exclude(id__in=provenance)
 
     basis = params.get("book_basis", "recorded")
     if basis not in {"recorded", "verified"}:

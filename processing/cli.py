@@ -144,6 +144,8 @@ def main(argv=None):
     upgrade.add_argument("--confirm", action="store_true")
     refs = commands.add_parser("book-references", help="Recover book provenance from promoted workspaces, without AI")
     refs.add_argument("--confirm", action="store_true")
+    refs.add_argument("--scan", action="store_true",
+                      help="Find explicit bilingual glossary references in saved OCR")
     ref_review = commands.add_parser("book-reference-review", help="Review only unresolved book membership")
     ref_review.add_argument("action", choices=("run","plan","status","apply"))
     ref_review.add_argument("name")
@@ -716,9 +718,14 @@ def main(argv=None):
 
             result = upgrade(LIVE_DB, workspace_dir(args.name), confirmed=args.confirm)
         elif args.command == "book-references":
-            from .book_references import recover
+            if args.scan:
+                from .book_reference_scan import scan
 
-            result = recover(LIVE_DB, WORK_ROOT, BACKUP_ROOT, confirmed=args.confirm)
+                result = scan(LIVE_DB, BACKUP_ROOT, confirmed=args.confirm)
+            else:
+                from .book_references import recover
+
+                result = recover(LIVE_DB, WORK_ROOT, BACKUP_ROOT, confirmed=args.confirm)
         elif args.command == "book-reference-review":
             from . import book_membership
             work = workspace_dir(args.name) / "book-membership"
