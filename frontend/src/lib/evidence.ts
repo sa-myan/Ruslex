@@ -4,6 +4,20 @@ export function russianReading(
   keepStress = true,
   spellings?: Record<string, string>,
 ): string {
+  // Apply contextual readings to complete visible phrases. The same token
+  // elsewhere on the page can have a different interpretation.
+  if (keepStress && spellings) {
+    const boundary = /[\p{L}\p{N}\p{M}_‑-]/u;
+    for (const [phrase, reading] of Object.entries(spellings)) {
+      if (!phrase.includes(' ')) continue;
+      text = text.replaceAll(phrase, (match, offset, source) =>
+        boundary.test(source[offset - 1] ?? '') ||
+        boundary.test(source[offset + match.length] ?? '')
+          ? match
+          : reading,
+      );
+    }
+  }
   const accented = 'ÁÉÍÓÝáéíóýAEIOYaeioy';
   const russian = 'АЕИОУаеиоуАЕИОУаеиоу';
   const visual = 'ABCEHKMOPTXaceopxy';

@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 import json
 import re
 
-from lexicon_core import book_refs, repair, reference_review as review
+from lexicon_core import book_refs, repair, reference_review as review, russian_text
 from . import paradigms, book_reference_scan, reference_material
 from .pronunciations import _backup, _check
 from .storage import read_database, write_database
@@ -93,7 +93,8 @@ def passage(text, start, end):
 
 def matches(markdown, index, local):
     """All token offsets, including overlapping expressions. No substring hits."""
-    tokens = list(TOKEN.finditer(book_refs.ocr_stress(markdown)))
+    reading = book_refs.ocr_stress(markdown)
+    tokens = list(TOKEN.finditer(reading))
     keys = [key(review.normalize(m.group())) for m in tokens]
     hits = defaultdict(dict)
     for n, token in enumerate(tokens):
@@ -102,12 +103,10 @@ def matches(markdown, index, local):
                 if keys[n : n + len(parts)] != list(parts):
                     continue
                 start, end = token.start(), tokens[n + len(parts) - 1].end()
-                raw = markdown[start:end]
-                if len(parts) > 1 and (
-                    not PHRASE.fullmatch(book_refs.ocr_stress(raw)) or "\n\n" in raw
-                ):
+                span = reading[start:end]
+                if len(parts) > 1 and (not PHRASE.fullmatch(span) or "\n\n" in span):
                     continue
-                surface = review.normalize(raw)
+                surface = review.normalize(span)
                 for wid, forms in entries.items():
                     origin = forms.get(surface, "е/ё variant")
                     hits[wid, surface].setdefault((start, end), origin)
@@ -284,7 +283,7 @@ def _scan(
             drill_hits = 0
             for start, end in offsets:
                 raw_surface = text[start:end]
-                if book_refs.ocr_stress(raw_surface) != raw_surface:
+                if russian_text.LATIN.search(raw_surface):
                     repaired.add(wid)
                     stats["mixed_script_hits"] += 1
                 kind = material.at(start)

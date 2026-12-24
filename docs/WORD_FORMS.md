@@ -130,6 +130,14 @@ required for a suggested reading. The check preserves printed stress without
 verifying it. It never changes stored dictionary fields, the original text or
 a saved witness. A suggested reading alone cannot establish membership.
 
+A separate set of reviewed phrases resolves spellings that need context.
+For example, `Олимпíйские úгры` supports `Олимпийские игры` without supplying
+a season. The readings for `ключú от кóмнаты` and `поздравлúтельные открýтки`
+also require the whole phrase. The same token elsewhere remains independent.
+The report counts all affected tokens under `normalized_with_context`,
+including the second word of the postcard phrase. A zero remaining count
+only measures mixed scripts. OCR can still contain Cyrillic spelling errors.
+
 Open **Suggested OCR readings** on the textbook page or expand the original
 OCR below a corrected passage in reference review. The private
 `russian-cleanup --details` output includes page numbers, exact surrounding

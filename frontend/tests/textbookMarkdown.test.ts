@@ -87,3 +87,13 @@ it('uses additional OCR readings only in visible words and preserves ambiguous t
   expect(html).toContain('Какие</strong> фи́льмы? ключú');
   expect(html).toContain('src="/api/source-media/2"');
 });
+
+it('limits a contextual reading to the whole phrase in visible text', () => {
+  const html = renderTextbookMarkdown(
+    'Вот ключú. **ключú от кóмнаты**. сверхключú от кóмнаты. ключú от кóмнаты-студии.',
+    {},
+    { 'ключú от кóмнаты': 'ключи́ от ко́мнаты' },
+  );
+  expect(html).toContain('Вот ключú. <strong>ключи́ от ко́мнаты</strong>');
+  expect(html).toContain('сверхключú от ко́мнаты. ключú от ко́мнаты-студии.');
+});

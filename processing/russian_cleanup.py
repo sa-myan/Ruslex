@@ -153,40 +153,44 @@ def clean(source, backups, *, confirmed=False, details=False):
         pages = tokens = 0
         remaining = Counter()
         excerpts = []
-        morphology_hits = 0
+        morphology_hits = context_hits = 0
         if book_refs.has_table(db, "pages"):
             for pid, bid, printed, text in db.execute(
                 "SELECT id,book_id,printed_page,markdown FROM pages ORDER BY id"
             ):
-                mixed = ru.mixed_tokens(text)
-                if not mixed:
+                if not ru.LATIN.search(text):
                     continue
-                pages += 1
-                tokens += len(mixed)
-                unresolved = set()
-                for token in mixed:
+                contextual = ru.context_readings(text)
+                has_mixed = False
+                for match in ru.TOKEN.finditer(text):
+                    token = match[0]
+                    if not ru.CYR.search(token) or not ru.LATIN.search(token):
+                        continue
+                    has_mixed = True
+                    tokens += 1
+                    if match.start() in contextual:
+                        context_hits += 1
+                        continue
                     if ru.corrected(token) != token:
                         continue
                     if len(ru.ocr_options(token)) == 1:
                         morphology_hits += 1
                         continue
                     remaining[token] += 1
-                    unresolved.add(token)
-                if details and unresolved:
-                    for match in ru.TOKEN.finditer(text):
-                        if match[0] in unresolved:
-                            excerpts.append(
-                                {
-                                    "book_id": bid,
-                                    "page_id": pid,
-                                    "printed_page": printed,
-                                    "token": match[0],
-                                    "known_spellings": list(ru.ocr_options(match[0])),
-                                    "excerpt": text[
-                                        max(0, match.start() - 90) : match.end() + 90
-                                    ],
-                                }
-                            )
+                    if details:
+                        excerpts.append(
+                            {
+                                "book_id": bid,
+                                "page_id": pid,
+                                "printed_page": printed,
+                                "token": token,
+                                "known_spellings": list(ru.ocr_options(token)),
+                                "excerpt": text[
+                                    max(0, match.start() - 90) : match.end() + 90
+                                ],
+                            }
+                        )
+                pages += int(has_mixed)
         report = {
             "dictionary_fixes": len(fixes),
             "fixes_by_field": dict(
@@ -200,6 +204,7 @@ def clean(source, backups, *, confirmed=False, details=False):
                 "mixed_tokens": tokens,
                 "automatically_normalized_for_reading": tokens - remaining.total(),
                 "normalized_with_morphology": morphology_hits,
+                "normalized_with_context": context_hits,
                 **({"unresolved_excerpts": excerpts} if details else {}),
                 "remaining_mixed_tokens": remaining.total(),
                 "remaining_distinct_spellings": len(remaining),

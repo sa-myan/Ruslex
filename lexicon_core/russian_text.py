@@ -76,6 +76,43 @@ _OCR_FORMS = {
 }
 
 
+# Reviewed collocations. A Latin ú alone cannot distinguish и from у.
+# Match the entire phrase, never a page ID or every copy of the same token.
+_CONTEXT = (
+    (r"[Оо]лимп(?:í|и́?)йские úгры", {"úгры": "и́гры"}),
+    (r"ключú от к(?:ó|о́?)мнаты", {"ключú": "ключи́"}),
+    (
+        r"поздравлúтельные откр(?:ý|ы́?)тки",
+        {"поздравлúтельные": "поздрави́тельные", "открýтки": "откры́тки"},
+    ),
+)
+_CONTEXT_RULES = tuple(
+    (re.compile(rf"(?<![\w\u0300\u0301‑-]){pattern}(?![\w\u0300\u0301‑-])"), words)
+    for pattern, words in _CONTEXT
+)
+
+
+def context_readings(text):
+    """Index each correction by its original offset and retain its full context."""
+    if "ú" not in text:
+        return {}
+    return {
+        token.start(): (phrase[0], words[token[0]])
+        for rule, words in _CONTEXT_RULES
+        for phrase in rule.finditer(text)
+        for token in TOKEN.finditer(text, phrase.start(), phrase.end())
+        if token[0] in words
+    }
+
+
+def _context_token(token, reading, preserve_stress):
+    # Keep offsets into verbatim OCR. In поздравлúтельные the extra л
+    # occupies the space needed for the combining accent in the reading.
+    if preserve_stress or len(reading) == len(token):
+        return reading
+    return reading.replace("\u0301", "")
+
+
 @lru_cache(maxsize=2048)
 def ocr_options(token):
     """Whole known forms only. Retain ambiguity even between forms of one lemma."""
@@ -107,18 +144,31 @@ def ocr_options(token):
 
 
 def ocr_spellings(text):
-    """Additional dictionary-backed display substitutions for visible OCR text."""
+    """Return whole phrases for local readings and single words for unique forms."""
     if not LATIN.search(text):
         return {}
-    return {
+    spellings = {
         token: choices[0]
         for token in set(mixed_tokens(text))
         if len(choices := ocr_options(token)) == 1
     }
+    for phrase in {phrase for phrase, _ in context_readings(text).values()}:
+        spellings[phrase] = ocr_reading(phrase)
+    return spellings
 
 
 def ocr_reading(text, *, preserve_stress=True):
     """Leave technical codes, unknown words and competing forms untouched."""
+    contexts = context_readings(text)
+    if contexts:
+        text = TOKEN.sub(
+            lambda m: (
+                _context_token(m[0], contexts[m.start()][1], preserve_stress)
+                if m.start() in contexts
+                else m[0]
+            ),
+            text,
+        )
     value = corrected(text, preserve_stress=preserve_stress)
     if not LATIN.search(value) or not CYR.search(value) or not _OCR_EXTRA.search(value):
         return value

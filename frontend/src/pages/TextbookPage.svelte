@@ -116,7 +116,8 @@
       <details class="text-sm mt-3">
         <summary class="cursor-pointer">Suggested OCR readings</summary>
         <p class="opacity-75 mt-2">
-          The dictionary checks spelling. Stress marks come from the scan.
+          Readings use a Russian dictionary or the surrounding phrase. Check stress against the
+          original page.
         </p>
         <ul class="mt-2 russian" lang="ru">
           {#each Object.entries(page.ocr_spellings) as [word, reading]}

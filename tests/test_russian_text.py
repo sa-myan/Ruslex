@@ -108,6 +108,48 @@ class RussianTextTests(unittest.TestCase):
             all(r["excerpt"] == raw and r["page_id"] == 1 for r in excerpts)
         )
 
+    def test_context_readings_are_per_occurrence(self):
+        self.fixture()
+        raw = (
+            "Олимпíйские úгры. поздравлúтельные открýтки. "
+            "Я потеря́л ключú от кóмнаты. Вот ключú. Вот úгры."
+        )
+        expected = (
+            "Олимпи́йские и́гры. поздрави́тельные откры́тки. "
+            "Я потеря́л ключи́ от ко́мнаты. Вот ключú. Вот úгры."
+        )
+        self.assertEqual(ru.ocr_reading(raw), expected)
+        self.assertEqual(ru.ocr_reading(expected), expected)
+        self.assertEqual(
+            ru.ocr_reading("ключú от комнаты-студии"), "ключú от комнаты-студии"
+        )
+        self.assertEqual(
+            ru.ocr_spellings(raw),
+            {
+                "Олимпíйские úгры": "Олимпи́йские и́гры",
+                "поздравлúтельные открýтки": "поздрави́тельные откры́тки",
+                "ключú от кóмнаты": "ключи́ от ко́мнаты",
+            },
+        )
+        self.assertIn("ключú", ru.corrected(raw))
+        reading = ru.ocr_stress(raw)
+        self.assertEqual(len(reading), len(raw))
+        self.assertEqual(reading.index("ключи"), raw.index("ключú"))
+        self.assertEqual(
+            [w for w, _ in ocr.tokenize(raw)][:4],
+            ["олимпийские", "игры", "поздравительные", "открытки"],
+        )
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE pages SET markdown=?", (raw,))
+        original = self.db.read_bytes()
+        report = russian_cleanup.clean(self.db, self.backups, details=True)[
+            "original_ocr"
+        ]
+        self.assertEqual(original, self.db.read_bytes())
+        self.assertEqual(report["normalized_with_context"], 4)
+        self.assertEqual(report["unresolved_spellings"], {"ключú": 1, "úгры": 1})
+        self.assertEqual(len(report["unresolved_excerpts"]), 2)
+
     def test_prevention(self):
         self.assertEqual(identity({"lemma": "Водá", "pos": "NOUN"})["lemma"], "вода")
         self.assertEqual(russian_value("Этo водá. NASA"), "Это вода́. NASA")

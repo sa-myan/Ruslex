@@ -501,6 +501,30 @@ class MorphologyTests(unittest.TestCase):
         self.assertEqual(result["proposed_references"][0]["witness"], text)
         self.assertEqual(result["entry_book_pairs_for_review"], 1)
 
+    def test_context_resolves_surface_without_inventing_a_season(self):
+        raw = "Где следующие Олимпíйские úгры? Напишúте поздравлúтельные открýтки."
+        with write_database(self.live) as db:
+            self.add_entry(db, 10, "игры", "NOUN", "games", raw)
+            self.add_entry(
+                db, 11, "летние олимпийские игры", "NOUN", "Summer Olympics", "Нет."
+            )
+            self.add_entry(db, 12, "поздравительные", "ADJF", "greeting", "Нет.")
+        report = self.scan(entry_ids=[10, 11, 12], confirmed=True)
+        self.assertEqual(report["entries_with_mixed_script_hits"], 2)
+        self.assertEqual([w["entry_id"] for w in report["unmatched_entries"]], [11])
+        self.assertEqual(report["proposed_references"], [])
+        with write_database(self.live) as db:
+            item = queue.next_item(db, "pending", 0)
+            self.assertEqual(item["passages"], [raw])
+            self.assertEqual(item["surface"], "игры")
+            self.decide(db, item, "approve")
+            self.assertEqual(
+                db.execute("SELECT proof FROM lexeme_book_checks").fetchone()[0], raw
+            )
+            item = queue.next_item(db, "pending", 0)
+            self.assertEqual(item["surface"], "поздравительные")
+            self.decide(db, item, "approve")
+
     def test_mixed_script_preserves_original_in_review_and_public_witness(self):
         text = "Вот водá. Это окнó. Вот Антo\u0301н."
         with write_database(self.live) as db:
