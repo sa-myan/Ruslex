@@ -1025,6 +1025,32 @@ To remove only a grouping, use the source case, for example
 This leaves definitions, references, labels, restored words and IDs untouched.
 Clearing a grouping does not blacklist it from later explicit cleanup plans.
 
+### Reuse a saved place quotation after restoration
+
+The contextual meaning prompt accepts geographic uses of lowercase dictionary
+keys. Existing abstentions stay checkpointed. If a restored noun lacks a
+meaning and a previous high-confidence reconsideration quoted its use as a
+place, supply a reviewed English name with `--restored-place`. Use the
+recovery event (10 for `undo-10`), original lemma and English gloss. Repeat
+the option for a batch.
+
+```bash
+places=(--restored-place '10:омск:Omsk')
+./process.sh identity-cleanup plan gaps_v1 "${places[@]}"
+# Check every gloss and quote, including mixed names, before approval.
+read -r -p 'Paste the approved review_token here ' token
+[ -n "$token" ] && ./process.sh identity-cleanup apply gaps_v1 "${places[@]}" --token "$token" --confirm
+```
+
+The offline preview matches a saved quote against the current book, printed
+page, form and original OCR. Blocked or ambiguous matches stay held. Check
+that each quote demonstrates the intended place, especially for names that
+also identify people, brands or titles. Remove any doubtful selection and
+preview again. The token covers the proposed glosses and evidence. Apply
+adds one meaning and one membership witness per approved entry. It leaves
+other pages, name labels, examples, previous decisions and AI checkpoints
+alone. Neither step calls a model.
+
 ### Future book imports
 
 Continue using the existing book-run and book-finish commands. There is no

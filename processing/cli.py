@@ -180,6 +180,8 @@ def main(argv=None):
     cleanup.add_argument("--token")
     cleanup.add_argument("--confirm", action="store_true")
     cleanup.add_argument("--details", action="store_true")
+    cleanup.add_argument("--restored-place", action="append", default=[], metavar="EVENT:LEMMA:ENGLISH",
+                         help="Preview a restored place against a saved rejection quote. Repeat for a batch.")
     identity = commands.add_parser("identity-audit", help="Review lexical identities and manual exclusions")
     identity.add_argument("action", choices=("plan","status","run","apply","clear"))
     add_workspace(identity)
@@ -810,7 +812,7 @@ def main(argv=None):
             result = identity_cleanup.execute(
                 LIVE_DB, workspace_dir(args.name), BACKUP_ROOT,
                 action=args.action, selected=args.case, token=args.token,
-                confirmed=args.confirm, details=args.details,
+                confirmed=args.confirm, details=args.details, restored_places=args.restored_place,
             )
         elif args.command == "identity-audit":
             from . import identity_audit

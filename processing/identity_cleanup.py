@@ -568,6 +568,15 @@ def _describe(k, job, details):
         )
     if action in ("person", "geography", "place_reference"):
         result.update(changes=data, meaning=r.get("meaning"))
+    if action == "restored_place":
+        result.update(
+            meaning=r["meaning"],
+            book=r["book_id"],
+            page=r["printed_page"],
+            quote=r["quote"],
+            event=r["event"],
+            changes=data,
+        )
     if action == "grammar":
         result["targets"] = [
             dict(pos=pos, id=dst, action=mode) for pos, dst, _, mode in data
@@ -610,6 +619,7 @@ def _apply(db, name, jobs):
             "geography",
             "person",
             "place_reference",
+            "restored_place",
             "alternative_reference",
         ):
             by_model[model].append((c, r, data))
@@ -663,7 +673,12 @@ def execute(
     token=None,
     confirmed=False,
     details=False,
+    restored_places=(),
 ):
+    if restored_places and (selected or action == "clear" or (confirmed and not token)):
+        raise ValueError(
+            "Preview restored places separately, then repeat the same options with --token and --confirm"
+        )
     if action not in {"plan", "apply", "clear"} or confirmed != (action != "plan"):
         raise ValueError("Require --confirm only for apply or clear")
     if token and (action != "apply" or selected):
@@ -678,7 +693,12 @@ def execute(
         version = db.execute("PRAGMA data_version").fetchone()[0]
         if not confirmed:
             db.execute("BEGIN")
-        if action == "clear":
+        if restored_places:
+            from . import restored_places as places
+
+            jobs, skipped = places.plan(db, root, restored_places, _fresh)
+            context_holds = {}
+        elif action == "clear":
             jobs = {
                 f"entry-{wid}": ("clear", wid, {}, {}, None)
                 for wid, in db.execute("SELECT source_id FROM lexical_links")
@@ -720,6 +740,9 @@ def execute(
                 or selected
                 or v[0] not in ("person", "component", "participle", "restore")
             ]
+            if restored_places:
+                report["review_token"] = report.pop("automatic_token")
+                return report
             if not details and not selected:
                 report["grouped"] = {
                     kind: [

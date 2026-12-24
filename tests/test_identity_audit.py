@@ -343,6 +343,111 @@ class IdentityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.cleanup("apply", confirmed=True, selected=[case])
 
+    def _restored_place(
+        self, lemma="ярославль", text="В Ярослáвле создали театр.", gloss="Yaroslavl"
+    ):
+        with write_database(self.path) as db:
+            db.execute("UPDATE lexemes SET lemma=? WHERE id=2", (lemma,))
+            db.execute("UPDATE pages SET markdown=? WHERE id=2", (text,))
+            db.execute(
+                "UPDATE lexeme_book_refs SET surface=? WHERE lexeme_id=2", (lemma,)
+            )
+            repair.remove(
+                db,
+                "lexemes",
+                "id=?",
+                (2,),
+                actor="editor",
+                reason="private",
+                identity={"id": 2, "lemma": lemma, "pos": "NOUN"},
+            )
+        self.task("run", scope="rejects")
+        case = self.cleanup()["explicit_only"][0].split()[0]
+        self.cleanup("apply", confirmed=True, selected=[case])
+        return [f"{case[5:]}:{lemma}:{gloss}"]
+
+    def test_reviewed_place_reuses_only_one_quote_and_protects_other_books(self):
+        args = self._restored_place("нева", "Город на Неве́.", "Neva River")
+        with write_database(self.path) as db:
+            db.executescript("""
+            INSERT INTO books VALUES(2,'B','');
+            INSERT INTO pages VALUES(4,2,1,1,'Статья в журнале «Нева».','test');
+            """)
+        before = self.path.read_bytes()
+        plan = self.cleanup(restored_places=args)
+        self.assertEqual(plan["actions"], {"restored_place": 1}, plan)
+        self.assertEqual(plan["ai_calls"], 0)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertIn("на Неве́", plan["proposals"][0]["quote"])
+        self.assertNotIn("automatic_token", plan)
+        with self.assertRaises(ValueError):
+            self.cleanup("apply", restored_places=args, confirmed=True)
+        with self.assertRaises(ValueError):
+            self.cleanup(
+                "apply",
+                restored_places=[args[0] + " City"],
+                confirmed=True,
+                token=plan["review_token"],
+            )
+        result = self.cleanup(
+            "apply", restored_places=args, confirmed=True, token=plan["review_token"]
+        )
+        self.assertTrue(Path(result["backup"]).is_file())
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(
+                db.execute("SELECT lexeme_id,meaning FROM senses").fetchall(),
+                [(2, "Neva River")],
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT lexeme_id,page_id FROM lexeme_book_occurrences"
+                ).fetchall(),
+                [(2, 2)],
+            )
+            self.assertFalse(db.execute("SELECT 1 FROM lexeme_names").fetchone())
+        self.assertFalse(self.cleanup(restored_places=args)["actions"])
+
+    def test_place_with_multiple_cases_in_one_witness(self):
+        args = self._restored_place(
+            "владимир", "Владимир — старый город. Я был во Владимире.", "Vladimir"
+        )
+        plan = self.cleanup(restored_places=args)
+        self.assertEqual(plan["actions"], {"restored_place": 1}, plan)
+        self.cleanup(
+            "apply", restored_places=args, token=plan["review_token"], confirmed=True
+        )
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(
+                db.execute("SELECT surface FROM lexeme_book_occurrences").fetchall(),
+                [("владимир",)],
+            )
+
+    def test_place_requires_current_evidence_and_no_veto(self):
+        args = self._restored_place()
+        token = self.cleanup(restored_places=args)["review_token"]
+        self.assertTrue(token)
+        with write_database(self.path) as db:
+            db.execute("UPDATE pages SET markdown='В Москве создали театр.' WHERE id=2")
+        self.assertFalse(self.cleanup(restored_places=args)["actions"])
+        with self.assertRaises(ValueError):
+            self.cleanup("apply", restored_places=args, token=token, confirmed=True)
+        with write_database(self.path) as db:
+            db.execute(
+                "UPDATE pages SET markdown='В Ярослáвле создали театр.' WHERE id=2"
+            )
+            db.execute(
+                "INSERT INTO reviews(id,book_id,surface,status,model,reason) VALUES(9,1,'ярославле','excluded','manual','private')"
+            )
+        self.assertFalse(self.cleanup(restored_places=args)["actions"])
+
+    def test_place_only_unknown_with_explicit_descriptor(self):
+        args = self._restored_place(
+            "тяньаньмэнь", "Площадь Тяньаньмэнь | Пекин", "Tiananmen Square"
+        )
+        self.assertEqual(
+            self.cleanup(restored_places=args)["actions"], {"restored_place": 1}
+        )
+
     def test_restore_preview_shows_old_meaning_and_id_conflict_without_notes(self):
         with write_database(self.path) as db:
             db.execute("UPDATE lexemes SET notes='private' WHERE id=2")

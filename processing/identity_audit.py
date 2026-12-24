@@ -215,7 +215,7 @@ def _can_link(db, wid, p):
     return True
 
 
-def _actions(db, c, r, *, passage_only=False):
+def _actions(db, c, r, *, passage_only=False, reviewed_place=False):
     if r["decision"] == "uncertain" or r["confidence"] != "high":
         return []
     p = c["passages"][r["passage"]]
@@ -284,6 +284,15 @@ def _actions(db, c, r, *, passage_only=False):
         cm.reference_material.non_drill_tokens(r["quote"]),
         book_refs.surface_tokens(surface),
     ):
+        return []
+    if reviewed_place:
+        # A separate editor-approved plan can resolve one quoted use,
+        # never the global name label or another book.
+        if (kind == "geography" and wid and c["source"] == "entry"
+            and p["capital"] and c["pos"] == "NOUN" and c["entry_type"] == "word"
+            and not c.get("meanings") and not c.get("books")
+            and r.get("meaning") and _can_link(db, wid, p)):
+            return ["meaning", "reference"]
         return []
     if r.get("target_id"):
         target = next(w for w in c["alternatives"] if w["id"] == r["target_id"])
