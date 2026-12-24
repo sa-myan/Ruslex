@@ -17,7 +17,7 @@ Decide lexical identity from syntax, exact forms, surrounding textbook context,
 other admissions and earlier objections. Name hints, matches and previous AI
 are fallible. Keep true geographical names (canonical nominative noun, English
 place name as meaning). Distinguish people from places and organizations.
-Set aside person names and pure organization labels (e.g. магазин «Зенит»)
+Leave planets alone. Identify person names and pure organization labels (e.g. магазин «Зенит»)
 only when exclusively names. Keep meaningful acronyms and ordinary vocabulary.
 Do not turn a title into a meaning. Mixed identities require human judgment.
 Distinguish the coin деньга from деньги, ordinary inflections from independent
@@ -215,11 +215,14 @@ def _can_link(db, wid, p):
     return True
 
 
-def _actions(db, c, r):
+def _actions(db, c, r, *, passage_only=False):
     if r["decision"] == "uncertain" or r["confidence"] != "high":
         return []
     p = c["passages"][r["passage"]]
     kind = r["decision"]
+    from lexicon_core import lexical
+    if c["lemma"] in lexical.PLANETS or (kind=="person" and c["lemma"] in lexical.MIXED):
+        return []
     wid = c.get("id")
     surface = p["surface"]
     if (
@@ -298,7 +301,9 @@ def _actions(db, c, r):
         ).fetchone():
             return []
         return ["alternative_reference"]
-    if kind not in ("ordinary", "geography") or not r["exclusive"]:
+    if kind not in ("ordinary", "geography"):
+        return []
+    if not r["exclusive"] and not (passage_only and kind=="geography"):
         return []
     actions = []
     if kind == "geography":
@@ -342,6 +347,8 @@ def _actions(db, c, r):
         and (not wid or _can_link(db, wid, p))
     ):
         actions.append("reference")
+    if passage_only:
+        return ["reference"] if "reference" in actions and "meaning" not in actions and wid else []
     return actions
 
 
@@ -415,7 +422,7 @@ def _apply(db, ready, model, audit):
             wid = db.execute(
                 "INSERT INTO lexemes(lemma,pos) VALUES(?,'NOUN')", (c["lemma"],)
             ).lastrowid
-        if r["decision"] in ("person", "organization", "geography"):
+        if r["decision"] in ("person", "organization", "geography") and r["decision"] in actions:
             db.execute(
                 "INSERT INTO lexeme_names VALUES(?,?,?,?,?,?,?)",
                 (

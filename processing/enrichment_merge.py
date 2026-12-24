@@ -116,6 +116,8 @@ def apply_enrichment(workspace: Path) -> dict:
     with write_database(candidate) as db:
         db.execute("BEGIN IMMEDIATE")
         seed_tags(db)
+        from .context_meanings import removed_sense_ids
+        removed = removed_sense_ids(db) if repair.installed(db) else set()
         for entry_id, item in sorted(lexemes.items()):
             row = db.execute(
                 "SELECT id,lemma,pos,entry_type FROM lexemes WHERE id=?", (entry_id,)
@@ -131,6 +133,21 @@ def apply_enrichment(workspace: Path) -> dict:
             sense_count = db.execute(
                 "SELECT COUNT(*) FROM senses WHERE lexeme_id=?", (entry_id,)
             ).fetchone()[0]
+            if "hold" in item or entry_id in removed or any(s["meaning"].strip().casefold()=="the" for s in item["senses"]):
+                statistics["held_for_review"] = statistics.get("held_for_review", 0) + 1
+                if entry_id not in original_ids:
+                    db.execute("UPDATE lexemes SET human_status='followup' WHERE id=?", (entry_id,))
+                    # Only in this unpromoted candidate. Preserve raw sources,
+                    # the classification and the held checkpoint for review.
+                    from lexicon_core import book_refs
+                    if book_refs.has_table(db):
+                        db.execute("""DELETE FROM _rx_evidence_candidates AS e
+                            WHERE e.lexeme_id=? AND EXISTS(SELECT 1 FROM lexeme_book_refs r
+                            WHERE (r.lexeme_id,r.page_id,r.surface,r.kind)=
+                            (e.lexeme_id,e.page_id,e.surface,'import'))""",(entry_id,))
+                        if book_refs.has_table(db,"lexeme_names"):
+                            db.execute("DELETE FROM lexeme_names WHERE lexeme_id=? AND run_id LIKE 'ocr:%'",(entry_id,))
+                continue
             if sense_count:
                 statistics["skipped_entries_with_senses"] += 1
                 continue
@@ -149,6 +166,18 @@ def apply_enrichment(workspace: Path) -> dict:
                 "SELECT id,entry_type FROM lexemes WHERE lemma=? AND pos=?",
                 (lemma, pos),
             ).fetchone()
+            if not row and repair.suppressed(db, lemma, pos):
+                continue
+            if not row and pos == "OTHER":
+                # Reuse an unambiguous, already classified expression with a matching gloss.
+                meanings = {s["meaning"].strip().casefold() for s in expression["senses"]}
+                compatible = {r["id"]: r for r in db.execute(
+                    """SELECT l.id,l.entry_type,s.meaning FROM lexemes l JOIN senses s
+                       ON s.lexeme_id=l.id WHERE l.lemma=? AND l.entry_type='expression'
+                       AND l.human_status!='hidden' AND s.active=1""", (lemma,)
+                ) if r["meaning"].strip().casefold() in meanings}
+                if len(compatible) == 1:
+                    row = next(iter(compatible.values()))
             if row and row["entry_type"] != "expression":
                 raise ValueError(
                     f"Expression conflicts with a word entry: {lemma}/{pos}"
@@ -166,6 +195,8 @@ def apply_enrichment(workspace: Path) -> dict:
                     word_id = find_or_add_word(
                         db, component["lemma"], component["pos"], missing_words
                     )
+                    if word_id is None:
+                        continue
                     db.execute(
                         """INSERT INTO expression_components
                         (expression_id,word_id,position,surface) VALUES (?,?,?,?)""",

@@ -412,11 +412,13 @@ def detail(word_id: int, *, private_notes: bool = False) -> dict:
         .order_by("id")
         .values("id", "lexeme_id", "label", "url")
     )
+    from lexicon_core import lexical
     kind = name_kinds().get(entry.id)
     return {
         "id": entry.id,
         "lemma": entry.lemma,
         "identity_kind": kind,
+        "lexical_links": lexical.connected(connections[LEXICON].connection, entry.id),
         "stressed_lemma": display_name(display_abbreviation(
             entry.lemma, entry.entry_type, display_lemma(entry.lemma, readings)
         ), kind),

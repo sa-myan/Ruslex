@@ -9,7 +9,7 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 
-VERSION = 7
+VERSION = 8
 
 
 def install_names(db):
@@ -319,7 +319,7 @@ def remove(db, table, where, params, *, actor, reason, identity=None):
     return event
 
 
-def undo(db, event_id, actor, *, editor=False):
+def undo(db, event_id, actor, *, editor=False, quarantine=False):
     found = rows(
         db, "SELECT * FROM _rx_recovery WHERE id=? AND status='available'", (event_id,)
     )
@@ -359,7 +359,11 @@ def undo(db, event_id, actor, *, editor=False):
         # Restore provenance before evidence/candidate triggers can create it.
         ordered.extend(sorted(ready, key=lambda t: (t != "lexeme_book_refs", t)))
         pending.difference_update(ready)
+    if quarantine and event["subject"] != "lexemes":
+        raise ValueError("Quarantine requires an entire word snapshot")
     for table in ordered:
+        if quarantine and table in {"lexeme_pages", "lexeme_book_checks", "_rx_evidence", "_rx_evidence_candidates"}:
+            continue
         records = snapshot[table]
         for item in records:
             keys = [
@@ -401,6 +405,17 @@ def undo(db, event_id, actor, *, editor=False):
         raise ValueError(
             "A related record was deleted; restoration needs that record first"
         )
+    if quarantine:
+        # Original rows remain intact in the recovery history. Old attestations
+        # are leads only. Preserve rejections even if the word is reinstated.
+        for table in ("lexeme_pages", "lexeme_book_checks", "_rx_evidence_candidates"):
+            for item in snapshot.get(table, []):
+                v = item["values"]
+                link = (v["lexeme_id"], v["page_id"], v["surface"])
+                db.execute("INSERT OR IGNORE INTO lexeme_book_refs VALUES(?,?,?,'import')", link)
+                if table == "lexeme_book_checks" and v["decision"] != "present":
+                    cols = ",".join(quote(k) for k in v)
+                    db.execute(f"INSERT INTO lexeme_book_checks({cols}) VALUES({','.join('?' for _ in v)})", tuple(v.values()))
     if event["subject"] == "lexeme_pages":
         for restored in snapshot.get("lexeme_pages", []):
             link = restored["values"]
@@ -441,6 +456,7 @@ def migrate(db):
     from .families import install as install_families
     from .book_refs import install as install_book_refs
     from .reference_review import install as install_reference_review
+    from .lexical import install as install_lexical
 
     if (
         installed(db)
@@ -463,6 +479,8 @@ def migrate(db):
                 install_reference_review(db)
                 db.execute("INSERT INTO _rx_versions VALUES(6,?)", (now(),))
             install_names(db)
+            db.execute("INSERT OR IGNORE INTO _rx_versions VALUES(7,?)", (now(),))
+            install_lexical(db)
             db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
             if db.execute("PRAGMA foreign_key_check").fetchall():
                 raise ValueError("Migration introduced foreign key violations")
@@ -634,6 +652,8 @@ def migrate(db):
             install_reference_review(db)
             db.execute("INSERT INTO _rx_versions VALUES(6,?)", (now(),))
         install_names(db)
+        db.execute("INSERT OR IGNORE INTO _rx_versions VALUES(7,?)", (now(),))
+        install_lexical(db)
         db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
         if db.execute("PRAGMA foreign_key_check").fetchall():
             raise ValueError("Migration introduced foreign key violations")

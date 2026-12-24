@@ -173,6 +173,13 @@ def main(argv=None):
     finish_refs.add_argument("--confirm", action="store_true", required=True)
     refs.add_argument("--scan", action="store_true",
                       help="Find explicit bilingual glossary references in saved OCR")
+    cleanup = commands.add_parser("identity-cleanup", help="Reuse saved audits to resolve lexical identities offline")
+    cleanup.add_argument("action", choices=("plan", "apply", "clear"))
+    add_workspace(cleanup)
+    cleanup.add_argument("--case", action="append", default=[])
+    cleanup.add_argument("--token")
+    cleanup.add_argument("--confirm", action="store_true")
+    cleanup.add_argument("--details", action="store_true")
     identity = commands.add_parser("identity-audit", help="Review lexical identities and manual exclusions")
     identity.add_argument("action", choices=("plan","status","run","apply","clear"))
     add_workspace(identity)
@@ -798,6 +805,13 @@ def main(argv=None):
                 from .book_references import recover
 
                 result = recover(LIVE_DB, WORK_ROOT, BACKUP_ROOT, confirmed=args.confirm)
+        elif args.command == "identity-cleanup":
+            from . import identity_cleanup
+            result = identity_cleanup.execute(
+                LIVE_DB, workspace_dir(args.name), BACKUP_ROOT,
+                action=args.action, selected=args.case, token=args.token,
+                confirmed=args.confirm, details=args.details,
+            )
         elif args.command == "identity-audit":
             from . import identity_audit
             result = identity_audit.execute(

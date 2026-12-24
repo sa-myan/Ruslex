@@ -926,3 +926,99 @@ after corrections, then use repeated `--entry-id` for reviewed proposals.
 Avoid applying disputed old meanings. Review the separate list-only plan for
 vocabulary such as ботинок. Finally run `./process.sh book-reconcile` and
 `./process.sh book-references` to inspect remaining coverage.
+
+### Reuse saved identity and meaning reviews (core version 8)
+
+Run this after deploying the core upgrade and finishing any unpromoted imports.
+The cleanup is offline. It reads the existing audit directory and current
+database. It never launches an AI worker, edits an audit file, changes an
+existing definition or transfers a page by spelling. Keep the original audit
+name. For example, if the saved identity and context reviews live in gaps_v1,
+start with
+
+```bash
+./process.sh identity-cleanup plan gaps_v1
+```
+
+The automatic token covers the exact proposed non-manual batch. Inspect the
+grouped IDs and proposed changes. For the reasons and OCR excerpts for one
+proposal, use its case key from this plan. For example, if entry-1505 is listed,
+run
+
+```bash
+./process.sh identity-cleanup plan gaps_v1 --case entry-1505
+```
+
+The automatic plan can include the following changes.
+
+- Reuse supported context meanings and independently validated witnesses.
+  Keep meanings without references when a passage supports only the meaning.
+  An exact quotation and a compatible grammatical reading are required for
+  splitting a supported ambiguous entry. This never globally replaces its POS.
+- Set aside exclusively personal names. Put organization candidates into
+  Review inbox → Vocabulary → Follow-up. An old automatic organization label
+  from this audit may be reopened. Planets are skipped. For a mixed place
+  name only the validated passage can qualify, with a matching existing sense.
+- Group confirmed duplicates, corrected spellings and dependent components or
+  participles. Both original URLs and records survive. Search filters are
+  evaluated before grouping, so an entry-only book association stays with its
+  actual owner. Use **Grouped entries and dependent forms** or **All entries**
+  to see the originals. A newly supported dependent word reappears automatically.
+  A conflicting spelling or POS edit invalidates an old group.
+
+Apply either selected proposals with repeated `--case` or the reviewed
+nonempty automatic token. The token changes when the automatic plan changes.
+
+```bash
+read -r -p 'Reviewed automatic_token: ' token
+[ -n "$token" ] && ./process.sh identity-cleanup apply gaps_v1 --token "$token" --confirm
+```
+
+Manual rejections are excluded from the token. Inspect the `explicit_only`
+list first. Only high-confidence reconsiderations of whole entries with a
+matching recovery snapshot qualify. The following illustrates one restoration,
+only if that exact case is listed and the cited usage and original identity
+are correct. Repeat `--case` for several approved restorations in one transaction.
+If reviewing geographic rejections, do this before changing the comparison
+entries. Re-plan after each write.
+
+```bash
+./process.sh identity-cleanup plan gaps_v1 --case undo-10
+# Only after explicitly approving the restoration
+./process.sh identity-cleanup apply gaps_v1 --case undo-10 --confirm
+```
+
+Restoration uses the original IDs, history and dependency checks. Old page
+claims remain in the recovery snapshot and become private leads. Previously
+rejected checks stay rejected. Reconciliation can then find eligible passages.
+Manual exclusions of individual OCR forms, senses and page rejections cannot
+be reversed by this command. A conflict rolls the entire write back.
+Every write requires confirmation and creates a checked database backup.
+
+```bash
+./process.sh identity-cleanup plan gaps_v1
+./process.sh book-reconcile
+./process.sh book-references
+```
+
+To remove only a grouping, use the source case, for example
+`./process.sh identity-cleanup clear gaps_v1 --case entry-6 --confirm`.
+This leaves definitions, references, labels, restored words and IDs untouched.
+Clearing a grouping does not blacklist it from later explicit cleanup plans.
+
+### Future book imports
+
+Continue using the existing book-run and book-finish commands. There is no
+mandatory second identity audit. The form classifier compares contrasting OCR
+contexts and receives competing grammatical readings. Personal names can be
+excluded. Organization-only cases go to OCR review. Manual removals remain
+protected. New enrichment snapshots can use pending OCR contexts before page
+verification. A held new identity keeps its source and checkpoint for review
+without publishing an invented sense. The existing page check examines each
+form in context, including repeated uses on one page, and can retain a single
+disambiguating excerpt. It does not claim a token-by-token frequency count.
+
+The final reference stage checks dependent entries scoped to the imported
+book and reports `lexical_groups`. It runs under the same backup, transaction
+and completion receipt. Older finished imports do not reopen. An unresolved
+homograph, missing witness or conflicted correction still requires judgment.

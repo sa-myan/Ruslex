@@ -23,17 +23,23 @@ def manual(row):
     )
 
 
-def _saved(db, directory, ids):
+def _saved(db, directory, ids, tolerate_stale=False):
     """Reuse only the exact current revision of earlier meaning proposals."""
     manifest = directory / "manifest.json"
     if not manifest.exists() or not ids:
         return {}
     model = json.loads(manifest.read_text())["model"]
-    return {
-        wid: value
-        for wid, item in cm._candidates(db, ids).items()
-        if (value := cm._read(directory, item, model))
-    }
+    saved = {}
+    for wid, item in cm._candidates(db, ids).items():
+        try:
+            value = cm._read(directory, item, model)
+        except ValueError:
+            if not tolerate_stale:
+                raise
+            continue
+        if value:
+            saved[wid] = value
+    return saved
 
 
 def _rejects(db, words):
@@ -107,7 +113,7 @@ def _rejects(db, words):
         }
 
 
-def collect(db, root, scope, selected):
+def collect(db, root, scope, selected, *, tolerate_stale=False):
     if not book_refs.has_table(db, "lexeme_names"):
         raise ValueError("Run the core lexicon upgrade first")
     morph = russian_text.analyzer()
@@ -202,7 +208,7 @@ def collect(db, root, scope, selected):
             for r in db.execute("SELECT DISTINCT lexeme_id FROM lexeme_book_refs")
             if not any(k in words[r[0]] for k in ("meanings", "inactive", "books"))
         }
-        saved = _saved(db, root / "context-meanings", gaps)
+        saved = _saved(db, root / "context-meanings", gaps, tolerate_stale)
         for wid, w in words.items():
             if w.get("kind") or w["entry_type"] == "abbreviation":
                 continue

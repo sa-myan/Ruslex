@@ -197,6 +197,11 @@
       </h2>
       <div class="flex flex-wrap gap-2 mt-3">
         <span class="badge badge-neutral">{entry.lexical_category ?? partLabel(entry.pos)}</span>
+        {#each entry.lexical_links ?? [] as link}
+          <a class="link link-primary text-sm" href={`/word/${link.id}`}>
+            {link.canonical ? 'See' : 'Related entry'} {link.lemma} · {link.pos} ({link.role})
+          </a>
+        {/each}
         {#if entry.identity_kind}<span class="badge badge-outline">{entry.identity_kind === 'geography' ? 'Place' : entry.identity_kind === 'person' ? 'Person' : 'Organization'}</span>{/if}
         {#if entry.aspect}<span class="badge badge-outline">{entry.aspect}</span>{/if}
         {#if entry.animacy}<span class="badge badge-outline">{entry.animacy}</span>{/if}

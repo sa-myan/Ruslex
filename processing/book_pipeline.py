@@ -560,7 +560,7 @@ def finalize(
         completion = workspace / "quality_completion.json"
         if (
             not completion.exists()
-            or json.loads(completion.read_text()).get("version") not in {3, 4, 5, repair.VERSION}
+            or json.loads(completion.read_text()).get("version") not in {3, 4, 5, 6, 7, repair.VERSION}
         ):
             raise RuntimeError(
                 "Evidence and example checks are required; resume book-run before book-promote"

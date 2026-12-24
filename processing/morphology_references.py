@@ -521,7 +521,12 @@ def reconcile(source, backups, *, confirmed=False, **options):
                 else "unconfirmed_entries"
             )
         )
-        if not confirmed or not (proofs or candidates or any(maintenance)):
+        groups = {}
+        if options.get("book_id") is not None and not options.get("entry_ids") and not options.get("proofs_only"):
+            from . import identity_cleanup
+            groups = identity_cleanup.book_screen(db, options["book_id"], morph)
+            report["lexical_groups"] = dict(Counter(change["role"] for change in groups.values()))
+        if not confirmed or not (proofs or candidates or any(maintenance) or groups):
             return report
         backup = _backup(source, backups, "reference-reconciliation")
         db.execute("BEGIN IMMEDIATE")
@@ -579,6 +584,12 @@ def reconcile(source, backups, *, confirmed=False, **options):
                     priority=excluded.priority WHERE status='stale' """,
                 (priority, wid, pid, surface, revision, passages, reason),
             )
+        if groups:
+            # A glossary proof or a staged human review takes priority over grouping.
+            fresh = identity_cleanup.book_screen(db, options["book_id"], morph)
+            remaining = {k:v for k,v in groups.items() if fresh.get(k)==v}
+            identity_cleanup.apply_screen(db, options["book_id"], remaining)
+            report["lexical_groups"] = dict(Counter(change["role"] for change in remaining.values()))
         _check(db)
     return {
         **report,

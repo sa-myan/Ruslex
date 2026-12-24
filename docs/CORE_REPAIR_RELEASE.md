@@ -203,3 +203,16 @@ Place capitalization is for display. The stored lookup key stays unchanged.
 
 See [the identity audit](BOOK_PROCESSING.md#lexical-identity-and-rejection-audit)
 for reviewing older admissions and checking manual rejections.
+
+## Reversible lexical grouping (core schema version 8)
+
+Use the coordinated deployment and checks above. Finish active promotions first.
+The upgrade adds lexical_links and an index. It does not rerun the original
+cleanup, backfill labels, reopen completed books or modify saved AI checkpoints.
+An unpromoted old workspace still needs the normal workspace-upgrade preview
+and confirmation after a schema change. Never replace its baseline by hand.
+
+After deployment follow [Reuse saved identity and meaning reviews](BOOK_PROCESSING.md#reuse-saved-identity-and-meaning-reviews-core-version-8).
+Preview before restoring any individual rejection. Confirm the grouped filter,
+direct links and Vocabulary follow-up queue. Verify book coverage again after
+applying changes. Do not use a fresh AI run as a migration step.

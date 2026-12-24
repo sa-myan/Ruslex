@@ -205,6 +205,7 @@ export interface ParticipleData {
 }
 
 export interface Entry extends Summary {
+  lexical_links?: {id: number; lemma: string; pos: string; role: string; canonical: boolean}[];
   families?: {
     id: number;
     family_id: number;

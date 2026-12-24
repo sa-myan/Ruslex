@@ -261,7 +261,15 @@ def parse_forms(surface: str, analyzer, *, uppercase_hint: bool = False) -> list
     """Keep alternate analyses for AI disambiguation, not a single guess."""
     seen = set()
     result = []
-    analyses = list(analyzer.parse(surface))
+    from lexicon_core import lexical
+    standard = lexical.spelling(surface, analyzer)
+    analyses = list(analyzer.parse(standard))
+    options = list(lexical.OPTIONS.get(standard, ()))
+    if standard in lexical.PREDICATIVES:
+        options.extend([(standard, "PRED"), (standard, "ADVB")])
+    for lemma, pos in options:
+        result.append(dict(lemma=lemma, pos=pos, known=True, entry_type="word"))
+        seen.add((lemma, pos, "word"))
     known_word = any(
         bool(getattr(item, "is_known", False))
         and normalize(item.normal_form) == normalize(surface)
@@ -300,7 +308,7 @@ def parse_forms(surface: str, analyzer, *, uppercase_hint: bool = False) -> list
         )
         seen.add((surface, "NOUN", "abbreviation"))
     # OpenCorpora can give the historical coin as the sole lemma of modern money.
-    if surface in {"деньги", "денег", "деньгам", "деньгами", "деньгах"}:
+    if surface in lexical.MONEY:
         result.append({"lemma": "деньги", "pos": "NOUN", "known": True,
                        "entry_type": "word", "plural_only": True})
         seen.add(("деньги", "NOUN", "word"))
@@ -310,6 +318,12 @@ def parse_forms(surface: str, analyzer, *, uppercase_hint: bool = False) -> list
         pos = canonical_pos(raw_pos, lemma, analyzer)
         category = "abbreviation" if lemma in KNOWN_ABBREVIATIONS else "word"
         if (lemma, pos, category) in seen:
+            hints = set(getattr(analysis.tag, "grammemes", ())) & {"Geox", "Name", "Surn", "Patr", "Orgn"}
+            if hints:
+                prior = next(a for a in result if (a["lemma"],a["pos"],a["entry_type"]) == (lemma,pos,category))
+                prior["name_hints"] = sorted(set(prior.get("name_hints", ())) | hints)
+            continue
+        if len(result) >= 7:
             continue
         seen.add((lemma, pos, category))
         result.append(
@@ -323,8 +337,7 @@ def parse_forms(surface: str, analyzer, *, uppercase_hint: bool = False) -> list
                 "entry_type": category,
             }
         )
-        if len(result) >= 7:
-            break
+
     return result
 
 

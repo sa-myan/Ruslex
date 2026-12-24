@@ -15,6 +15,8 @@ from .pronunciation import pronunciations_for, display_lemma
 from .abbreviation_display import display as display_abbreviation
 from .inflections import ids_matching as form_ids_matching, known_lemmas, geographical_lemmas
 from lexicon_core.russian_text import plain
+from lexicon_core import lexical
+from django.db import connections
 from .query_helpers import (
     LEXICON,
     display_name, name_kinds,
@@ -130,9 +132,12 @@ def _search_queryset(params, allow_review: bool):
         queryset = queryset.filter(human_status=status)
 
     identity = params.get("identity") or "vocabulary"
-    if identity not in {"vocabulary", "person", "organization", "geography", "aside", "all"}:
+    if identity not in {"vocabulary", "person", "organization", "geography", "aside", "all", "linked"}:
         raise ValueError("Unknown name filter")
-    if identity != "all":
+    if identity == "linked":
+        connections[LEXICON].ensure_connection()
+        queryset = queryset.filter(id__in=list(lexical.active(connections[LEXICON].connection)))
+    elif identity != "all":
         kinds = {"person", "organization"} if identity in {"vocabulary", "aside"} else {identity}
         ids = [wid for wid, label in name_kinds().items() if label in kinds]
         queryset = (queryset.exclude if identity == "vocabulary" else queryset.filter)(id__in=ids)
@@ -321,6 +326,14 @@ def _rank_words(words: list, query: str, english: bool, surface: str) -> list:
     analyses = known_lemmas(surface) if not english and words else ()
     places = geographical_lemmas(surface) if not english and words else ()
     names = name_kinds() if places else {}
+    if words and not english:
+        connections[LEXICON].ensure_connection()
+        links = lexical.active(connections[LEXICON].connection)
+        for w in words:
+            if w.id in links and (folded(w.lemma) == query or w.id in exact_forms):
+                dst, role = links[w.id]
+                if role in ("duplicate", "spelling"):
+                    exact_forms.add(dst)
     ranked = []
     for entry in words:
         tier = score(entry.lemma, matching_senses[entry.id], query, english=english)
@@ -355,6 +368,9 @@ def search(params, *, allow_review: bool = False) -> dict:
     if query:
         words = _rank_words(words, query, english, surface)
 
+    if not params.get("identity") or params.get("identity") == "vocabulary":
+        connections[LEXICON].ensure_connection()
+        words = lexical.fold(connections[LEXICON].connection, words)
     result = paginate(words, page, size)
     result["items"] = summaries(result["items"], {"english": english, "query": query})
     return result

@@ -248,9 +248,368 @@ class IdentityTests(unittest.TestCase):
     def test_v6_upgrade_is_additive(self):
         with sqlite3.connect(self.path) as db:
             db.execute("DROP TABLE lexeme_names")
-            db.execute("DELETE FROM _rx_versions WHERE version=7")
+            db.execute("DELETE FROM _rx_versions WHERE version>=7")
             db.commit()
             before = list(db.execute("SELECT * FROM reviews"))
             self.assertTrue(repair.migrate(db)["changed"])
             self.assertFalse(repair.migrate(db)["changed"])
             self.assertEqual(before, list(db.execute("SELECT * FROM reviews")))
+
+    def cleanup(self, action="plan", **kw):
+        from processing import identity_cleanup
+
+        directory = self.root / "gaps_v1"
+        directory.mkdir(exist_ok=True)
+        return identity_cleanup.execute(
+            self.path, directory, self.root / "backups", action=action, **kw
+        )
+
+    def test_cleanup_saved_and_stale(self):
+        self.task("run")
+        before = self.path.read_bytes()
+        plan = self.cleanup()
+        self.assertEqual(plan["actions"], {"organization_review": 1, "geography": 1})
+        self.assertEqual(before, self.path.read_bytes())
+        with write_database(self.path) as db:
+            db.execute("UPDATE pages SET markdown=markdown||'!' WHERE id=2")
+        with self.assertRaises(ValueError):
+            self.cleanup("apply", token=plan["automatic_token"], confirmed=True)
+        plan = self.cleanup()
+        self.assertEqual(plan["held"]["stale_identity"], 1)
+        result = self.cleanup("apply", confirmed=True, token=plan["automatic_token"])
+        self.assertTrue(Path(result["backup"]).exists())
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(
+                db.execute("SELECT human_status FROM lexemes WHERE id=1").fetchone()[0],
+                "followup",
+            )
+            self.assertFalse(db.execute("SELECT 1 FROM lexeme_names").fetchall())
+        self.assertFalse(self.cleanup()["automatic_token"])
+
+    def test_manual_needs_selection_and_quarantine(self):
+        with write_database(self.path) as db:
+            db.execute("INSERT INTO lexeme_pages VALUES(2,2,'ярославле','old',1)")
+            repair.remove(
+                db,
+                "lexemes",
+                "id=?",
+                (2,),
+                actor="editor",
+                reason="private",
+                identity={"id": 2, "lemma": "ярославль", "pos": "NOUN"},
+            )
+        self.task("run", scope="rejects")
+        plan = self.cleanup()
+        self.assertEqual(len(plan["explicit_only"]), 1)
+        self.assertIsNone(plan["automatic_token"])
+        with self.assertRaises(ValueError):
+            self.cleanup("apply", confirmed=True)
+        case = plan["explicit_only"][0].split()[0]
+        self.cleanup("apply", confirmed=True, selected=[case])
+        with sqlite3.connect(self.path) as db:
+            self.assertTrue(db.execute("SELECT 1 FROM lexemes WHERE id=2").fetchone())
+            self.assertTrue(
+                db.execute(
+                    "SELECT 1 FROM lexeme_book_refs WHERE lexeme_id=2"
+                ).fetchone()
+            )
+            self.assertFalse(
+                db.execute(
+                    "SELECT 1 FROM lexeme_book_occurrences WHERE lexeme_id=2"
+                ).fetchone()
+            )
+            self.assertIn(
+                "old",
+                db.execute(
+                    "SELECT snapshot FROM _rx_recovery WHERE status='restored'"
+                ).fetchone()[0],
+            )
+        with self.assertRaises(ValueError):
+            self.cleanup("apply", confirmed=True, selected=[case])
+
+    def test_group_and_clear_preserve_entries_and_evidence(self):
+        from lexicon_core import lexical
+        from types import SimpleNamespace
+
+        with write_database(self.path) as db:
+            db.executescript(
+                """INSERT INTO lexemes(id,lemma,pos) VALUES (6,'учёбник','NOUN'),(7,'учебник','NOUN');
+            INSERT INTO lexeme_pages VALUES(7,3,'учебник','original',1);"""
+            )
+        self.cleanup("apply", confirmed=True, selected=["entry-6"])
+        with write_database(self.path) as db:
+            words = [SimpleNamespace(id=i) for i in (6, 7)]
+            self.assertEqual(lexical.fold(db, words), words[1:])
+            self.assertEqual(lexical.fold(db, words[:1]), words[:1])
+            self.assertEqual(lexical.connected(db, 6)[0]["id"], 7)
+            self.assertFalse(self.cleanup()["actions"])
+            db.execute("UPDATE lexemes SET pos='ADJF' WHERE id=6")
+            self.assertEqual(lexical.fold(db, words), words)
+        self.cleanup("clear", confirmed=True, selected=["entry-6"])
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(
+                db.execute("SELECT count(*) FROM lexemes").fetchone()[0], 5
+            )
+            self.assertTrue(
+                db.execute(
+                    "SELECT 1 FROM lexeme_pages WHERE context='original'"
+                ).fetchone()
+            )
+
+    def test_grammar_checkpoint_reuse(self):
+        from processing import context_meanings
+
+        with write_database(self.path) as db:
+            db.executescript(
+                """INSERT INTO lexemes(id,lemma,pos) VALUES(5,'что','OTHER');
+            INSERT INTO pages VALUES(4,1,4,4,'Спросите, что они будут делать завтра.','test'),
+            (5,1,5,5,'Я узнал, что попугаи живут 200 лет.','test');
+            INSERT INTO lexeme_book_refs VALUES(5,4,'что','import'),(5,5,'что','import');"""
+            )
+
+        def respond(prompt, *args):
+            payload = json.loads(prompt.split("INPUT:\n")[-1])
+            return dict(
+                id=5,
+                decision="supported",
+                confidence="high",
+                reason="Distinct uses",
+                senses=[
+                    dict(
+                        meaning="what" if "Спросите" in p["raw"] else "that",
+                        membership="present",
+                        passage=i,
+                        quote=p["raw"],
+                    )
+                    for i, p in enumerate(payload["passages"])
+                ],
+            )
+
+        context_meanings.execute(
+            self.path,
+            self.root / "gaps_v1" / "context-meanings",
+            self.root / "backups",
+            action="run",
+            entry_ids=[5],
+            model=MODEL,
+            provider=respond,
+        )
+        plan = self.cleanup()
+        self.assertEqual(plan["actions"], {"grammar": 1})
+        self.cleanup("apply", confirmed=True, token=plan["automatic_token"])
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(
+                db.execute(
+                    """SELECT pos,meaning,page_id FROM lexemes l JOIN senses s ON s.lexeme_id=l.id
+                JOIN lexeme_book_occurrences o ON o.lexeme_id=l.id ORDER BY page_id"""
+                ).fetchall(),
+                [("NPRO", "what", 4), ("CONJ", "that", 5)],
+            )
+            self.assertEqual(
+                db.execute("SELECT pos FROM lexemes WHERE id=5").fetchone()[0], "OTHER"
+            )
+        from lexicon_core import lexical
+
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(
+                {w["pos"] for w in lexical.connected(db, 5)}, {"NPRO", "CONJ"}
+            )
+            self.assertIn(5, lexical.dependent_only(db))
+        self.assertFalse(self.cleanup()["actions"])
+
+    def test_prevent_homographs_and_unsupported_usage(self):
+        from processing import quality, workflow, identity_cleanup
+        from lexicon_core import lexical
+
+        morph = russian_text.analyzer()
+        for form, lemma, pos in [
+            ("парадъ", "парад", "NOUN"),
+            ("мультифильм", "мультфильм", "NOUN"),
+            ("что", "что", "CONJ"),
+            ("легко", "легко", "PRED"),
+            ("легко", "легко", "ADVB"),
+        ]:
+            self.assertIn(
+                (lemma, pos),
+                [(a["lemma"], a["pos"]) for a in ocr.parse_forms(form, morph)],
+            )
+        result = quality.validate(
+            {},
+            dict(
+                usage="organization",
+                decision="keep",
+                confidence="high",
+                membership={"decision": "present"},
+                reason="shop",
+            ),
+            "evidence",
+        )
+        self.assertEqual(result["decision"], "uncertain")
+        self.assertNotIn("membership", result)
+        with write_database(self.path) as db:
+            db.execute("INSERT INTO lexemes(id,lemma,pos) VALUES(10,'давай','PRCL')")
+            wid = workflow.find_or_add_word(db, "давай", "VERB", set())
+            self.assertNotEqual(wid, 10)
+            self.assertEqual(
+                db.execute("SELECT lemma FROM lexemes WHERE id=?", (wid,)).fetchone()[
+                    0
+                ],
+                "давать",
+            )
+            db.execute(
+                "INSERT INTO expression_components(expression_id,word_id,position,surface) VALUES(?,?,1,'давай')",
+                (1, wid),
+            )
+            db.execute(
+                "INSERT INTO lexeme_book_refs VALUES(?,1,'давай','derived')", (wid,)
+            )
+            changes = identity_cleanup.book_screen(db, 1)
+            self.assertEqual(changes, {wid: {"role": "component", "target": None}})
+            identity_cleanup.apply_screen(db, 1, changes)
+            self.assertIn(wid, lexical.dependent_only(db))
+            db.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(?,'give')", (wid,))
+            self.assertNotIn(wid, lexical.dependent_only(db))
+
+    def test_preview_uses_original_context_and_can_abstain(self):
+        from processing import storage, enrichment_merge
+
+        stage = self.root / "enrichment"
+        storage.snapshot(self.path, self.root / "baseline.db")
+        candidate = self.root / "candidate.db"
+        storage.snapshot(self.path, candidate)
+        with write_database(candidate) as db:
+            db.execute("INSERT INTO lexemes(id,lemma,pos) VALUES(11,'том','NOUN')")
+            db.execute(
+                "INSERT INTO _rx_evidence_candidates VALUES(11,1,'том','Том и Анна идут в кино.',1)"
+            )
+            item = next(storage.inputs(db, "lexemes", book="A", allow_new_ids={11}))
+            self.assertIn("Анна", item["contexts"][0]["text"])
+        storage.atomic_json(stage / "new_lexemes.json", [11])
+        storage.prepare(candidate, stage)
+        storage.atomic_json(
+            stage / "batches" / "lexemes" / "1.json",
+            {
+                "input_ids": [11],
+                "entries": [
+                    dict(
+                        id=11,
+                        hold="Only a personal name",
+                        senses=[],
+                        relations=[],
+                        animacy=None,
+                        aspect=None,
+                    )
+                ],
+            },
+        )
+        result = enrichment_merge.apply_enrichment(self.root)
+        self.assertEqual(result["held_for_review"], 1)
+        with sqlite3.connect(candidate) as db:
+            self.assertTrue(
+                db.execute(
+                    "SELECT 1 FROM lexeme_book_refs WHERE lexeme_id=11"
+                ).fetchone()
+            )
+            for table in (
+                "lexeme_book_occurrences",
+                "senses",
+                "_rx_evidence_candidates",
+            ):
+                self.assertFalse(
+                    db.execute(f"SELECT 1 FROM {table} WHERE lexeme_id=11").fetchone()
+                )
+            self.assertEqual(
+                db.execute("SELECT human_status FROM lexemes WHERE id=11").fetchone()[
+                    0
+                ],
+                "followup",
+            )
+
+    def test_mixed_geography_is_one_witness_not_a_global_label(self):
+        with write_database(self.path) as db:
+            db.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(2,'Yaroslavl')")
+
+        def mixed(*args):
+            return dict(answer(*args), exclusive=False)
+
+        self.task("run", provider=mixed, selected=["entry-2"])
+        self.assertEqual(self.cleanup()["actions"], {"place_reference": 1})
+        self.cleanup("apply", selected=["entry-2"], confirmed=True)
+        with sqlite3.connect(self.path) as db:
+            self.assertFalse(db.execute("SELECT 1 FROM lexeme_names").fetchone())
+            self.assertEqual(
+                db.execute(
+                    "SELECT lexeme_id,page_id FROM lexeme_book_occurrences"
+                ).fetchall(),
+                [(2, 2)],
+            )
+
+    def test_duplicate_retains_source_data_and_unrelated_word_is_skipped(self):
+        from lexicon_core import lexical
+
+        with write_database(self.path) as db:
+            db.executescript(
+                """INSERT INTO lexemes(id,lemma,pos,entry_type) VALUES
+            (11,'друг с другом','OTHER','expression'),(12,'друг с другом','NPRO','expression');
+            INSERT INTO pages VALUES(4,1,4,5,'Они разговаривают друг с другом.','test');
+            INSERT INTO senses(lexeme_id,meaning) VALUES(12,'with one another');
+            INSERT INTO lexeme_book_refs VALUES(11,4,'друг с другом','import');
+            INSERT INTO expression_components(expression_id,word_id,position,surface) VALUES(11,3,1,'друг');"""
+            )
+
+        def duplicate(*args):
+            return dict(answer(*args), decision="duplicate", target_id=12)
+
+        self.task("run", provider=duplicate, selected=["entry-11"])
+        self.assertEqual(self.cleanup()["actions"], {"duplicate": 1})
+        self.cleanup("apply", selected=["entry-11"], confirmed=True)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(lexical.active(db), {11: (12, "duplicate")})
+            self.assertTrue(
+                db.execute(
+                    "SELECT 1 FROM expression_components WHERE expression_id=11"
+                ).fetchone()
+            )
+            self.assertTrue(
+                db.execute(
+                    "SELECT 1 FROM lexeme_book_refs WHERE lexeme_id=11"
+                ).fetchone()
+            )
+            self.assertFalse(
+                db.execute(
+                    "SELECT 1 FROM lexeme_book_refs WHERE lexeme_id=12"
+                ).fetchone()
+            )
+
+    def test_v7_additive_and_duplicate_upgrade(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("DROP TABLE lexical_links")
+            db.execute("DELETE FROM _rx_versions WHERE version=8")
+            db.commit()
+            prior = list(db.execute("SELECT * FROM lexeme_book_refs"))
+            self.assertTrue(repair.migrate(db)["changed"])
+            self.assertFalse(repair.migrate(db)["changed"])
+            self.assertEqual(prior, list(db.execute("SELECT * FROM lexeme_book_refs")))
+
+    def test_ocr_routes_organizations_and_protects_planets(self):
+        fixtures = [
+            ("зенит", "organization"),
+            ("марс", "geography"),
+            ("деньга", "ordinary"),
+        ]
+        for lemma, usage in fixtures:
+            surface = "деньги" if lemma == "деньга" else lemma
+            entry = dict(lemma=lemma, pos="NOUN", usage=usage, name_hints=["Geox"])
+            batch = [dict(id=1, surface=surface, analyses=[entry])]
+            response = dict(
+                results=[
+                    dict(
+                        id=1,
+                        usage=usage,
+                        decision="admit",
+                        confidence="high",
+                        entries=[entry],
+                    )
+                ]
+            )
+            self.assertEqual(forms.validate_decisions(batch, response)[0][1], "review")

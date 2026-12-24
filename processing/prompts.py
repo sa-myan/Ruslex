@@ -18,6 +18,12 @@ from uppercase section titles, initials, and letter demonstrations.
 One sense may have zero, one or multiple tags FROM THE SAME CATEGORY.
 Do not duplicate POS, aspect or animacy as tags. Do not overtag.
 Use short English meanings using only English words (no Cyrillic).
+Explain paired comparatives as a construction (the …, the …), never gloss a
+conjunction as a standalone article. Distinguish plural-only senses, grammatical
+function, ordinary uses and names. Preserve the supplied lexical identity.
+Do not assign a whole phrase's sense to its individual components. Distinguish
+an independent adjective from a verb form. Avoid duplicate expressions under
+different labels and prefer an established matching identity.
 Write optional descriptions as English prose; quoting a Russian term in an
 otherwise English explanation is permitted. Do not write Russian definitions.
 English example translations must contain no Cyrillic. Give 1–3 natural
@@ -51,7 +57,11 @@ The strings separated by | above denote alternatives, never copy the | form.
 Use NULL JSON values for non-applicable aspect/animacy. Relations are optional.
 Do not link unrelated meanings, and never refer to invented source pages.
 Return a distinct learner-friendly sense for each important meaning.
-If the source context is irrelevant to the word, rely on sound language knowledge.
+Contexts are unverified OCR leads. If the supplied uses support only another
+identity, title, name or part of speech, or the identity remains ambiguous,
+abstain with {"id":123,"hold":"short English reason","aspect":null,
+"animacy":null,"senses":[],"relations":[]}. Never infer a common sense from a
+name alone. Prefer an independently supported reading when uses are mixed.
 INPUT: """
 
 PAGE_TASK = """Mine ACTUAL multiword lexical units from the following Russian

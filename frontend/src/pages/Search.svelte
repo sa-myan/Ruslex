@@ -288,7 +288,8 @@
         <option value="aside">All names set aside</option>
         <option value="person">People</option>
         <option value="organization">Organization names only</option>
-        <option value="all">All entries including names set aside</option>
+        <option value="linked">Grouped entries and dependent forms</option>
+        <option value="all">All entries including grouped forms and names</option>
       </select>
     </label>
     <fieldset aria-labelledby="book-filter-label" class="min-w-0 border-t border-base-300 pt-3">

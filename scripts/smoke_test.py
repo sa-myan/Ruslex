@@ -674,6 +674,18 @@ def check_public_search(anonymous, queries, connections) -> None:
 
     from django.db import transaction
     with transaction.atomic(using="lexicon"), connections["lexicon"].cursor() as cursor:
+        from lexicon_core import lexical
+        ids = []
+        for spelling in ("тестсловоформа", "тесторигинал"):
+            cursor.execute("INSERT INTO lexemes(lemma,pos) VALUES(%s,'NOUN')", [spelling])
+            ids.append(cursor.lastrowid)
+        lexical.link(connections["lexicon"].connection, *ids, "spelling", "smoke")
+        canonical = anonymous.get("/api/lexemes", {"q":"тестсловоформа"}).json()["items"]
+        check([w["id"] for w in canonical] == ids[1:], "Original spelling finds the canonical word")
+        linked = anonymous.get("/api/lexemes", {"identity":"linked", "q":"тестсловоформа"}).json()["items"]
+        check(linked[0]["id"] == ids[0], "Grouped filter preserves the original entry")
+        detail = anonymous.get(f"/api/lexemes/{ids[0]}").json()
+        check(detail["lexical_links"][0]["id"] == ids[1], "Original word still links to the canonical entry")
         for lemma, kind in (("тестгород", "geography"), ("тестимя", "person"), ("тестмагазин", "organization")):
             cursor.execute("INSERT INTO lexemes(lemma,pos) VALUES(%s,'NOUN')", [lemma])
             wid = cursor.lastrowid

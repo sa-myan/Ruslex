@@ -5,7 +5,7 @@ Every complete AI batch is validated before changing its review decisions.
 """
 
 from __future__ import annotations
-from lexicon_core import repair
+from lexicon_core import repair, lexical
 
 import json
 import re
@@ -33,8 +33,13 @@ is absent from the supplied morphological analyses, choose review; never
 invent an analysis, and never exclude it merely because it is unfamiliar.
 Admit geographical names including cities, countries and rivers when context
 establishes a place. Use usage="geography" and the canonical nominative lemma.
-Set aside personal names and pure shop or organization labels like магазин
-«Зенит» by excluding ONLY when all uses are names. State the reason. Keep real
+Exclude only purely personal names. For shop or organization labels like магазин
+«Зенит» choose review with usage="organization" at the decision level. Never
+label planets as geographical places. Compare ALL contexts. A city, personal name
+and ordinary word may share the spelling. For mixed uses add mixed=true and admit
+only independently supported identities. Distinguish predicate мне легко (PRED)
+from adverb он легко читает (ADVB), interrogative что from conjunction что,
+and standalone нет from existential нет. State the reason. Keep real
 vocabulary, independent common uses and meaningful acronyms. If mixed, admit
 only supported lexical readings. Morphological name_hints are not proof.
 Modern money is деньги, never the historical coin деньга. Distinguish the
@@ -63,7 +68,7 @@ abbreviation. Do not mark an unfamiliar capitalized OCR fragment as one
 without contextual support. When uncertain, choose review.
 Do not invent lemmas or context.
 Return only JSON: {"results":[{"id":1,"decision":"admit|exclude|review",
-"confidence":"high|medium|low","entries":[{"lemma":"...","pos":"...","entry_type":"word|abbreviation","usage":"ordinary|geography"}],
+"confidence":"high|medium|low","mixed":false,"entries":[{"lemma":"...","pos":"...","entry_type":"word|abbreviation","usage":"ordinary|geography"}],
 "reason":"brief"}]}. Return one result per input ID; no tools.
 INPUT:
 """
@@ -107,6 +112,14 @@ def review_batch(
             (row["book_id"], row["surface"]),
         ).fetchall()
         indices = {0, len(pages) // 2, len(pages) - 1}
+        if len(pages) > 3:
+            # Include contrasting capitalization and quoted labels within the same call.
+            pattern = re.compile(r'(?<!\w)([«"]?)(' + re.escape(row["surface"]) + r')(?!\w)', re.I)
+            variants = {}
+            for i, page in enumerate(pages):
+                for m in pattern.finditer(page["context"][:190].replace("\u0301", "")):
+                    variants.setdefault((bool(m[1]), m[2][0].isupper()), i)
+            indices.update(variants.values())
         item = {
             "id": row["id"],
             "surface": row["surface"],
@@ -176,6 +189,8 @@ def validate_decisions(batch: list[dict], response: dict) -> list:
         action = item.get("decision")
         if action not in {"admit", "exclude", "review"}:
             raise ValueError("Invalid review decision")
+        if item.get("usage") == "organization":
+            action = "review"
         confidence = item.get("confidence", "low")
         entries = []
         if action == "admit":
@@ -204,6 +219,10 @@ def validate_decisions(batch: list[dict], response: dict) -> list:
                                 for part in requested[key]["analyses"]
                             )
                         ))
+                        or (value.get("usage") == "geography" and lemma in lexical.PLANETS)
+                        or (lemma == "деньга" and requested[key].get("surface") in lexical.MONEY)
+                        or (entry_type == "word" and (lemma in lexical.SPELLINGS
+                            or (pos == "OTHER" and lemma in lexical.OPTIONS)))
                         or LATIN.search(lemma)
                         or pair not in allowed
                         or pair in entries
@@ -247,6 +266,11 @@ def apply_decisions(db, batch: list[dict], response: dict, model: str) -> dict:
                 "exclude": "excluded",
                 "review": "needs_review",
             }[action]
+            if status == "admitted" and any(repair.suppressed(db,lemma,pos) for lemma,pos,_ in entries):
+                # Retain the exclusion and show the conflicting new passage to the editor.
+                status="needs_review"
+                reason="Previously removed identity. "+reason
+                entries=[]
             db.execute(
                 """UPDATE reviews SET status=?,entries_json=?,reason=?,model=?,
                 updated_at=CURRENT_TIMESTAMP WHERE id=?""",
@@ -271,7 +295,9 @@ def apply_decisions(db, batch: list[dict], response: dict, model: str) -> dict:
                     lexeme_id = db.execute(
                         "SELECT id FROM lexemes WHERE lemma=? AND pos=?", (lemma, pos)
                     ).fetchone()[0]
-                    if inserted.rowcount and (review_id, lemma, pos) in places:
+                    if (inserted.rowcount and (review_id, lemma, pos) in places
+                        and lemma not in lexical.MIXED and len(entries) == 1
+                        and not any(d.get("mixed") for d in response["results"] if d["id"] == review_id)):
                         from lexicon_core import book_refs
                         if book_refs.has_table(db, "lexeme_names"):
                             db.execute("INSERT INTO lexeme_names VALUES(?,?,?,?,?,?,?)",

@@ -134,6 +134,14 @@ case "$command" in
     compose run --rm --no-deps -d --name "ruslex-ai-$name" worker python -m processing.cli "$@"
     echo "AI job running. Logs survive container removal: ./process.sh logs (list runs), then ./process.sh logs WORKSPACE --follow"
     ;;
+  identity-cleanup)
+    case "${1:-}" in
+      plan) service=rehearsal ;;
+      apply|clear) service=promoter ;;
+      *) echo "Use ./process.sh identity-cleanup {plan|apply|clear} NAME" >&2; exit 2 ;;
+    esac
+    compose run --rm --no-deps "$service" python -m processing.cli "$command" "$@"
+    ;;
   book-reference-review|context-meanings|identity-audit)
     case "${1:-}" in
       run) ensure_state; service=worker ;;

@@ -342,6 +342,21 @@ def find_or_add_word(db, lemma: str, pos: str, missing_words: set[str]):
     lemma = russian_text.checked(
         russian_text.plain(lemma.strip()), lexical=True
     ).lower()
+    from lexicon_core import lexical
+    morph = None
+    from .lexical_pos import is_infinitive_shape
+    if lemma.endswith("ъ") or pos in ("INFN", "VERB"):
+        try:
+            morph = russian_text.analyzer()
+        except ImportError:
+            pass
+    lemma = lexical.spelling(lemma, morph)
+    pos = {"INFN": "VERB", "PRON": "NPRO"}.get(pos, pos)
+    if pos == "VERB" and morph and not is_infinitive_shape(lemma):
+        readings = {p.normal_form for p in morph.parse(lemma)
+                    if p.is_known and p.tag.POS in ("VERB", "INFN")}
+        if len(readings) == 1:
+            lemma = readings.pop()
     existing = db.execute(
         """SELECT id FROM lexemes WHERE lemma=? AND pos=?
                              AND entry_type IN ('word','abbreviation')""",
@@ -349,12 +364,9 @@ def find_or_add_word(db, lemma: str, pos: str, missing_words: set[str]):
     ).fetchone()
     if existing:
         return existing[0]
-    options = db.execute(
-        "SELECT id FROM lexemes WHERE lemma=? AND entry_type IN ('word','abbreviation')",
-        (lemma,),
-    ).fetchall()
-    if len(options) == 1:
-        return options[0][0]
+    # A lone homograph may be a different word. Never recreate a human deletion.
+    if repair.suppressed(db, lemma, pos):
+        return None
     cursor = db.execute(
         "INSERT INTO lexemes(lemma,pos,entry_type,human_status) VALUES(?,?,'word','followup')",
         (lemma, pos),

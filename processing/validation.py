@@ -69,6 +69,12 @@ def validate_lexemes(response, requested):
             raise ValueError("Aspect on non-verb")
         if animacy is not None and pos != "NOUN":
             raise ValueError("Animacy on non-noun")
+        if "hold" in entry:
+            require_string(entry["hold"],"reason to hold",500)
+            if (entry.get("senses") != [] or entry.get("relations",[]) != []
+                    or aspect is not None or animacy is not None):
+                raise ValueError("Held identity cannot add linguistic data")
+            continue
         try:
             validate_senses(entry.get("senses"))
         except ValueError as exc:

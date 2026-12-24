@@ -27,7 +27,7 @@ TABLE_ORDER = (
     "surface_pages",
     "reviews",
     "lexemes",
-    "lexeme_names",
+    "lexeme_names", "lexical_links",
     "senses",
     "tags",
     "patterns",
@@ -50,7 +50,7 @@ TABLE_ORDER = (
 )
 
 # The existing app controls these settings, so AI imports cannot add them.
-NO_NEW_ROWS = {"settings", "external_links"}
+NO_NEW_ROWS = {"settings", "external_links", "lexical_links"}
 
 
 def _integrity(db):
@@ -69,7 +69,7 @@ def _schema(db) -> dict:
         ).fetchone()
         if found is None:
             if name in {
-                "lexeme_names",
+                "lexeme_names", "lexical_links",
                 "lexeme_book_refs",
                 "lexeme_book_prior",
                 "lexeme_book_checks",
