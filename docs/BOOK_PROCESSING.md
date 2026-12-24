@@ -521,3 +521,18 @@ it is not the live dictionary. See [OPENRUSSIAN.md](OPENRUSSIAN.md).
 Audit CSV rows are suggestions; this stage **does not** alter Ruslex lemmas,
 forms, senses, or stress. Pronunciation storage is handled by a separate versioned migration and
 source-backed backfill. See [PRONUNCIATION.md](PRONUNCIATION.md).
+
+## Compare textbook vocabulary in Dictionary
+
+Open **Filters: book, page, tags, grammar** and set each book to **Include**,
+**Exclude**, or **Ignore**. To find entries in Book 2 that Ruslex has not
+recorded in Book 1, include Book 2 and exclude Book 1. Choose **At least one**,
+**All**, or **Exactly one** when including several books. Every excluded book
+removes any entry recorded in that book. With no included books, the
+comparison starts from the whole dictionary.
+
+Membership uses saved textbook occurrences. If you restrict the page range
+while including several books, select which included book the range applies
+to. Book membership and exclusions still use the full books. Other dictionary
+filters and the unique entry count apply to the same results, and the URL
+preserves your selections.

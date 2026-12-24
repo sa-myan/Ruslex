@@ -7,6 +7,8 @@ and result ordering intentionally remain compatible with the v3 fixtures.
 from collections import defaultdict
 import re
 
+from django.db.models.expressions import RawSQL
+
 from .catalog import PARTS_OF_SPEECH, STATUSES
 from .models import Lexeme, Sense
 from .pronunciation import pronunciations_for, display_lemma
@@ -23,7 +25,6 @@ from .query_helpers import (
 from .search_rank import english_quality, folded, score
 
 PAGE_FILTERS = (
-    "book_id",
     "pdf_page",
     "printed_page",
     "pdf_page_min",
@@ -180,45 +181,87 @@ def _word_ids_with_tags(tag_ids: set[int]) -> set[int]:
     return {row["lexeme_id"] for row in rows}
 
 
-def _word_ids_for_pages(params) -> set[int] | None:
-    """Apply an allowlisted set of page filters; never use raw keys as SQL."""
-    supplied = {key: params.get(key) for key in PAGE_FILTERS if params.get(key)}
-    if not supplied:
-        return None
+def _source_number(raw, label):
+    try:
+        number = int(raw)
+        if not 0 < number < 2**63:
+            raise ValueError
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid {label}") from exc
+    return number
+
+
+# Apply the same occurrence source for membership and page evidence.
+OCCURRENCE_SELECT = (
+    "SELECT lp.lexeme_id FROM lexeme_pages lp JOIN pages p ON p.id=lp.page_id"
+)
+
+
+def _book_matches(books, count=None):
+    sql = OCCURRENCE_SELECT + f" WHERE p.book_id IN ({_sql_placeholders(len(books))})"
+    args = sorted(books)
+    if count is not None:
+        sql += " GROUP BY lp.lexeme_id HAVING COUNT(DISTINCT p.book_id) = %s"
+        args.append(count)
+    return RawSQL(sql, args)
+
+
+def _filter_sources(queryset, params):
+    """Combine whole-book membership with an optional additional page requirement."""
+    included = {_source_number(raw, "included book ID") for raw in params.getlist("include_book_id")}
+    excluded = {_source_number(raw, "excluded book ID") for raw in params.getlist("exclude_book_id")}
+    if params.get("book_id"):
+        legacy_book = _source_number(params["book_id"], "book ID")
+        if included and included != {legacy_book}:
+            raise ValueError("Use either book_id or included book IDs")
+        included.add(legacy_book)
+    if included & excluded:
+        raise ValueError("A book cannot be both included and excluded")
+
+    mode = params.get("book_match", "any")
+    if mode not in {"any", "all", "one"}:
+        raise ValueError("Invalid book matching mode")
+    if included:
+        count = {"any": None, "all": len(included), "one": 1}[mode]
+        queryset = queryset.filter(id__in=_book_matches(included, count))
+    if excluded:
+        queryset = queryset.exclude(id__in=_book_matches(excluded))
+
+    pages = {
+        key: _source_number(params[key], "source page")
+        for key in PAGE_FILTERS if params.get(key)
+    }
+    if not pages:
+        return queryset
+
+    page_book = params.get("page_book_id")
+    if page_book:
+        page_book = _source_number(page_book, "page range book ID")
+        if (included and page_book not in included) or page_book in excluded:
+            raise ValueError("Choose an included book for the page range")
+    elif len(included) > 1:
+        raise ValueError("Choose a book for the page range")
+    else:
+        page_book = next(iter(included), None)
 
     conditions = []
     arguments = []
-    for key, raw in supplied.items():
-        try:
-            number = int(raw)
-            if number < 1:
-                raise ValueError
-        except (ValueError, TypeError) as exc:
-            raise ValueError("Invalid source page") from exc
-
-        column = (
-            "p.book_id"
-            if key == "book_id"
-            else f"p.{key.replace('_min', '').replace('_max', '')}"
-        )
-        operator = (
-            ">=" if key.endswith("_min") else "<=" if key.endswith("_max") else "="
-        )
-        conditions.append(f"{column}{operator}%s")
+    if page_book:
+        conditions.append("p.book_id=%s")
+        arguments.append(page_book)
+    for key, number in pages.items():
+        # Only keys from PAGE_FILTERS enter the query.
+        column = key.removesuffix("_min").removesuffix("_max")
+        operator = ">=" if key.endswith("_min") else "<=" if key.endswith("_max") else "="
+        conditions.append(f"p.{column}{operator}%s")
         arguments.append(number)
 
-    for prefix in ("pdf_page", "printed_page"):
-        minimum, maximum = f"{prefix}_min", f"{prefix}_max"
-        if minimum in supplied and maximum in supplied:
-            if int(supplied[minimum]) > int(supplied[maximum]):
-                raise ValueError("Page range start must not exceed its end")
+    for column in ("pdf_page", "printed_page"):
+        if pages.get(f"{column}_min", 1) > pages.get(f"{column}_max", 2**63):
+            raise ValueError("Page range start must not exceed its end")
 
-    rows = legacy_rows(
-        "SELECT DISTINCT lp.lexeme_id FROM lexeme_pages lp "
-        "JOIN pages p ON p.id=lp.page_id WHERE " + " AND ".join(conditions),
-        arguments,
-    )
-    return {row["lexeme_id"] for row in rows}
+    sql = OCCURRENCE_SELECT + " WHERE " + " AND ".join(conditions)
+    return queryset.filter(id__in=RawSQL(sql, arguments))
 
 
 def _rank_words(words: list, query: str, english: bool) -> list:
@@ -250,18 +293,12 @@ def search(params, *, allow_review: bool = False) -> dict:
         raise ValueError("Search text is too long")
 
     page, size = _search_paging(params)
-    words = list(_search_queryset(params, allow_review))
-    allowed_ids = {entry.id for entry in words}
+    words = list(_filter_sources(_search_queryset(params, allow_review), params))
 
     tag_ids = _selected_tag_ids(params)
     if tag_ids:
-        allowed_ids.intersection_update(_word_ids_with_tags(tag_ids))
-
-    page_ids = _word_ids_for_pages(params)
-    if page_ids is not None:
-        allowed_ids.intersection_update(page_ids)
-
-    words = [entry for entry in words if entry.id in allowed_ids]
+        allowed_ids = _word_ids_with_tags(tag_ids)
+        words = [entry for entry in words if entry.id in allowed_ids]
     english = bool(re.search("[a-z]", query)) and not bool(re.search("[а-я]", query))
     if query:
         words = _rank_words(words, query, english)

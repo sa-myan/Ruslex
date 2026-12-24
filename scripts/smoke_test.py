@@ -512,6 +512,102 @@ def check_paronym_review(anonymous, reviewer, editor, connections) -> None:
             cur.execute("DELETE FROM lexemes WHERE id IN (%s,%s)", [a, b])
 
 
+def check_book_filters(anonymous, connections) -> None:
+    from django.db import transaction
+
+    with transaction.atomic(using="lexicon"):
+        with connections["lexicon"].cursor() as cur:
+            def insert(sql, args):
+                cur.execute(sql, args)
+                return cur.lastrowid
+
+            books = [
+                insert("INSERT INTO books(title,edition) VALUES(%s,'Test edition')",
+                       [f"Book filter smoke test {letter}"])
+                for letter in ("A", "B", "C")
+            ]
+            a, b, c = books
+            pages = {
+                (book_id, page): insert(
+                    """INSERT INTO pages(book_id,pdf_page,printed_page,markdown,source)
+                       VALUES(%s,%s,%s,'Synthetic book filter fixture.','smoke')""",
+                    [book_id, page, page - 2],
+                )
+                for book_id, page in ((a, 10), (b, 10), (b, 20), (c, 10))
+            }
+
+            def entry(suffix, references=(), *, pos="NOUN", kind="word"):
+                lemma = "тесткнижногофильтра" + suffix
+                item = insert(
+                    "INSERT INTO lexemes(lemma,pos,entry_type,human_status) VALUES(%s,%s,%s,'kept')",
+                    [lemma, pos, kind],
+                )
+                cur.executemany(
+                    """INSERT INTO lexeme_pages(lexeme_id,page_id,surface,context,count)
+                       VALUES(%s,%s,%s,'Synthetic book filter fixture.',1)""",
+                    [(item, pages[reference], lemma) for reference in references],
+                )
+                return item
+
+            only_a = entry("а", [(a, 10)])
+            only_b = entry("б", [(b, 10), (b, 20)], pos="VERB")
+            ab = entry("общая", [(a, 10), (b, 20)])
+            bc = entry("бв", [(b, 10), (c, 10)])
+            only_c = entry("в", [(c, 10)])
+            unlinked = entry("безкниги")
+            entry("выражение", [(b, 10)], kind="expression")
+
+        def search(**filters):
+            response = anonymous.get(
+                "/api/lexemes",
+                {"q": "тесткнижногофильтра", "entry_type": "word", **filters},
+            )
+            if response.status_code != 200:
+                raise AssertionError(response.content.decode())
+            return response.json()
+
+        def check_matches(message, expected, **filters):
+            data = search(**filters)
+            check(data["total"] == len(expected) and {row["id"] for row in data["items"]} == expected,
+                  message)
+
+        check_matches("Book subtraction uses whole-book occurrences", {only_b, bc},
+                      include_book_id=b, exclude_book_id=a)
+        check_matches("Book union includes each entry once", {only_a, only_b, ab, bc},
+                      include_book_id=[a, b])
+        check_matches("Book intersection uses distinct books", {ab},
+                      include_book_id=[a, b, b], book_match="all")
+        check_matches("Exactly one means one selected book, even with three selected",
+                      {only_a, only_b, only_c}, include_book_id=books, book_match="one")
+        check_matches("Exclusion alone includes entries without a source", {only_c, unlinked},
+                      exclude_book_id=[a, b])
+        check_matches("Book scope combines with the part-of-speech filter", {only_b},
+                      include_book_id=b, exclude_book_id=a, pos="VERB")
+        check_matches("Legacy single-book URLs still scope the page query", {only_b, ab},
+                      book_id=b, pdf_page=20)
+        check_matches("A range scopes only the chosen book after testing whole-book membership",
+                      {ab}, include_book_id=[a, b], book_match="all", page_book_id=b,
+                      printed_page_min=18, printed_page_max=18)
+        check_matches("An exclusion applies even outside the selected page range",
+                      {only_b}, include_book_id=b, exclude_book_id=a, pdf_page=20)
+        first = search(include_book_id=b, exclude_book_id=a, page_size=1)
+        second = search(include_book_id=b, exclude_book_id=a, page_size=1, page=2)
+        check(first["total"] == second["total"] == 2 and
+              {first["items"][0]["id"], second["items"][0]["id"]} == {only_b, bc},
+              "Book filtering precedes counting and pagination")
+
+        for filters in (
+            {"include_book_id": [a, b], "pdf_page": 10},
+            {"include_book_id": [a, b], "page_book_id": c, "pdf_page": 10},
+            {"include_book_id": b, "exclude_book_id": b},
+            {"include_book_id": 2**63},
+            {"book_match": "invalid"},
+        ):
+            check(anonymous.get("/api/lexemes", filters).status_code == 400,
+                  f"Invalid or ambiguous book filters return 400 ({', '.join(filters)})")
+        transaction.set_rollback(True, using="lexicon")
+
+
 def check_public_search(anonymous, queries, connections) -> None:
     from django.http import QueryDict
 
@@ -1926,6 +2022,7 @@ def main() -> None:
         anonymous = Client(enforce_csrf_checks=True)
         check(anonymous.get("/api/auth/me").status_code == 200, "Auth handshake")
         check_public_search(anonymous, queries, connections)
+        check_book_filters(anonymous, connections)
         check_word_forms(anonymous, connections)
 
         reviewer_user = User.objects.create_user(

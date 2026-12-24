@@ -11,17 +11,41 @@
   const statuses = ['visible', 'all', 'unreviewed', 'kept', 'followup'];
   const initial = new URLSearchParams(window.location.search);
   const tagCategories = ['grammatical', 'semantic', 'usage'];
+  const bookModes = {
+    any: 'At least one',
+    all: 'All',
+    one: 'Exactly one',
+  };
+  type BookMatch = keyof typeof bookModes;
+  const initialBookIds = [...new Set(initial.getAll('include_book_id'))];
+  const legacyBookId = initial.get('book_id');
+  const initialBookMatch = initial.get('book_match');
 
-  let query = $state(new URLSearchParams(window.location.search).get('q') ?? '');
+  let query = $state(initial.get('q') ?? '');
   let status = $state(initial.get('status') ?? 'visible');
   let page = $state(Math.max(1, Number(initial.get('page')) || 1));
   let pos = $state(initial.get('pos') ?? '');
   let kind = $state(initial.get('entry_type') ?? '');
-  let bookId = $state(initial.get('book_id') ?? '');
-  let pageFrom = $state(initial.get('pdf_page_min') ?? initial.get('printed_page_min') ?? '');
-  let pageTo = $state(initial.get('pdf_page_max') ?? initial.get('printed_page_max') ?? '');
-  let pageKind = $state(
-    initial.has('printed_page_min') || initial.has('printed_page_max') ? 'printed' : 'pdf',
+  let includedBooks = $state(
+    initialBookIds.length ? initialBookIds : legacyBookId ? [legacyBookId] : [],
+  );
+  let excludedBooks = $state([...new Set(initial.getAll('exclude_book_id'))]);
+  let bookMatch = $state<BookMatch>(
+    initialBookMatch === 'all' || initialBookMatch === 'one' ? initialBookMatch : 'any',
+  );
+  let pageBookId = $state(initial.get('page_book_id') ?? '');
+  const initialPageKind =
+    initial.has('printed_page') ||
+    initial.has('printed_page_min') ||
+    initial.has('printed_page_max')
+      ? 'printed'
+      : 'pdf';
+  let pageKind = $state(initialPageKind);
+  let pageFrom = $state(
+    initial.get(`${initialPageKind}_page_min`) ?? initial.get(`${initialPageKind}_page`) ?? '',
+  );
+  let pageTo = $state(
+    initial.get(`${initialPageKind}_page_max`) ?? initial.get(`${initialPageKind}_page`) ?? '',
   );
   let selectedTags = $state<number[]>(
     initial
@@ -36,7 +60,16 @@
   let results = $state<Page<Summary> | null>(null);
   let busy = $state(false);
   let error = $state('');
-  let advanced = $state(initial.size > 1);
+  let advanced = $state(
+    [...initial.keys()].some((key) => !['q', 'status', 'page', 'page_size'].includes(key)),
+  );
+  const pageRangeActive = $derived(!!(pageFrom || pageTo));
+  const pageRangeNeedsBook = $derived(
+    pageRangeActive && includedBooks.length > 1 && !includedBooks.includes(pageBookId),
+  );
+  const bookLabels = $derived(new Map(books.map((book) => [String(book.id), bookLabel(book)])));
+  const includedLabels = $derived(includedBooks.map((id) => bookLabels.get(id) ?? `Book #${id}`));
+  const excludedLabels = $derived(excludedBooks.map((id) => bookLabels.get(id) ?? `Book #${id}`));
 
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   let controller: AbortController | undefined;
@@ -72,6 +105,27 @@
     debounceTimer = setTimeout(() => void load(), 250);
   }
 
+  function bookLabel(book: Book): string {
+    return [book.title, book.edition].filter(Boolean).join(' · ');
+  }
+
+  function setBook(id: string, choice: string): void {
+    includedBooks = includedBooks.filter((book) => book !== id);
+    excludedBooks = excludedBooks.filter((book) => book !== id);
+    if (choice === 'include') includedBooks = [...includedBooks, id];
+    if (choice === 'exclude') excludedBooks = [...excludedBooks, id];
+    if (!includedBooks.includes(pageBookId)) pageBookId = '';
+    schedule();
+  }
+
+  function clearBooks(): void {
+    includedBooks = [];
+    excludedBooks = [];
+    bookMatch = 'any';
+    pageBookId = '';
+    schedule();
+  }
+
   function searchParameters(): URLSearchParams {
     const params = new URLSearchParams({
       q: query,
@@ -82,7 +136,10 @@
 
     if (pos) params.set('pos', pos);
     if (kind) params.set('entry_type', kind);
-    if (bookId) params.set('book_id', bookId);
+    for (const id of includedBooks) params.append('include_book_id', id);
+    for (const id of excludedBooks) params.append('exclude_book_id', id);
+    if (includedBooks.length > 1 && bookMatch !== 'any') params.set('book_match', bookMatch);
+    if (pageRangeActive && pageBookId) params.set('page_book_id', pageBookId);
     if (pageFrom) params.set(`${pageKind}_page_min`, pageFrom);
     if (pageTo) params.set(`${pageKind}_page_max`, pageTo);
     for (const tagId of selectedTags) params.append('tag_id', String(tagId));
@@ -98,6 +155,10 @@
     busy = true;
     error = '';
 
+    if (pageRangeNeedsBook) {
+      busy = false;
+      return;
+    }
     if (pageFrom && pageTo && Number(pageFrom) > Number(pageTo)) {
       error = 'First page must not be greater than the last';
       busy = false;
@@ -193,15 +254,49 @@
     {advanced ? '▾' : '▸'} Filters: book, page, tags, grammar
   </button>
   {#if advanced}
+    <fieldset aria-labelledby="book-filter-label" class="min-w-0 border-t border-base-300 pt-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <h3 id="book-filter-label" class="text-sm font-semibold">Books</h3>
+        {#if includedBooks.length || excludedBooks.length}
+          <button type="button" class="btn btn-ghost btn-xs" onclick={clearBooks}
+            >Clear books</button
+          >
+        {/if}
+      </div>
+      <div class="max-h-64 overflow-y-auto">
+        {#each books as book (book.id)}
+          {@const id = String(book.id)}
+          <label class="flex items-center justify-between gap-3 border-b border-base-300/60 py-2">
+            <span class="min-w-0 text-sm break-words">{bookLabel(book)}</span>
+            <select
+              class="select select-sm w-28 shrink-0"
+              aria-label={bookLabel(book)}
+              value={includedBooks.includes(id)
+                ? 'include'
+                : excludedBooks.includes(id)
+                  ? 'exclude'
+                  : 'ignore'}
+              onchange={(event) => setBook(id, event.currentTarget.value)}
+            >
+              <option value="ignore">Ignore</option>
+              <option value="include">Include</option>
+              <option value="exclude">Exclude</option>
+            </select>
+          </label>
+        {/each}
+      </div>
+      {#if includedBooks.length > 1}
+        <label class="field mt-3">
+          <span>Match included books</span>
+          <select bind:value={bookMatch} onchange={schedule}>
+            {#each Object.entries(bookModes) as [value, label] (value)}
+              <option {value}>{label}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
+    </fieldset>
     <div class="grid md:grid-cols-2 gap-4 pt-3 border-t border-base-300">
-      <label class="field">
-        <span>Book</span>
-        <select class="select select-bordered" bind:value={bookId} onchange={schedule}>
-          <option value="">Any book</option>
-          {#each books as book}<option value={String(book.id)}>{book.title} {book.edition}</option
-            >{/each}
-        </select>
-      </label>
       <label class="field">
         <span>Part of speech</span>
         <select bind:value={pos} onchange={schedule}>
@@ -227,6 +322,17 @@
           <option value="printed">Printed page</option>
         </select>
       </label>
+      {#if includedBooks.length > 1}
+        <label class="field">
+          <span>Page range book</span>
+          <select bind:value={pageBookId} onchange={schedule} aria-invalid={pageRangeNeedsBook}>
+            <option value="">Choose a book</option>
+            {#each includedBooks as id (id)}
+              <option value={id}>{bookLabels.get(id) ?? `Book #${id}`}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
       <label class="field">
         <span>From page</span>
         <input type="text" inputmode="numeric" bind:value={pageFrom} oninput={schedule} />
@@ -236,6 +342,10 @@
         <input type="text" inputmode="numeric" bind:value={pageTo} oninput={schedule} />
       </label>
     </div>
+
+    {#if pageRangeNeedsBook}
+      <p class="text-sm text-error" role="status">Choose a book for the page range.</p>
+    {/if}
 
     {#each tagCategories as category}
       <div class="pt-3 border-t border-base-300">
@@ -262,6 +372,19 @@
     {busy ? 'Searching…' : query ? 'Relevance order' : 'Original entry order'}
   </span>
 </div>
+
+{#if includedLabels.length || excludedLabels.length}
+  <p class="text-sm opacity-75 mb-3">
+    {#if includedLabels.length === 1}
+      In {includedLabels[0]}.
+    {:else if includedLabels.length > 1}
+      In {bookModes[bookMatch].toLowerCase()} of {includedLabels.join(', ')}.
+    {/if}
+    {#if excludedLabels.length}
+      Excluding entries found in {excludedLabels.join(' or ')}.
+    {/if}
+  </p>
+{/if}
 
 {#if error}
   <div class="alert alert-error mb-4" role="alert">

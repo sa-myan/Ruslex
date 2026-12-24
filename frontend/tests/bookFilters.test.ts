@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { mount, unmount } from 'svelte';
+import Search from '../src/pages/Search.svelte';
+import { request } from '../src/lib/http';
+
+vi.mock('../src/lib/http', () => ({ request: vi.fn() }));
+vi.mock('../src/lib/navigation', () => ({
+  isPlainClick: vi.fn(),
+  navigate: vi.fn(),
+  rememberPosition: vi.fn(),
+  restorePosition: vi.fn(),
+}));
+
+let component: ReturnType<typeof mount>;
+
+beforeEach(() => {
+  document.body.innerHTML = '';
+  history.replaceState({}, '', '/');
+  vi.mocked(request).mockImplementation(async (path) => {
+    if (path === '/api/books') {
+      return [
+        { id: 1, title: 'Book 1', edition: '' },
+        { id: 2, title: 'Book 2', edition: 'Second edition' },
+        { id: 3, title: 'Book 3', edition: '' },
+      ];
+    }
+    if (path === '/api/tags') return [];
+    if (path === '/api/meta') return { parts_of_speech: [] };
+    return { items: [], total: 0, pages: 1 };
+  });
+});
+
+afterEach(async () => {
+  await unmount(component);
+  vi.mocked(request).mockReset();
+});
+
+function field(label: string) {
+  const node = [...document.querySelectorAll('select, input')].find(
+    (element) =>
+      element.getAttribute('aria-label') === label ||
+      element.closest('label')?.querySelector('span')?.textContent?.trim() === label,
+  );
+  expect(node).toBeDefined();
+  return node as HTMLSelectElement | HTMLInputElement;
+}
+
+function change(label: string, value: string, event = 'change') {
+  const node = field(label);
+  node.value = value;
+  node.dispatchEvent(new Event(event, { bubbles: true }));
+}
+
+function waitForBookFilter(expected: Record<string, string[]>) {
+  return vi.waitFor(() => {
+    const params = new URLSearchParams(window.location.search);
+    for (const [key, values] of Object.entries(expected))
+      expect(params.getAll(key)).toEqual(values);
+  });
+}
+
+it('restores legacy links and can subtract one book with the existing page range', async () => {
+  history.replaceState({}, '', '/?book_id=2&pdf_page=10&page=2');
+  component = mount(Search, { target: document.body });
+  await waitForBookFilter({ include_book_id: ['2'], pdf_page_min: ['10'], pdf_page_max: ['10'] });
+  await vi.waitFor(() => expect(field('Book 2 · Second edition').value).toBe('include'));
+  change('Book 1', 'exclude');
+  await waitForBookFilter({ include_book_id: ['2'], exclude_book_id: ['1'], page: ['1'] });
+  expect(document.body.textContent).toContain('Excluding entries found in Book 1');
+});
+
+it('waits for a page range book when matching multiple books', async () => {
+  history.replaceState({}, '', '/?include_book_id=2&include_book_id=3&book_match=one');
+  component = mount(Search, { target: document.body });
+  await waitForBookFilter({ include_book_id: ['2', '3'], book_match: ['one'] });
+  await vi.waitFor(() => expect(field('Match included books').value).toBe('one'));
+  const searches = () =>
+    vi.mocked(request).mock.calls.filter(([path]) => path.startsWith('/api/lexemes?')).length;
+  const before = searches();
+  change('From page', '20', 'input');
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain('Choose a book for the page range.'),
+  );
+  expect(searches()).toBe(before);
+  change('Page range book', '3');
+  await waitForBookFilter({ page_book_id: ['3'], book_match: ['one'], pdf_page_min: ['20'] });
+});
