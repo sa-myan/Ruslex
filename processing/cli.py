@@ -173,6 +173,15 @@ def main(argv=None):
     finish_refs.add_argument("--confirm", action="store_true", required=True)
     refs.add_argument("--scan", action="store_true",
                       help="Find explicit bilingual glossary references in saved OCR")
+    meanings = commands.add_parser("context-meanings", help="Recover missing English meanings from textbook passages")
+    meanings.add_argument("action", choices=("plan","status","run","apply"))
+    add_workspace(meanings)
+    meanings.add_argument("--model", help="Exact OpenCode Astra model for run")
+    meanings.add_argument("--workers", type=int, choices=(1,2,3), default=1)
+    meanings.add_argument("--max-items", type=int)
+    meanings.add_argument("--entry-id", type=int, action="append", default=[])
+    meanings.add_argument("--details", action="store_true", help="Show private passages on plan or status")
+    meanings.add_argument("--confirm", action="store_true")
     ref_review = commands.add_parser("book-reference-review", help="Review only unresolved book membership")
     ref_review.add_argument("action", choices=("run","plan","status","apply"))
     ref_review.add_argument("name")
@@ -776,6 +785,14 @@ def main(argv=None):
                 from .book_references import recover
 
                 result = recover(LIVE_DB, WORK_ROOT, BACKUP_ROOT, confirmed=args.confirm)
+        elif args.command == "context-meanings":
+            from . import context_meanings
+            result = context_meanings.execute(
+                LIVE_DB, workspace_dir(args.name) / "context-meanings", BACKUP_ROOT,
+                action=args.action, model=args.model, workers=args.workers,
+                max_items=args.max_items, entry_ids=args.entry_id, details=args.details,
+                confirmed=args.confirm,
+            )
         elif args.command == "book-reference-review":
             from . import book_membership
             work = workspace_dir(args.name) / "book-membership"

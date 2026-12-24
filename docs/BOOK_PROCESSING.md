@@ -742,3 +742,75 @@ entries with no hits at the last saved full scan. Adding pages invalidates
 the no-hit label until the next full scan. With excluded books selected,
 you can also exclude pending and deferred matches in those books. This option
 only covers staged candidates, so it cannot certify that a word is absent.
+
+## Recover senses from textbook context
+
+Use this after promotion to investigate **unreviewed** or **followup** entries
+with import or derived provenance, no confirmed book, and zero sense records.
+Older vocabulary scans selected kept entries and IDs from the new-word
+snapshot. Expression components and participles can be created later.
+An empty entry can therefore be a component, a genuine gap, or a misidentified
+word. The reference stage of a new book finish reports its missing-meaning
+count. The optional recovery pass below searches the full corpus and requires
+no repeat import, promotion, or quality audit.
+
+~~~sh
+./process.sh context-meanings plan gaps_v1
+./process.sh context-meanings plan gaps_v1 --entry-id 1505 --details
+./process.sh models openai | grep -i astra
+~~~
+
+The offline plan includes proposals, quotes, page numbers, and separate
+counts of senses and references. Use repeated `--entry-id` flags to limit
+any command. `--details` on plan or status also shows private OCR windows
+and excluded counts. Keep this output private.
+
+The scanner looks for headwords and inflections in all saved pages. It
+prefers different pages and structured material, retaining up to 12 passages
+per entry. An explicit, uncontested bilingual infinitive row such as
+`бежать – to run` can supply the translation directly. AI is optional.
+If `remaining_ai_entries` is positive, use the exact OpenCode Astra model ID
+from the list above for contextual disambiguation.
+
+~~~sh
+read -r -p 'Enter the full Astra model ID from OpenCode > ' ASTRA
+./process.sh context-meanings run gaps_v1 --model "$ASTRA" --max-items 5
+./process.sh context-meanings plan gaps_v1
+./process.sh context-meanings run gaps_v1 --model "$ASTRA" --workers 2
+./process.sh context-meanings plan gaps_v1
+~~~
+
+Run uses the read-only worker and disables provider fallback. Each new
+item is one entry, with one retry for an invalid answer. A limit applies to
+new AI items only. The same name and model reuse unchanged checkpoints,
+including abstentions. A different model requires another audit name.
+The command also supports `background` and `status`. The audit stores
+private results under `/work/NAME/context-meanings/`.
+
+Check the proposed English glosses against the quoted Russian. Each accepted
+sense requires high confidence and an exact source quotation containing the
+matching form. Automated validation cannot guarantee semantic correctness.
+An entry can have up to three supported senses. A separate positive membership
+decision is required for publication. A historical AI objection about missing
+definitions or examples may permit a meaning alone. The same restriction
+applies to matches relying solely on imported or derived surfaces or е/ё
+substitution. Conflicting or protected passages, prior human decisions,
+and entries with existing or inactive senses are left alone. Unresolved
+items retain their existing vocabulary review status.
+
+With no promotion pending, apply the reviewed selection. Without entry IDs,
+apply includes **all** currently eligible glossary and saved proposals in
+this audit, even during a partial run.
+
+~~~sh
+# To accept selected entries only, append --entry-id for each chosen ID.
+./process.sh context-meanings apply gaps_v1 --confirm
+./process.sh context-meanings plan gaps_v1
+./process.sh book-reconcile
+~~~
+
+Apply rechecks current inputs and ignores obsolete checkpoints, creates a
+verified backup before changes, and inserts new senses with their origin in
+one transaction. It can add one membership witness per supported entry and
+book. It preserves review decisions, notes, existing examples and original
+OCR. It creates no new usage examples or relations. No AI runs during apply.

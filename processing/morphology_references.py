@@ -150,6 +150,7 @@ def _scan(
     morph=None,
     list_missing_meanings=False,
     proofs_only=False,
+    collect_context=None,
 ):
     confirmed = set(
         map(
@@ -300,6 +301,8 @@ def _scan(
                     continue
                 if quote not in passages:
                     passages.append(quote)
+            if collect_context and wid in needs_meaning and passages:
+                collect_context(item, page, origin, sorted(formats), passages)
             structure.update(sorted(formats))
             state = "review"
             if pair in accepted:
@@ -618,5 +621,9 @@ def finish(live, workspace, backups):
             )
         },
     }
+    gaps = result["lexical_enrichment"]
+    record["missing_meanings"] = gaps["entries_without_usable_meaning"]
+    if record["missing_meanings"]:
+        record["meaning_review"] = "Preview missing meanings with ./process.sh context-meanings plan gaps_v1"
     atomic_json(workspace / book_finish.REFERENCES, record)
     return record
