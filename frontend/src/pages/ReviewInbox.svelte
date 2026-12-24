@@ -11,6 +11,7 @@
   import RelationshipReview from './RelationshipReview.svelte';
   import FamilyReview from './FamilyReview.svelte';
   import OcrReview from './OcrReview.svelte';
+  import AIReview from './AIReview.svelte';
 
   type Category = {
     id: string;
@@ -55,7 +56,7 @@
 <svelte:head
   ><title
     >{selected
-      ? `${report?.categories.find((c) => c.id === selected)?.label ?? selected} · Review inbox | Ruslex`
+      ? `${report?.categories.find((c) => c.id === selected)?.label ?? (selected === 'ai' ? 'AI second pass' : selected)} · Review inbox | Ruslex`
       : 'Review inbox | Ruslex'}</title
   ></svelte:head
 >
@@ -72,11 +73,14 @@
   <div class="mb-5 flex gap-2 items-center">
     <button class="btn btn-outline btn-sm" onclick={back}>← Review inbox</button>
     <span class="text-sm opacity-60"
-      >{report?.categories.find((c) => c.id === selected)?.label ?? selected}</span
+      >{report?.categories.find((c) => c.id === selected)?.label ??
+        (selected === 'ai' ? 'AI second pass' : selected)}</span
     >
   </div>
   {#key selected}
-    {#if selected === 'ocr' && $editMode}
+    {#if selected === 'ai' && $editMode}
+      <AIReview />
+    {:else if selected === 'ocr' && $editMode}
       <OcrReview />
     {:else if selected === 'lexemes' && $reviewMode}
       <FastReview />
@@ -107,7 +111,13 @@
           <p class="text-3xl font-bold">{report.pending}</p>
           <p class="text-sm opacity-60">{report.deferred} deferred</p>
         </div>
-        <button class="btn btn-outline btn-sm" onclick={() => void refresh()}>Refresh</button>
+        <div class="flex flex-wrap gap-2">
+          {#if $editMode}
+            <button class="btn btn-outline btn-sm" onclick={() => open('ai')}>AI second pass</button
+            >
+          {/if}
+          <button class="btn btn-outline btn-sm" onclick={() => void refresh()}>Refresh</button>
+        </div>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {#each report.categories as category (category.id)}

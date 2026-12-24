@@ -6,7 +6,7 @@ from django.http import FileResponse, HttpResponse
 from django.conf import settings
 from accounts import api as accounts
 from dictionary import api as dictionary
-from dictionary import family_api
+from dictionary import exception_review_api, family_api
 
 
 def spa(request):
@@ -86,6 +86,7 @@ urlpatterns = [
     path("api/textbook-pages/<int:page_id>", dictionary.textbook_page),
     path("api/review/next", dictionary.next_review),
     path("api/review/inbox", dictionary.review_inbox),
+    path("api/review/ai/<slug:name>", exception_review_api.audit),
     path("api/ocr-review/next", dictionary.ocr_review_next),
     path("api/ocr-review/<int:review_id>/decision", dictionary.ocr_review_decide),
     path("api/relationship-review/next", dictionary.relationship_review_next),

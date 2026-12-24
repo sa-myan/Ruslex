@@ -80,6 +80,12 @@ def run(check, json_request, anonymous, reviewer, editor, connections):
             anonymous.get("/api/families?q=семействотест").json()["total"] == 1,
             "Families are searchable by member words",
         )
+        check(
+            anonymous.get("/api/families?q=семействотест&singletons=0").json()["total"] == 0
+            and anonymous.get("/api/families?q=семействотест&singletons=1").json()["total"] == 1
+            and anonymous.get(base).status_code == 200,
+            "The catalogue filter hides singleton families while direct links still work",
+        )
         change = {
             **membership,
             "branch": "семействотест",

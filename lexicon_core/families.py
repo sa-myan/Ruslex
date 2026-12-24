@@ -107,16 +107,16 @@ def memberships(db, wid):
     )
 
 
-def catalogue(db, query=""):
+def catalogue(db, query="", *, include_singletons=True):
     return repair.rows(
         db,
         """SELECT f.*,COUNT(m.id) member_count FROM word_families f
         JOIN family_members m ON m.family_id=f.id JOIN lexemes l ON l.id=m.lexeme_id
         WHERE l.human_status!='hidden'
-        GROUP BY f.id HAVING f.label LIKE ? OR f.description LIKE ?
-          OR EXISTS(SELECT 1 FROM family_members x JOIN lexemes w ON w.id=x.lexeme_id WHERE x.family_id=f.id AND w.human_status!='hidden' AND w.lemma LIKE ?)
+        GROUP BY f.id HAVING COUNT(m.id) >= ? AND (f.label LIKE ? OR f.description LIKE ?
+          OR EXISTS(SELECT 1 FROM family_members x JOIN lexemes w ON w.id=x.lexeme_id WHERE x.family_id=f.id AND w.human_status!='hidden' AND w.lemma LIKE ?))
         ORDER BY f.label,f.id""",
-        tuple("%" + query + "%" for _ in range(3)),
+        (1 if include_singletons else 2, *([f"%{query}%"] * 3)),
     )
 
 

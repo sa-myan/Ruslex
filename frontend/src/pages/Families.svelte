@@ -11,6 +11,9 @@
   const params = new URLSearchParams(location.search);
   let query = $state(params.get('q') ?? ''),
     page = $state(Number(params.get('page')) || 1),
+    includeSingletons = $state(
+      params.has('singletons') ? params.get('singletons') === '1' : Number(params.get('word')) > 0,
+    ),
     list = $state<Page<WordFamily> | null>(null),
     family = $state<FamilyDetail | null>(null);
   let view = $state<'branches' | 'parts'>('branches'),
@@ -61,7 +64,7 @@
         }
       } else {
         const next = await request<Page<WordFamily>>(
-          `/api/families?${new URLSearchParams({ q: query, page: String(page) })}`,
+          `/api/families?${new URLSearchParams({ q: query, page: String(page), singletons: includeSingletons ? '1' : '0' })}`,
           { signal: controller.signal },
         );
         if (current === version) {
@@ -69,6 +72,8 @@
           const state = new URLSearchParams({ q: query, page: String(page) });
           const wordId = selected?.id ?? Number(params.get('word'));
           if (wordId > 0) state.set('word', String(wordId));
+          if (includeSingletons || wordId > 0)
+            state.set('singletons', includeSingletons ? '1' : '0');
           history.replaceState({}, '', `/families?${state}`);
         }
       }
@@ -249,6 +254,19 @@
       placeholder="Family or member word…"
     /><button class="btn btn-primary" disabled={busy}>Search</button>
   </form>
+  <label class="flex items-center gap-2 text-sm mb-4">
+    <input
+      type="checkbox"
+      class="checkbox checkbox-sm"
+      checked={includeSingletons}
+      onchange={(event) => {
+        includeSingletons = event.currentTarget.checked;
+        page = 1;
+        void load();
+      }}
+    />
+    Show one-member families
+  </label>
   {#if $editMode}<div class="surface p-4 my-4">
       <p class="font-semibold mb-2">Add a word to an existing family</p>
       <EntryPicker {selected} onSelect={(w) => (selected = w)} />
@@ -263,7 +281,9 @@
     <article class="surface p-4 my-3">
       <a class="link link-primary russian font-semibold text-lg" href={`/families/${item.id}`}
         >{item.label}</a
-      ><span class="badge ml-2">{item.member_count} words</span>
+      ><span class="badge ml-2"
+        >{item.member_count} {item.member_count === 1 ? 'word' : 'words'}</span
+      >
       <p class="text-sm opacity-70 mt-1">{item.description}</p>
       {#if $editMode && selected}<details class="mt-3">
           <summary class="cursor-pointer text-sm">Add {selected.lemma} here</summary

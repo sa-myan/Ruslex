@@ -246,3 +246,23 @@ it('offers retry when the family catalogue cannot load', async () => {
   button('Retry').click();
   await vi.waitFor(() => expect(document.body.textContent).toContain('No matching word families'));
 });
+
+it('filters singleton families by default and can include them before paginating', async () => {
+  history.replaceState({}, '', '/families?page=2');
+  vi.mocked(request).mockResolvedValue({ items: [], page: 1, pages: 1, total: 0 });
+  component = mount(Families, { target: document.body });
+  flushSync();
+  await vi.waitFor(() =>
+    expect(request).toHaveBeenLastCalledWith(
+      '/api/families?q=&page=2&singletons=0',
+      expect.anything(),
+    ),
+  );
+  field('Show one-member families').click();
+  await vi.waitFor(() =>
+    expect(request).toHaveBeenLastCalledWith(
+      '/api/families?q=&page=1&singletons=1',
+      expect.anything(),
+    ),
+  );
+});

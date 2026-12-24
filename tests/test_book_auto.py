@@ -85,6 +85,45 @@ class BookAutoTests(unittest.TestCase):
         with sqlite3.connect(self.live) as db:
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
+    def test_media_permission_failure_reuses_saved_promotion(self):
+        from lexicon_core.repair import VERSION, migrate
+
+        with sqlite3.connect(self.live) as db:
+            migrate(db)
+        target = self.root / "resume_media"
+        retrospective(self.live, target, book="Existing Book")
+        source = self.root / "book.zip"
+        source.touch()
+        fixtures = {
+            "book-run-settings.json": {"book": "Existing Book"},
+            "book_completion.json": {
+                "book": "Existing Book", "expressions_scanned": True,
+                "relationships_completed": True, "constructions_completed": True,
+            },
+            "quality_completion.json": {"version": VERSION},
+            "book-import.json": {"book": "Existing Book", "ocr_source": str(source)},
+            "enrichment_review.json": {},
+        }
+        for name, value in fixtures.items():
+            (target / name).write_text(json.dumps(value), encoding="utf-8")
+        with patch("processing.book_pipeline.promote", return_value={"promoted": True}) as promote, patch(
+            "processing.source_media.attach",
+            side_effect=[PermissionError("/media/.stage-test"), {"assets": 1}],
+        ) as attach, patch("processing.constructions.initialize"), patch(
+            "processing.constructions.stage", return_value={}
+        ), patch("processing.book_aftercare.run", return_value={}):
+            with self.assertRaises(PermissionError):
+                finalize(self.live, target, self.root / "backups", confirmed=True, complete=True)
+            checkpoint = target / "promotion.json"
+            saved = checkpoint.read_bytes()
+            self.assertFalse((target / "book_media_completion.json").exists())
+            result = finalize(self.live, target, self.root / "backups", confirmed=True, complete=True)
+            self.assertTrue(result["promoted"])
+            self.assertEqual(checkpoint.read_bytes(), saved)
+            self.assertEqual(promote.call_count, 1)
+            self.assertEqual(attach.call_count, 2)
+            self.assertEqual(json.loads((target / "book_media_completion.json").read_text()), {"assets": 1})
+
     def test_status_distinguishes_extraction_aftercare_and_headword_ai(self):
         from processing.book_status import status
         target = self.root / "status_retro"

@@ -60,6 +60,21 @@ services:
       - "${DATA_ROOT}/backups:/backups"
       - "${DATA_ROOT}/source-media:/media"
 
+  media-init:
+    # Repair only the media directory itself. Existing files, databases, and
+    # credentials are outside the scope of this setup command.
+    <<: *processing
+    user: "0:0"
+    network_mode: none
+    cap_add: [CHOWN, FOWNER]
+    volumes:
+      - "${DATA_ROOT}/source-media:/media"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        chown "${PUID}:${PGID}" /media
+        chmod 0750 /media
+
   state-init:
     # Run only when private AI state needs initialization or repair.
     # Root can repair the processing directory and private AI state only.

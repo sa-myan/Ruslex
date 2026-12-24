@@ -23,7 +23,12 @@ def catalogue(request):
         page, size = paging(request)
         return respond(
             paginate(
-                families.catalogue(db(), request.GET.get("q", "")[:200]), page, size
+                families.catalogue(
+                    db(), request.GET.get("q", "")[:200],
+                    include_singletons=request.GET.get("singletons", "1") != "0",
+                ),
+                page,
+                size,
             )
         )
     denied = require(request, "edit")
@@ -177,46 +182,38 @@ def review_decide(request, review_id):
     action = changes.get("action")
     if action not in ("approve", "reject", "defer", "undo"):
         raise ValueError("Invalid family decision")
-    with transaction.atomic(using=LEXICON):
-        connection = db()
-        found = repair.rows(
-            connection, "SELECT * FROM family_review_items WHERE id=?", (review_id,)
+    return respond(decide(review_id, action, request.user.username, changes.get("proposal")))
+
+
+@transaction.atomic(using=LEXICON)
+def decide(review_id, action, actor, proposal=None):
+    connection = db()
+    found = repair.rows(
+        connection, "SELECT * FROM family_review_items WHERE id=?", (review_id,)
+    )
+    if not found:
+        raise LookupError("Family suggestion no longer exists")
+    item = found[0]
+    if action == "undo":
+        if item["status"] not in ("approved", "auto_applied", "rejected"):
+            raise ValueError("No final decision to undo")
+        families.undo_proposal(connection, item)
+        return {"status": "pending"}
+    if item["status"] not in ("pending", "deferred"):
+        raise ValueError("Undo the recorded decision before reviewing again")
+    created = []
+    if action == "approve":
+        if stale(connection, item):
+            raise ValueError("Word or family changed; rescan before approving")
+        original = json.loads(item["payload"])
+        proposal = original if proposal is None else proposal
+        created = families.apply_proposal(
+            connection, json.loads(item["source_snapshot"]), proposal, item["model"],
+            reviewed=True, origin="manual" if proposal != original else "ai",
         )
-        if not found:
-            raise LookupError("Family suggestion no longer exists")
-        item = found[0]
-        if action == "undo":
-            if item["status"] not in ("approved", "auto_applied", "rejected"):
-                raise ValueError("No final decision to undo")
-            families.undo_proposal(connection, item)
-            return respond({"status": "pending"})
-        if item["status"] not in ("pending", "deferred"):
-            raise ValueError("Undo the recorded decision before reviewing again")
-        created = []
-        if action == "approve":
-            if stale(connection, item):
-                raise ValueError("Word or family changed; rescan before approving")
-            original = json.loads(item["payload"])
-            proposal = changes.get("proposal", original)
-            created = families.apply_proposal(
-                connection,
-                json.loads(item["source_snapshot"]),
-                proposal,
-                item["model"],
-                reviewed=True,
-                origin="manual" if proposal != original else "ai",
-            )
-        status = {"approve": "approved", "reject": "rejected", "defer": "deferred"}[
-            action
-        ]
-        connection.execute(
-            "UPDATE family_review_items SET status=?,created_records=?,reviewer=?,reviewed_at=? WHERE id=?",
-            (
-                status,
-                json.dumps(created, ensure_ascii=False),
-                request.user.username,
-                repair.now(),
-                review_id,
-            ),
-        )
-        return respond({"status": status})
+    status = {"approve": "approved", "reject": "rejected", "defer": "deferred"}[action]
+    connection.execute(
+        "UPDATE family_review_items SET status=?,created_records=?,reviewer=?,reviewed_at=? WHERE id=?",
+        (status, json.dumps(created, ensure_ascii=False), actor, repair.now(), review_id),
+    )
+    return {"status": status}

@@ -769,6 +769,74 @@ def check_query_console(anonymous, reviewer, editor, connections) -> None:
     )
 
 
+def check_ai_second_pass(anonymous, reviewer, editor, connections):
+    from django.conf import settings
+    from lexicon_core import exception_review as second_pass
+
+    conn = connections["lexicon"]
+    rows = []
+    with conn.cursor() as cur:
+        cur.execute("INSERT INTO books(title,edition) VALUES('AI second-pass smoke fixture','')")
+        book_id = cur.lastrowid
+        cur.execute("""INSERT INTO pages(book_id,pdf_page,printed_page,markdown,source)
+                    VALUES(%s,1,1,'Тестовая страница для повторной проверки.','smoke')""", [book_id])
+        page_id = cur.lastrowid
+        for lemma in ("тестсовет", "тестизменение", "тестсомнение"):
+            cur.execute("INSERT INTO lexemes(lemma,pos) VALUES(%s,'NOUN')", [lemma])
+            word_id = cur.lastrowid
+            rows.append(word_id)
+            cur.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(%s,'test sense')", [word_id])
+            cur.execute(
+                "INSERT INTO lexeme_pages(lexeme_id,page_id,surface,context,count) VALUES(%s,%s,%s,%s,1)",
+                [word_id, page_id, lemma, "Тестовая строка со словом " + lemma],
+            )
+
+    conn.ensure_connection()
+    records = []
+    for word_id in rows:
+        record = second_pass.item(conn.connection, "lexemes", word_id)
+        vote = {
+            "id": word_id, "action": "abstain" if word_id == rows[-1] else "keep",
+            "choice": None, "confidence": "low" if word_id == rows[-1] else "high",
+            "reason": "Synthetic second opinion for this smoke test",
+        }
+        records.append({
+            **vote, "label": record["label"], "revision": record["revision"],
+            "model": "fixture/model", "eligible": second_pass.can_apply("lexemes", record, vote),
+        })
+    output = settings.DATA_DIR / "processing-status" / "ai-reviews" / "smoke.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps({
+        "name": "smoke", "version": second_pass.VERSION, "category": "lexemes",
+        "model": "fixture/model", "rows": records,
+    }), encoding="utf-8")
+    url = "/api/review/ai/smoke"
+    check(anonymous.get(url).status_code == reviewer.get(url).status_code == 403,
+          "Only Editors can open AI review reports")
+    report = editor.get(url).json()
+    check([row["eligible"] for row in report["rows"]] == [True, True, False],
+          "AI abstention remains in the human queue")
+    with conn.cursor() as cur:
+        cur.execute("UPDATE senses SET meaning='human correction' WHERE lexeme_id=%s", [rows[1]])
+    revision = report["revision"]
+    response = json_request(editor, "post", url, {"ids": [rows[-1]], "revision": revision})
+    check(response.status_code == 400, "An abstention cannot be batch applied")
+    response = json_request(editor, "post", url, {"ids": rows[:2], "revision": revision})
+    result = response.json()
+    check(response.status_code == 200 and result["applied"] == rows[:1]
+          and [value["id"] for value in result["skipped"]] == rows[1:2],
+          "AI bulk approval saves current evidence and skips a human edit")
+    with conn.cursor() as cur:
+        for word_id, expected in zip(rows, ("kept", "unreviewed", "unreviewed")):
+            cur.execute("SELECT human_status FROM lexemes WHERE id=%s", [word_id])
+            check(cur.fetchone()[0] == expected, "AI apply preserves unresolved items")
+            cur.execute("DELETE FROM lexeme_pages WHERE lexeme_id=%s", [word_id])
+            cur.execute("DELETE FROM senses WHERE lexeme_id=%s", [word_id])
+            cur.execute("DELETE FROM lexemes WHERE id=%s", [word_id])
+        cur.execute("DELETE FROM pages WHERE id=%s", [page_id])
+        cur.execute("DELETE FROM books WHERE id=%s", [book_id])
+
+
 def check_permissions(anonymous, reviewer, editor) -> None:
     check(
         json_request(anonymous, "patch", "/api/lexemes/1", {"notes": "bad"}).status_code
@@ -1880,6 +1948,7 @@ def main() -> None:
         from family_smoke import run as check_family_api
 
         check_family_api(check, json_request, anonymous, reviewer, editor, connections)
+        check_ai_second_pass(anonymous, reviewer, editor, connections)
         check_query_console(anonymous, reviewer, editor, connections)
         check_permissions(anonymous, reviewer, editor)
         check_bad_input(editor)

@@ -51,6 +51,11 @@ setup_state() {
   compose run --rm --no-deps state-init
 }
 
+setup_media() {
+  state_directory >/dev/null
+  compose run --rm --no-deps media-init
+}
+
 command=${1:-help}
 shift || true
 case "$command" in
@@ -63,6 +68,9 @@ case "$command" in
   build)
     compose build worker
     ensure_state
+    ;;
+  repair-media)
+    setup_media
     ;;
   setup-state|repair-state)
     setup_state
@@ -119,7 +127,7 @@ case "$command" in
     esac
     shift
     case "${1:-}:${2:-}" in
-      book-run:*|book-stress-run:*|book-paronyms-run:*|enrich-run:*|run:*|resolve:*|quality:run|families:run|paronyms:run|stress:ai-run|constructions:scan|sense-cleanup:suggest) ;;
+      book-run:*|book-stress-run:*|book-paronyms-run:*|enrich-run:*|run:*|resolve:*|quality:run|families:run|paronyms:run|stress:ai-run|constructions:scan|sense-cleanup:suggest|review-ai:run) ;;
       *) echo 'Background jobs support AI analysis commands only.' >&2; exit 2 ;;
     esac
     ensure_state
@@ -127,7 +135,15 @@ case "$command" in
     echo "AI job running. Logs survive container removal: ./process.sh logs (list runs), then ./process.sh logs WORKSPACE --follow"
     ;;
   workspace-upgrade) compose run --rm --no-deps rehearsal python -m processing.cli workspace-upgrade "$@" ;;
-  source-media) compose run --rm --no-deps promoter python -m processing.cli source-media "$@" ;;
+  source-media|book-promote)
+    for arg in "$@"; do
+      if [ "$arg" = "--confirm" ]; then
+        setup_media
+        break
+      fi
+    done
+    compose run --rm --no-deps promoter python -m processing.cli "$command" "$@"
+    ;;
   maintain)
     name=${1:-}
     case "$name" in ''|*[!a-zA-Z0-9_-]*) echo 'Provide a maintenance audit name.' >&2; exit 2 ;; esac
@@ -280,6 +296,7 @@ case "$command" in
         echo 'Workers must be 1, 2 or 3.' >&2; exit 2 ;;
       esac
     fi
+    setup_media
     compose run --rm --no-deps promoter python -m processing.cli book-promote "$name" --confirm
     ensure_state
     compose run --rm --no-deps worker python -m processing.cli book-stress-run "$name" "$@"
@@ -290,7 +307,7 @@ case "$command" in
     compose run --rm --no-deps promoter python -m processing.cli book-paronyms-apply "$name" --confirm
     echo 'Book finish succeeded. Review remaining human exceptions in the website.'
     ;;
-  book-promote|book-aftercare)
+  book-aftercare)
     compose run --rm --no-deps promoter python -m processing.cli "$command" "$@"
     ;;
   promote)

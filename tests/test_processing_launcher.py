@@ -141,19 +141,19 @@ class ProcessingLauncherTest(unittest.TestCase):
         result = self.run_command("book-finish", "test_book", "--confirm")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.log_lines()
-        self.assertEqual(len(calls), 8)
+        self.assertEqual(len(calls), 9)
+        self.assertTrue(calls[0].endswith("media-init"))
         self.assertIn("promoter python -m processing.cli book-promote test_book --confirm",
-                      calls[0])
-        self.assertIn("state-init", calls[1])
+                      calls[1])
+        self.assertIn("state-init", calls[2])
         self.assertIn("worker python -m processing.cli book-stress-run test_book",
-                      calls[2])
-        self.assertIn("promoter python -m processing.cli book-stress-apply test_book --confirm",
                       calls[3])
-
-        self.assertIn("worker python -m processing.cli book-families-run test_book", calls[4])
-        self.assertIn("promoter python -m processing.cli book-families-apply test_book --confirm", calls[5])
-        self.assertIn("worker python -m processing.cli book-paronyms-run test_book", calls[6])
-        self.assertIn("promoter python -m processing.cli book-paronyms-apply test_book --confirm", calls[7])
+        self.assertIn("promoter python -m processing.cli book-stress-apply test_book --confirm",
+                      calls[4])
+        self.assertIn("worker python -m processing.cli book-families-run test_book", calls[5])
+        self.assertIn("promoter python -m processing.cli book-families-apply test_book --confirm", calls[6])
+        self.assertIn("worker python -m processing.cli book-paronyms-run test_book", calls[7])
+        self.assertIn("promoter python -m processing.cli book-paronyms-apply test_book --confirm", calls[8])
 
     def test_book_finish_worker_limit_only_passes_to_ai_stages(self):
         result = self.run_command("book-finish", "test_book", "--confirm", "--workers", "4")

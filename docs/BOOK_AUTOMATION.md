@@ -262,3 +262,43 @@ candidate lookups can still grow with the dictionary. These improvements do
 not change what the model sees, validation thresholds, or persisted input
 fingerprints. AI latency and provider limits remain the dominant cost of large
 uncompleted scans.
+
+### Resuming after a source-media permission error
+
+The promoter saves `promotion.json` before attaching OCR images. If the run
+fails writing `/media/.stage-…`, the dictionary promotion may already have
+committed. Resume the same workspace with `book-finish`; it reuses the saved
+promotion and continues with the attachments and aftercare.
+
+The updated launcher provisions the source-media directory owner and mode
+before promotion with a network-isolated setup container. The one-shot
+`./process.sh repair-media` command performs the same repair by itself. It
+only adjusts the mounted directory, leaving all existing files and database
+rows intact.
+
+### Review open items with a newer model
+
+After finalization, an optional independent AI pass can assess open and
+deferred inbox items. Use a new audit name for a new model or slice:
+
+```sh
+./process.sh review-ai run dvr2_families_second --category families \
+  --model PROVIDER/MODEL --limit 30 --workers 3
+```
+
+Replace `PROVIDER/MODEL` with the model ID you want to use. Supported categories
+are `lexemes`, `ocr`, `pronunciations`, `meanings`, `relationships`, `constructions`,
+`paronyms`, and `families`. The pass reads the current live inbox for that
+category across books. `--limit` accepts up to 200 items. Use the reported
+`last_id` with `--after` and a new audit name to continue a larger queue. To
+resume an interrupted pass, use the original audit name and options. It
+keeps its own checkpoints and never changes a book's model settings or
+replays its extraction. Keep saved audit names private and load completed
+results in **Review inbox → AI second pass** as an Editor.
+
+Eligible high-confidence recommendations can be selected and applied
+together. The application uses the normal review checks and refuses
+decisions if the evidence or review status has changed. Abstentions and
+lower-confidence recommendations remain for human review. Pronunciation
+choices, meaning merges and removals, new family creation, and paronym
+proposals involving existing synonym links remain individual decisions.

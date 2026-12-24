@@ -84,3 +84,9 @@ Check these after deployment and the first audit:
 5. Interrupt a test audit between its passes, resume it and check that saved drafts/checkpoints are reused. On the next book, check `book-status` before and after the automatic family stage.
 
 AI grouping is not an exhaustive morphological dictionary or an independent linguistic certification. Candidate retrieval is bounded and uses spelling resemblance plus existing relations to find possible peers; resemblance itself never assigns membership. Root alternations, homonymous roots and inconsistent canonical family names can still need correction. A few missed or doubtful groups should be data-review work, not application changes. Poor OCR, unsupported export formats or a live baseline changed during an unfinished import may still need operator attention; no zero-intervention guarantee is made.
+
+The family catalogue shows groups with at least two visible members by
+default. Enable **Show one-member families** to find groups that are still
+being built. Editors coming from an entry's **Add to family** link see them
+by default. Family detail pages, entry links, and existing review records
+remain accessible.

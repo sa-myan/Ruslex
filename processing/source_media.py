@@ -209,13 +209,23 @@ def attach(db_path, source, media_root, backups, *, book, pdf=None, confirmed=Fa
                 if hashlib.sha256(target.read_bytes()).hexdigest() != asset["digest"]:
                     raise ValueError("Existing media checksum mismatch")
             else:
-                with tempfile.NamedTemporaryFile(
-                    dir=media_root, prefix=".stage-", delete=False
-                ) as output:
-                    temporary = Path(output.name)
-                    output.write(data)
-                temporary.chmod(0o640)
-                temporary.replace(target)
+                temporary = None
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        dir=media_root, prefix=".stage-", delete=False
+                    ) as output:
+                        temporary = Path(output.name)
+                        output.write(data)
+                    temporary.chmod(0o640)
+                    temporary.replace(target)
+                except PermissionError as exc:
+                    raise PermissionError(
+                        "Cannot write source media. Run ./process.sh repair-media, "
+                        "then retry the same command."
+                    ) from exc
+                finally:
+                    if temporary is not None:
+                        temporary.unlink(missing_ok=True)
             # The page matching the source is rechecked after acquiring the write lock.
             if asset["page_id"] is not None:
                 page = db.execute(

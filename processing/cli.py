@@ -11,7 +11,7 @@ import argparse
 import json
 from datetime import datetime, timezone
 from contextlib import closing, ExitStack
-from .parallel import workspace_writer
+from .parallel import MAX_WORKERS, workspace_writer
 from pathlib import Path
 
 from .audit import connect_read_only, make_audit
@@ -122,6 +122,20 @@ def add_workspace(command):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    from lexicon_core import exception_review as inbox_review
+
+    ai_review = commands.add_parser(
+        "review-ai", help="Get a second AI opinion on open review inbox items"
+    )
+    review_commands = ai_review.add_subparsers(dest="action", required=True)
+    second_pass = review_commands.add_parser("run")
+    add_workspace(second_pass)
+    second_pass.add_argument("--category", required=True, choices=inbox_review.QUEUES)
+    second_pass.add_argument("--model", required=True)
+    second_pass.add_argument("--limit", type=int, default=30)
+    second_pass.add_argument("--after", type=int, default=0)
+    second_pass.add_argument("--workers", type=int, default=1, choices=range(1, MAX_WORKERS+1))
+    second_pass.add_argument("--timeout", type=int, default=300)
     upgrade = commands.add_parser(
         "workspace-upgrade",
         help="Rehearse/reuse an unchanged pre-upgrade book workspace",
@@ -672,7 +686,18 @@ def main(argv=None):
                 or (args.command in ("book-stress-suggestions", "book-relations-triage")
                     and args.confirm)):
             stack.enter_context(workspace_writer(workspace_dir(args.name)))
-        if args.command == "workspace-upgrade":
+        if args.command == "review-ai":
+            from .exception_review import run as review_run
+
+            if not inbox_review.valid_name(args.name):
+                raise ValueError("Use an audit name with at most 64 letters, digits, underscores or hyphens")
+            result = review_run(
+                LIVE_DB, WORK_ROOT / "audits" / "inbox-review" / args.name,
+                WORK_ROOT / "status" / "ai-reviews" / f"{args.name}.json",
+                name=args.name, category=args.category, model=args.model,
+                limit=args.limit, after=args.after, workers=args.workers, timeout=args.timeout,
+            )
+        elif args.command == "workspace-upgrade":
             from .workspace_upgrade import upgrade
 
             result = upgrade(LIVE_DB, workspace_dir(args.name), confirmed=args.confirm)

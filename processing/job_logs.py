@@ -37,6 +37,7 @@ TASKS = {
     ("stress", "ai-run"): "Stress / yo review",
     ("constructions", "scan"): "Construction extraction",
     ("sense-cleanup", "suggest"): "Meaning review",
+    ("review-ai", "run"): "AI inbox second pass",
 }
 
 
