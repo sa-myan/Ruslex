@@ -118,6 +118,11 @@ Use `--details` to see the complete list. Counts refer to occurrences, so
 a repeated spelling can account for many tokens. The spelling rules include
 stressed Latin í in Russian words such as `спасíбо` and the short preposition
 `вo` with Latin o. Other ambiguous two-letter tokens remain unchanged.
+The reader and scanner recognize accented Russian words joined by an
+underscore, such as `наш_журнáл`. A match across that separator requires
+review before it can support a book reference. Historical letters such as
+`ѣ` retain their original spelling. Ambiguous Latin accents such as `ú`
+remain in the diagnostic report.
 The details may contain private text. The unresolved list is diagnostic only.
 Check it for homographs, protected identities and ambiguous spellings.
 The command never merges entries or reassigns references.

@@ -36,6 +36,18 @@ class RussianTextTests(unittest.TestCase):
             [w for w, _ in ocr.tokenize("спасíбо вo что")], ["спасибо", "во", "что"]
         )
 
+    def test_stressed_ocr_phrases_and_historical_spelling(self):
+        raw = "наш_журнáл нáша_гостíница прилѣтáетъ"
+        self.assertEqual(ru.corrected(raw), "наш журна́л на́ша гости́ница прилѣта́етъ")
+        self.assertEqual(ru.ocr_stress(raw), "наш журнал наша гостиница прилѣтаетъ")
+        self.assertEqual(len(ru.ocr_stress(raw)), len(raw))
+        self.assertEqual(
+            [w for w, _ in ocr.tokenize("наш_журнáл нáша_гостíница")],
+            ["наш", "журнал", "наша", "гостиница"],
+        )
+        for token in ("большúм", "ABC_шкóла", "_журнáл_", "пример_имя", "наш__журнáл"):
+            self.assertEqual(ru.corrected(token), token)
+
     def test_prevention(self):
         self.assertEqual(identity({"lemma": "Водá", "pos": "NOUN"})["lemma"], "вода")
         self.assertEqual(russian_value("Этo водá. NASA"), "Это вода́. NASA")

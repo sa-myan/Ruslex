@@ -150,6 +150,7 @@ def _scan(
     entry_ids=(),
     morph=None,
     list_missing_meanings=False,
+    proofs_only=False,
 ):
     confirmed = set(
         map(
@@ -179,6 +180,16 @@ def _scan(
         )
         if w["id"] in targets and any((w["id"], bid) not in confirmed for bid in books)
     }
+    # Reuse the strict full-row bilingual rule. All other passages remain private.
+    glossary, proofs = book_reference_scan._scan(
+        db, targets=set(words), books=books, confirmed=confirmed, extended=True
+    )
+    if proofs_only:
+        if list_missing_meanings:
+            raise ValueError("Use --list-missing-meanings with the full scan")
+        # Neither refresh labels nor retire or enqueue editor work in this mode.
+        return {**glossary, "proofs_only": True}, proofs, [], ([], [], [])
+
     meanings = defaultdict(list)
     for sense in repair.rows(
         db,
@@ -201,10 +212,6 @@ def _scan(
             FROM lexeme_book_refs ORDER BY lexeme_id,page_id,surface,kind"""):
         if wid in words:
             links[pid].append((wid, review.normalize(surface), kind))
-    # Reuse the strict full-row bilingual rule. All other passages remain private.
-    glossary, proofs = book_reference_scan._scan(
-        db, targets=set(words), books=books, confirmed=confirmed, extended=True
-    )
     accepted = {(p["entry_id"], p["book_id"]) for p in glossary["proposed_references"]}
     staged = {}
     no_hit_records = {}

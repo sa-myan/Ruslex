@@ -7,15 +7,25 @@ export function russianReading(text: string, keepStress = true): string {
   return text.replace(/[\p{L}\p{M}\p{N}_]+/gu, (token) => {
     const count = token.match(/[А-Яа-яЁё]/gu)?.length ?? 0;
     if (!count || !/\p{Script=Latin}/u.test(token)) return token;
+    if (token.includes('_')) {
+      const parts = token.split('_');
+      if (!/[ÁÉÍÓÝáéíóý\u0301]/u.test(token) || !parts.every((p) => /[А-Яа-яЁё]/u.test(p)))
+        return token;
+      const fixed = parts.map((part) => russianReading(part, keepStress));
+      return fixed.every((part) => /^[А-Яа-яЁёѢѣ\u0300\u0301\u0308\u0306]+$/u.test(part))
+        ? fixed.join(' ')
+        : token;
+    }
     if (token === 'вo' || token === 'Вo') return token[0] + 'о';
     let fixed = token.replace(
       /[ÁÉÍÓÝáéíóý]|[AEIOYaeioy](?=\u0301)/gu,
-      (c) => russian[accented.indexOf(c)] + (keepStress && accented.indexOf(c) < 10 ? '\u0301' : ''),
+      (c) =>
+        russian[accented.indexOf(c)] + (keepStress && accented.indexOf(c) < 10 ? '\u0301' : ''),
     );
     if (count >= 2 && fixed.match(/\p{Script=Latin}/gu)?.length === 1) {
       fixed = fixed.replace(/[ABCEHKMOPTXaceopxy]/u, (c) => cyrillic[visual.indexOf(c)]);
     }
-    return /^[А-Яа-яЁё\u0300\u0301\u0308\u0306]+$/u.test(fixed) ? fixed : token;
+    return /^[А-Яа-яЁёѢѣ\u0300\u0301\u0308\u0306]+$/u.test(fixed) ? fixed : token;
   });
 }
 

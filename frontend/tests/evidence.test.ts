@@ -57,3 +57,12 @@ it('corrects the short preposition and stressed и without transliterating techn
   );
   expect(foldEvidence('Вo что? спасíбо')).toBe('во что? спасибо');
 });
+
+it('reads underscored stress groups and preserves raw highlights and old orthography', () => {
+  const raw = 'наш_журнáл нáша_гостíница прилѣтáетъ';
+  expect(cleanEvidence(raw)).toBe('наш журна́л на́ша гости́ница прилѣта́етъ');
+  expect(evidenceSegments(raw, 'наша гостиница').filter((part) => part.hit)).toEqual([
+    { text: 'нáша_гостíница', hit: true },
+  ]);
+  expect(foldEvidence('ABC_шкóла большúм')).toBe('abc_шкóла большúм');
+});

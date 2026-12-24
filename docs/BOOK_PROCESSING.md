@@ -699,6 +699,21 @@ unrecognized morphology and discontinuous phrases can still leave gaps.
 - `sample` shows a few unresolved passages. Review the scope and proposals
   before confirming. The search does not call a model or read model credentials.
 
+To publish just the supported glossary matches while postponing the manual
+queue, use `--proofs-only`. Optionally repeat `--entry-id` to restrict the
+scope. For example, after deploying core version 6 with no pending promotion,
+check the witnesses before running the second command.
+
+```sh
+./process.sh book-reconcile --proofs-only --entry-id 2546 --entry-id 2550
+./process.sh book-reconcile --proofs-only --entry-id 2546 --entry-id 2550 --confirm
+```
+
+This mode uses the same approval, prior-decision and backup checks as the
+full scan. It skips morphology discovery and leaves candidate records and
+no-hit labels unchanged. Existing cards for a newly confirmed book disappear
+from the active inbox through its usual filtering.
+
 Once core version 6 is deployed and there is no import awaiting promotion,
 apply the chosen scope. The default and wider scopes are separate choices.
 

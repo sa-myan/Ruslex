@@ -654,3 +654,64 @@ class MorphologyTests(unittest.TestCase):
                 ),
             )
         self.assertFalse(self.scan(entry_ids=[10])["proposed_references"])
+
+    def test_proofs_only_preserves_review_and_labels_and_limits_ids(self):
+        with write_database(self.live) as db:
+            self.add_entry(
+                db,
+                10,
+                "ведущий",
+                "ADJF",
+                "leading",
+                "ведущий – leading",
+                "The glossary gives the intended sense, but the sentence about the producer leaves the adjective blank.",
+            )
+            self.add_entry(db, 11, "лес", "NOUN", "forest", "лес – forest")
+            self.add_entry(db, 12, "горка", "NOUN", "hill", "Нет совпадения.")
+        preview = self.scan(entry_ids=[1, 10, 12], proofs_only=True)
+        self.assertEqual(
+            [row["entry_id"] for row in preview["proposed_references"]], [10]
+        )
+        self.assertEqual(preview["live_mutation"], "none")
+        result = self.scan(entry_ids=[1, 10, 12], proofs_only=True, confirmed=True)
+        self.assertEqual(result["applied_references"], 1)
+        self.assertEqual(result["staged_candidates"], 0)
+        self.assertEqual(result["glossary_example_blocks_resolved"], 1)
+        self.assertTrue(Path(result["backup"]).is_file())
+        with read_database(self.live) as db:
+            self.assertEqual(
+                [
+                    r[0]
+                    for r in db.execute("SELECT lexeme_id FROM lexeme_book_occurrences")
+                ],
+                [10],
+            )
+            self.assertFalse(
+                db.execute("SELECT 1 FROM book_reference_review").fetchone()
+            )
+            self.assertFalse(
+                db.execute("SELECT 1 FROM book_reference_no_hits").fetchone()
+            )
+        self.assertEqual(
+            self.scan(entry_ids=[1, 10, 12], proofs_only=True, confirmed=True)[
+                "live_mutation"
+            ],
+            "none",
+        )
+        self.assertGreater(self.scan()["new_review_candidates"], 0)
+
+    def test_underscore_discovery_uses_original_offsets_and_no_automatic_proof(self):
+        text = "наш_журнáл – our magazine"
+        with write_database(self.live) as db:
+            self.add_entry(db, 10, "наш журнал", "NOUN", "our magazine", text)
+        result = self.scan(entry_ids=[10], confirmed=True)
+        self.assertEqual(result["proposed_references"], [])
+        self.assertEqual(result["new_review_candidates"], 1)
+        with write_database(self.live) as db:
+            item = queue.next_item(db, "pending", 0)
+            self.assertEqual(item["surface"], "наш журнал")
+            self.assertEqual(item["passages"], [text])
+            self.decide(db, item, "approve")
+            self.assertEqual(
+                db.execute("SELECT proof FROM lexeme_book_checks").fetchone()[0], text
+            )

@@ -40,6 +40,9 @@ def _glossary_lines(markdown, extended, aspect_pairs):
     for raw in markdown.splitlines():
         witness = raw.strip()
         line = book_refs.ocr_stress(witness) if extended else witness
+        # Joining words across a typographical separator is discovery only.
+        if witness.count("_") != line.count("_"):
+            continue
         key = _glossary_key(line)
         if key:
             yield witness, key, "glossary", None

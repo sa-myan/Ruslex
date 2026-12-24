@@ -161,6 +161,11 @@ def main(argv=None):
         action="store_true",
         help="List all scoped entries without a usable active meaning",
     )
+    reconcile.add_argument(
+        "--proofs-only",
+        action="store_true",
+        help="Only check strict glossary references. Leave review cards and no-hit labels alone.",
+    )
     reconcile.add_argument("--entry-id", action="append", type=int, default=[], help="Limit to these entries and show passages")
     reconcile.add_argument("--confirm", action="store_true", help="Apply strict glossary proofs and stage ambiguous passages for editors")
     finish_refs = commands.add_parser("book-reconcile-new", help="Reconcile a newly promoted book")
@@ -757,6 +762,7 @@ def main(argv=None):
                 all_books=args.all_books,
                 entry_ids=args.entry_id,
                 list_missing_meanings=args.list_missing_meanings,
+                proofs_only=args.proofs_only,
             )
         elif args.command == "book-reconcile-new":
             from .morphology_references import finish

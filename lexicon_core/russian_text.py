@@ -15,6 +15,22 @@ def _fix(raw, preserve_stress):
     # An isolated Latin word, variable, acronym or technical identifier is not Russian.
     if not CYR.search(raw) or not LATIN.search(raw):
         return raw
+    # A textbook can join separately stressed words with a single underscore.
+    # Require Cyrillic in every part and stress in the source. Avoid identifiers,
+    # Markdown delimiters and Latin-only pieces. Preserve offsets in OCR scans.
+    if "_" in raw:
+        parts = raw.split("_")
+        if not any(c in ACCENTED or c == "\u0301" for c in raw) or not all(
+            CYR.search(part) for part in parts
+        ):
+            return raw
+        fixed_parts = [_fix(part, preserve_stress) for part in parts]
+        if all(
+            re.fullmatch(r"[А-Яа-яЁёѢѣ\u0300\u0301\u0308\u0306]+", part)
+            for part in fixed_parts
+        ):
+            return " ".join(fixed_parts)
+        return raw
     # Explicit short preposition. Keep the two-Cyrillic-letter minimum
     # for arbitrary substitutions, especially symbols and technical codes.
     if raw in ("вo", "Вo"):
@@ -28,7 +44,7 @@ def _fix(raw, preserve_stress):
     # Require substantial Cyrillic context for a single unaccented lookalike.
     if len(CYR.findall(raw)) >= 2 and len(LATIN.findall(fixed)) == 1:
         fixed = fixed.translate(LOOKALIKE)
-    if re.fullmatch(r"[А-Яа-яЁё\u0300\u0301\u0308\u0306]+", fixed):
+    if re.fullmatch(r"[А-Яа-яЁёѢѣ\u0300\u0301\u0308\u0306]+", fixed):
         return fixed
     return raw
 
