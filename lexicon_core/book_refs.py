@@ -49,16 +49,42 @@ REVIEWED_PLACES = """
 """
 
 
-def set_aside(db):
+# Shared by the public query and the offline processor. A normal reading
+# or an independent new reference must be able to reopen a name-only entry.
+ASIDE_KINDS = {"organization", "person", "title"}
+USAGE_COVERAGE = """(SELECT json_group_array(json_array(page_id,surface))
+    FROM (SELECT page_id,surface FROM lexeme_book_occurrences
+          WHERE lexeme_id=l.id ORDER BY page_id,surface))"""
+
+
+def name_kinds(db):
     if not has_table(db, "lexeme_names"):
-        return set()
-    return {row[0] for row in db.execute("""
-        SELECT l.id FROM lexemes l JOIN lexeme_names n ON n.lexeme_id=l.id
+        return {}
+    labels = dict(db.execute("""
+        SELECT l.id,n.kind FROM lexemes l JOIN lexeme_names n ON n.lexeme_id=l.id
         AND (l.lemma,l.pos,l.entry_type)=(n.lemma,n.pos,n.entry_type)
-        WHERE n.kind IN ('person','organization') AND l.human_status!='kept' AND l.notes=''
-        AND NOT EXISTS(SELECT 1 FROM senses WHERE lexeme_id=l.id)
-        AND NOT EXISTS(SELECT 1 FROM lexeme_book_occurrences WHERE lexeme_id=l.id)
-    """)}
+        WHERE n.kind='geography' OR (l.human_status!='kept' AND l.notes=''
+          AND NOT EXISTS(SELECT 1 FROM senses WHERE lexeme_id=l.id)
+          AND NOT EXISTS(SELECT 1 FROM lexeme_book_occurrences WHERE lexeme_id=l.id))
+    """))
+    if has_table(db, "_rx_usage_labels"):
+        labels.update(db.execute(f"""
+            SELECT l.id,u.kind FROM _rx_usage_labels u JOIN lexemes l ON l.id=u.lexeme_id
+            JOIN pages p ON p.id=u.page_id
+            WHERE (l.lemma,l.pos,l.entry_type)=(u.lemma,u.pos,u.entry_type)
+              AND instr(p.markdown,u.witness)>0 AND length(u.witness)>0
+              AND u.meanings=(SELECT json_group_array(json_array(id,meaning,description))
+                  FROM (SELECT id,meaning,description FROM senses
+                    WHERE lexeme_id=l.id AND active=1 ORDER BY id))
+              AND (u.kind='geography' OR (l.human_status!='kept' AND l.notes=''
+                  AND u.coverage={USAGE_COVERAGE}))
+        """))
+    labels.update(db.execute(REVIEWED_PLACES))
+    return labels
+
+
+def set_aside(db):
+    return {wid for wid, kind in name_kinds(db).items() if kind in ASIDE_KINDS}
 
 
 def table(db):

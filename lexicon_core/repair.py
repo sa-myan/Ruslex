@@ -9,7 +9,30 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 
-VERSION = 8
+VERSION = 9
+
+
+def upgrade_usage(db):
+    # Keep the complete previous verdict without occupying the unique key
+    # for a new, independently verified witness for this same revision.
+    db.execute("INSERT OR IGNORE INTO _rx_versions VALUES(8,?)", (now(),))
+    db.execute("""CREATE TABLE IF NOT EXISTS _rx_retired_expression_checks AS
+                  SELECT * FROM lexeme_book_checks WHERE 0""")
+    where = " WHERE model='deterministic:shared-expression-v1' AND decision='present'"
+    db.execute("INSERT INTO _rx_retired_expression_checks SELECT * FROM lexeme_book_checks" + where)
+    db.execute("DELETE FROM lexeme_book_checks" + where)
+    db.execute("""CREATE TABLE IF NOT EXISTS _rx_usage_keep(
+        lexeme_id INTEGER NOT NULL REFERENCES lexemes(id) ON DELETE CASCADE,
+        lemma TEXT NOT NULL,pos TEXT NOT NULL,entry_type TEXT NOT NULL,
+        PRIMARY KEY(lexeme_id,lemma,pos,entry_type))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS _rx_usage_labels(
+        lexeme_id INTEGER PRIMARY KEY REFERENCES lexemes(id) ON DELETE CASCADE,
+        lemma TEXT NOT NULL,pos TEXT NOT NULL,entry_type TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('person','organization','title','geography')),
+        meanings TEXT NOT NULL, page_id INTEGER NOT NULL, witness TEXT NOT NULL,
+        reason TEXT NOT NULL,model TEXT NOT NULL,run_id TEXT NOT NULL,
+        coverage TEXT NOT NULL, guard TEXT NOT NULL)""")
+
 
 
 def install_names(db):
@@ -481,6 +504,7 @@ def migrate(db):
             install_names(db)
             db.execute("INSERT OR IGNORE INTO _rx_versions VALUES(7,?)", (now(),))
             install_lexical(db)
+            upgrade_usage(db)
             db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
             if db.execute("PRAGMA foreign_key_check").fetchall():
                 raise ValueError("Migration introduced foreign key violations")
@@ -654,6 +678,7 @@ def migrate(db):
         install_names(db)
         db.execute("INSERT OR IGNORE INTO _rx_versions VALUES(7,?)", (now(),))
         install_lexical(db)
+        upgrade_usage(db)
         db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
         if db.execute("PRAGMA foreign_key_check").fetchall():
             raise ValueError("Migration introduced foreign key violations")

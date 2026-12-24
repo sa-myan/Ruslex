@@ -132,13 +132,13 @@ def _search_queryset(params, allow_review: bool):
         queryset = queryset.filter(human_status=status)
 
     identity = params.get("identity") or "vocabulary"
-    if identity not in {"vocabulary", "person", "organization", "geography", "aside", "all", "linked"}:
+    if identity not in {"vocabulary", "person", "organization", "title", "geography", "aside", "all", "linked"}:
         raise ValueError("Unknown name filter")
     if identity == "linked":
         connections[LEXICON].ensure_connection()
         queryset = queryset.filter(id__in=list(lexical.active(connections[LEXICON].connection)))
     elif identity != "all":
-        kinds = {"person", "organization"} if identity in {"vocabulary", "aside"} else {identity}
+        kinds = {"person", "organization", "title"} if identity in {"vocabulary", "aside"} else {identity}
         ids = [wid for wid, label in name_kinds().items() if label in kinds]
         queryset = (queryset.exclude if identity == "vocabulary" else queryset.filter)(id__in=ids)
 

@@ -55,6 +55,7 @@ def validate(case, value, manual):
             "ordinary",
             "geography",
             "organization",
+            *(("title",) if case.get("usage_review") else ()),
             "person",
             "wrong_lemma",
             "wrong_pos",
@@ -135,7 +136,21 @@ def _review(cases, work, manual, model, workers, limit, provider):
             k: v for k, v in c.items() if k not in {"guard", "has_notes", "inactive"}
         }
         payload["rejection_check"] = manual
-        prompt = PROMPT + json.dumps(payload, ensure_ascii=False)
+        instructions = PROMPT
+        if c.get("usage_review"):
+            instructions = instructions.replace("organization|person", "organization|title|person")
+            instructions = instructions.replace("INPUT:", """Classify actual uses across this corpus. Use title for names of books, shows,
+brands, products or other things when used ONLY as labels. Organization includes
+shops, institutions and companies. A capital or a quotation alone is insufficient.
+Do not suppress a meaningful acronym, a generic description, or an ordinary
+use, including an adjective used independently. If any plausible ordinary use
+remains, exclusive must be false. A name in an example for a different word
+does not identify the entry. Geography needs a place reading consistent with
+the headword and existing senses. For geography return the exact active
+English place gloss as meaning when available. Distinguish river, magazine, vehicle,
+personal and city readings. Never classify a planet as a place.
+INPUT:""")
+        prompt = instructions + json.dumps(payload, ensure_ascii=False)
         for attempt in range(2):
             try:
                 with requested_model_only():
@@ -514,6 +529,13 @@ def execute(
     confirmed=False,
     provider=opencode,
 ):
+    if scope in ("usage","imported"):
+        from . import usage_audit
+        if labels_token:
+            raise ValueError("Use --case or a full usage plan")
+        return usage_audit.execute(live, root, backups, action=action,
+            imported=scope=="imported", selected=set(selected), model=model,
+            workers=workers,max_items=max_items, details=details,confirmed=confirmed, provider=provider)
     manual = scope == "rejects"
     work = root / "identity-audit" / ("rejects" if manual else "entries")
     if (

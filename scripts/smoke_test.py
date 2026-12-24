@@ -671,6 +671,18 @@ def check_book_filters(anonymous, connections) -> None:
         check_matches("A stale place citation cannot confer a name label",
                       set(),identity="geography")
 
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("UPDATE lexemes SET human_status='unreviewed' WHERE id=%s",[unlinked])
+            cur.execute("""INSERT INTO _rx_usage_labels
+                SELECT l.id,l.lemma,l.pos,l.entry_type,'title','[]',p.id,p.markdown,
+                       'fixture','fixture','test','[]','guard'
+                FROM lexemes l JOIN pages p ON p.id=%s WHERE l.id=%s""",
+                [pages[(a,10)],unlinked])
+        check_matches("A title stays out of default vocabulary after all exclusions",
+                      {only_a},exclude_book_id=books)
+        check_matches("Titles remain inspectable in their own filter",
+                      {unlinked},identity="title",exclude_book_id=books)
+        check_matches("The set-aside filter includes titles", {unlinked},identity="aside")
         for filters in (
             {"book_basis": "invalid"},
             {"reference_status": "invalid"},

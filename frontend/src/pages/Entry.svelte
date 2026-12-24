@@ -202,7 +202,7 @@
             {link.canonical ? 'See' : 'Related entry'} {link.lemma} · {link.pos} ({link.role})
           </a>
         {/each}
-        {#if entry.identity_kind}<span class="badge badge-outline">{entry.identity_kind === 'geography' ? 'Place' : entry.identity_kind === 'person' ? 'Person' : 'Organization'}</span>{/if}
+        {#if entry.identity_kind}<span class="badge badge-outline">{entry.identity_kind === 'geography' ? 'Place' : entry.identity_kind === 'person' ? 'Person' : entry.identity_kind === 'title' ? 'Title or brand' : 'Organization'}</span>{/if}
         {#if entry.aspect}<span class="badge badge-outline">{entry.aspect}</span>{/if}
         {#if entry.animacy}<span class="badge badge-outline">{entry.animacy}</span>{/if}
         {#if $reviewMode}<span class="badge badge-warning">{entry.human_status}</span>{/if}

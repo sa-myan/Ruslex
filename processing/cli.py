@@ -186,7 +186,7 @@ def main(argv=None):
     identity = commands.add_parser("identity-audit", help="Review lexical identities and manual exclusions")
     identity.add_argument("action", choices=("plan","status","run","apply","clear"))
     add_workspace(identity)
-    identity.add_argument("--scope", choices=("entries","geography","rejects"), default="entries")
+    identity.add_argument("--scope", choices=("entries","geography","rejects","usage","imported"), default="entries")
     identity.add_argument("--case", action="append", default=[])
     identity.add_argument("--labels-token", help="Approve exactly the label-only changes from plan")
     identity.add_argument("--model")
@@ -212,6 +212,7 @@ def main(argv=None):
     ref_review.add_argument("--workers", type=int, choices=(1,2,3), default=1)
     ref_review.add_argument("--max-items", type=int)
     ref_review.add_argument("--confirm", action="store_true")
+    ref_review.add_argument("--compact", action="store_true", help="Show counts without quotations")
     ref_review.add_argument("--explain", action="store_true", help="Report why candidates were excluded (plan/status)")
     ref_review.add_argument("--entry-id", type=int, action="append", default=[],
                             help="Show decisions for one ID or limit a teaching-material, fresh OCR or staged run (repeatable)")
@@ -882,7 +883,7 @@ def main(argv=None):
                 )
                 if args.review_import and not result["remaining_pairs"]:
                     atomic_json(work / "completed.json", {"completed": True, "book": book})
-            if args.review_import:
+            if args.review_import or args.compact:
                 result.pop("positive_proposals", None)
         elif args.command == "source-media":
             from .source_media import attach

@@ -252,16 +252,9 @@ def _scan(
     }
     places = set()
     if discovery and book_refs.has_table(db, "lexeme_names"):
-        places = {r[0] for r in db.execute(book_refs.REVIEWED_PLACES + """
-            UNION ALL SELECT n.lexeme_id,n.kind FROM lexeme_names n JOIN lexemes l
-            ON l.id=n.lexeme_id AND (l.lemma,l.pos,l.entry_type)=(n.lemma,n.pos,n.entry_type)
-            WHERE n.kind='geography'""")}
+        places = {wid for wid, kind in book_refs.name_kinds(db).items() if kind == "geography"}
     index, covered, generated = form_index(db, words, morph, places=places)
     phrases = reference_inference.Phrases(words, morph) if discovery else None
-    evidence = (
-        reference_inference.Evidence(db, words, meanings, morph) if discovery else None
-    )
-    shared = set()
     links = defaultdict(list)
     for wid, pid, surface, kind in db.execute("""SELECT lexeme_id,page_id,surface,kind
             FROM lexeme_book_refs ORDER BY lexeme_id,page_id,surface,kind"""):
@@ -318,7 +311,6 @@ def _scan(
             if PHRASE.fullmatch(form):
                 parts = tuple(key(form).split())
                 local[parts[0]][parts].setdefault(wid, {})[form] = kind + " surface"
-        citations = None
         for (wid, surface), offsets in matches(text, index, local, phrases).items():
             pair = (wid, bid)
             if pair in confirmed:
@@ -337,7 +329,6 @@ def _scan(
             }
             prior = review.history(db, wid, pid, surface)
             passages = []
-            usable_offsets = []
             formats = set()
             drill_hits = 0
             for start, end in offsets:
@@ -357,33 +348,13 @@ def _scan(
                     surface.split()
                 ):
                     continue
-                usable_offsets.append((start, end))
                 if quote not in passages:
                     passages.append(quote)
             if collect_context and wid in needs_meaning and passages:
                 collect_context(item, page, origin, sorted(formats), passages)
             structure.update(sorted(formats))
             state = "review"
-            if (
-                evidence
-                and wid in evidence.expressions
-                and pair not in accepted
-                and pair not in deferred
-                and passages
-                and not review.conflicts(prior)
-            ):
-                if citations is None:
-                    citations = evidence.page(pid)
-                proof = evidence.prove(item, page, usable_offsets, citations)
-                if proof:
-                    row, proposal = proof
-                    proofs.append(row)
-                    glossary["proposed_references"].append(proposal)
-                    accepted.add(pair)
-                    shared.add(pair)
-            if pair in shared:
-                state = "shared_confirmed_on_apply"
-            elif pair in accepted:
+            if pair in accepted:
                 state = "glossary_confirmed_on_apply"
             elif drill_hits == len(offsets):
                 state = "drill_only"
@@ -465,13 +436,6 @@ def _scan(
                     details[wid].append(detail)
                 elif len(samples) < 6 and all(d["entry_id"] != wid for d in samples):
                     samples.append(detail)
-    if shared:
-        # A stronger citation can occur on a later page of the same book.
-        page_books = dict(db.execute("SELECT id,book_id FROM pages"))
-        candidates = [c for c in candidates if (c[1], page_books[c[2]]) not in shared]
-        queue_pairs -= shared
-        new_pairs -= shared
-        samples = [s for s in samples if (s["entry_id"], s["book_id"]) not in shared]
     candidates.sort()
     stale = sorted(row[1] for row in staged.values())
     # No-hit labels are valid only after a corpus-wide scan. A new book
@@ -492,14 +456,13 @@ def _scan(
     # These buckets are disjoint. Per-form counts can include several
     # different reasons for excluding the same entry.
     totals = Counter()
+    unsourced = Counter()
     gaps = []
     context = gap_context(db, needs_meaning)
     for wid in sorted(words):
         states = outcomes[wid]
         if not states:
             outcome = "no_hit"
-        elif "shared_confirmed_on_apply" in states:
-            outcome = "shared_excerpt_proposed"
         elif "glossary_confirmed_on_apply" in states:
             outcome = "glossary_proposed"
         elif states & {"review", "pending", "deferred"}:
@@ -515,6 +478,8 @@ def _scan(
         else:
             outcome = "blocked"
         totals[outcome] += 1
+        if wid not in associated:
+            unsourced[outcome] += 1
         if wid in needs_meaning:
             gaps.append(
                 {
@@ -533,6 +498,8 @@ def _scan(
     )
     report = {
         "entries_by_outcome": dict(sorted(totals.items())),
+        "scanned_without_any_confirmed_book": dict(sorted(unsourced.items())),
+        "already_sourced_without_additional_hits":len((words.keys()-found)&associated),
         "entries_with_mixed_script_hits": len(repaired),
         "unmatched_entries": [summary(wid) for wid in globally_unmatched],
         "lexical_enrichment": {
@@ -586,6 +553,32 @@ def _scan(
     return report, proofs, candidates, (stale, missing, cleared)
 
 
+def exclusion_report(db):
+    """Mirror default vocabulary folding *after* excluding all confirmed books."""
+    from types import SimpleNamespace
+
+    names = book_refs.name_kinds(db)
+    visible = set(lexical.entries(db))
+    confirmed = {r[0] for r in db.execute("SELECT DISTINCT lexeme_id FROM lexeme_book_occurrences")}
+    aside = {wid for wid, kind in names.items() if kind in book_refs.ASIDE_KINDS}
+    rows = [SimpleNamespace(id=wid) for wid in visible-confirmed-aside]
+    unmatched = {w.id for w in lexical.fold(db,rows)}
+    queued = {r[0] for r in db.execute(review.OPEN+"SELECT DISTINCT lexeme_id FROM groups")}
+    origins = {r[0] for r in db.execute("SELECT DISTINCT lexeme_id FROM lexeme_book_refs")}
+    senses = {r[0] for r in db.execute("SELECT DISTINCT lexeme_id FROM senses WHERE active=1 AND trim(meaning)!=''")}
+    retired = 0
+    if book_refs.has_table(db,"_rx_retired_expression_checks"):
+        retired = db.execute("SELECT count(*) FROM _rx_retired_expression_checks").fetchone()[0]
+    return dict(visible_after_excluding_all_books=len(unmatched),
+        breakdown=dict(Counter(
+            "pending_or_deferred" if wid in queued else
+            "no_provenance" if wid not in origins else
+            "missing_meaning" if wid not in senses else "other_unconfirmed"
+            for wid in unmatched)),
+        visible_labels=dict(Counter(names[wid] for wid in visible & names.keys())),
+        archived_expression_checks=retired)
+
+
 def reconcile(source, backups, *, confirmed=False, **options):
     try:
         morph = paradigms.analyzer()
@@ -600,6 +593,8 @@ def reconcile(source, backups, *, confirmed=False, **options):
             raise ValueError("The processing image needs pymorphy3 before staging")
         version = db.execute("PRAGMA data_version").fetchone()[0]
         report, proofs, candidates, maintenance = _scan(db, morph=morph, **options)
+        if options.get("all_books") and not options.get("entry_ids") and book_refs.has_table(db,review.TABLE):
+            report["filter_before_apply"] = exclusion_report(db)
         report["pymorphy_available"] = morph is not None
         report["scope"] = (
             "new_book"
@@ -636,7 +631,7 @@ def reconcile(source, backups, *, confirmed=False, **options):
         resolved = 0
         for row, proposal in zip(proofs, report["proposed_references"], strict=True):
             if proposal["example_objections"]:
-                if proposal["format"] in ("shared_expression", "shared_verb_pair"):
+                if proposal["format"] in ("shared_verb_pair",):
                     objections = reference_inference.example_objections(db, *row[:3])
                 else:
                     objections = book_reference_scan.glossary_objections(

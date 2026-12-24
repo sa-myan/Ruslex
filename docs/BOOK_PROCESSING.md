@@ -680,13 +680,18 @@ can still leave gaps.
   saved aspect link and the exact stored translation for the proposed verb.
   A cited partner can support a row previously dismissed for lacking an
   example. A paraphrased gloss still requires review.
-- A unique, single-sense expression can reuse an accepted excerpt containing
-  that exact expression in context. This applies to adjective-noun,
-  infinitive-adverb and reciprocal constructions. The excerpt must still
-  match that occurrence on the original page. Inferred memberships cannot
-  spread to other entries. Check the witness and source ID in the preview.
-  The report quotes any machine objections resolved solely for example
-  quality. Human rejections and conflicting decisions remain protected.
+- An excerpt for another word cannot establish an expression's meaning.
+  Core version 9 archives previous automatic expression inferences and
+  keeps the original examples. Run the wider scan to stage missing pairs
+  again. Identical competing expressions need an editor.
+- In an unrestricted `--all-books` scan, `filter_before_apply` reproduces
+  default vocabulary after excluding every book, including normal grouping.
+  Its breakdown counts each displayed entry once. A pending card takes
+  priority over source history and missing meanings. Run another preview
+  after applying changes to check the new count.
+  `scanned_without_any_confirmed_book` covers ungrouped scan targets.
+  `already_sourced_without_additional_hits` counts entries already found
+  in some books with no matches in their remaining books.
 - `entries_by_outcome` counts each entry once. `match_counts` may count
   multiple forms on one page. Alphabet and syllable drills are filtered
   locally. A separate usable occurrence on the same page is still considered.
@@ -767,15 +772,51 @@ workspace. Preview the proposed passages before applying.
 ./process.sh book-reference-review apply staged_refs_v1 --review-staged --confirm
 ```
 
-Repeat the run with the same name and model to continue. Each run considers
-up to two distinct pages per unresolved entry and book, stopping after the
-first positive witness. The item limit counts new checks. Reuse requires an
+Repeat the run with the same name and model to continue. The staged audit
+can search beyond two pages for each unresolved entry and book, stopping
+at the first positive witness. The item limit counts new checks. Add
+`--compact` to omit the list of positive quotations. New positives require
+an active sense ID. Old single-sense checkpoints remain reusable. Ambiguous
+old decisions stay available for human review. Reuse requires an
 unchanged entry, senses, page, review history and snapshot. The worker skips
 deferred, previously checked or vetoed pages, and never calls a fallback.
 Only high-confidence positive results with a validated quote add membership.
 A definite rejection retires the corresponding candidate. Uncertainty
 remains in **Review inbox → Book references**. For automatic review scoped
 to future imports, see [Book automation](BOOK_AUTOMATION.md).
+
+## Review how names are used
+
+After deploying core version 9, use the workspace containing your existing
+identity audit. This pass has separate checkpoints and never edits senses,
+notes, prior rejections or accepted examples. It reuses current identity
+decisions before requesting additional name checks. Plan and apply work
+offline. Run uses the requested Astra model.
+
+```sh
+./process.sh identity-audit plan gaps_v1 --scope usage
+./process.sh identity-audit run gaps_v1 --scope usage --model openai/gpt-6.3-astra --workers 2
+./process.sh identity-audit plan gaps_v1 --scope usage --details
+./process.sh identity-audit apply gaps_v1 --scope usage --confirm
+./process.sh book-reconcile --all-books --compact
+```
+
+Use `--max-items 20` on run for a bounded trial. Repeat with the same
+workspace to continue. Filter any step with repeated `--case entry-ID`
+options. The short plan shows up to ten proposed names per category.
+Details includes held decisions and the actual quotes. After applying,
+confirm the wider scan to refresh the book review queue.
+
+In **Dictionary → Filters → Names and vocabulary**, geography stays in
+vocabulary. People, organizations, and titles or brands have separate
+filters. Exclusive use requires full passage coverage, high confidence
+and no protected editorial state. A new confirmed occurrence or changed
+sense invalidates an exclusion. A geography tag can coexist with an
+ordinary reading and cannot attach a book by itself. Planets are skipped.
+To permanently exempt the current identity from this label pass, use
+`./process.sh identity-audit clear gaps_v1 --scope usage --case entry-ID --confirm`
+with its numeric ID. Rescan to refresh its pending references. Labels set
+by earlier identity workflows retain their original undo commands.
 
 ## Recover senses from textbook context
 

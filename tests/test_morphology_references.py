@@ -78,6 +78,63 @@ class MorphologyTests(unittest.TestCase):
             "editor",
         )
 
+    def test_v9_archives_only_unverified_expression_inferences(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+            DELETE FROM _rx_versions WHERE version=9;
+            INSERT INTO lexemes(id,lemma,pos,entry_type) VALUES(4,'настоящее время','OTHER','expression');
+            INSERT INTO senses(id,lexeme_id,meaning) VALUES(4,4,'present tense');
+            INSERT INTO pages VALUES(5,2,8,6,'Что происходит в настоящее время?','test'),
+            (6,1,9,7,'Грамматика. Настоящее время глагола.','test');
+            INSERT INTO lexeme_book_refs VALUES(4,5,'настоящее время','import');
+            """)
+            for pid, model in (
+                (5, "deterministic:shared-expression-v1"),
+                (6, "human:book-reference"),
+            ):
+                item, _, _, _ = queue.source(
+                    db, dict(lexeme_id=4, page_id=pid, surface="настоящее время")
+                )
+                check = book_refs.check_row(
+                    item,
+                    dict(
+                        decision="present",
+                        confidence="high",
+                        excerpt=item["page"],
+                        reason="previous decision",
+                    ),
+                    model,
+                )
+                db.execute(
+                    "INSERT INTO lexeme_book_checks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    check,
+                )
+            db.commit()
+            self.assertEqual(
+                db.execute("SELECT count(*) FROM lexeme_book_occurrences").fetchone()[
+                    0
+                ],
+                2,
+            )
+            repair.migrate(db)
+            self.assertFalse(repair.migrate(db)["changed"])
+            self.assertEqual(
+                [
+                    r[0]
+                    for r in db.execute("SELECT page_id FROM lexeme_book_occurrences")
+                ],
+                [6],
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT proof FROM _rx_retired_expression_checks"
+                ).fetchone()[0],
+                "Что происходит в настоящее время?",
+            )
+        report = self.scan(all_books=True, entry_ids=[4], confirmed=True)
+        self.assertEqual(report["proposed_references"], [])
+        self.assertEqual(report["staged_candidates"], 1)
+
     def test_read_only_offline_scan_reports_inflections_and_vetoes(self):
         before = self.live.read_bytes()
         report = self.scan(entry_ids=[1, 2, 3])
@@ -773,7 +830,7 @@ class MorphologyTests(unittest.TestCase):
             )
 
     @unittest.skipUnless(importlib.util.find_spec("pymorphy3"), "pymorphy3 unavailable")
-    def test_shared_citations_are_membership_only_and_inflections_are_search_keys(self):
+    def test_shared_citations_and_inflections_require_sense_review(self):
         with write_database(self.live) as db:
             for i, (name, word, form, text) in enumerate(
                 [
@@ -835,29 +892,25 @@ class MorphologyTests(unittest.TestCase):
             db.execute("UPDATE pages SET markdown='Мне нужен рабочий день.' WHERE id=1")
         options = dict(all_books=True, entry_ids=list(range(10, 17)))
         report = search.reconcile(self.live, self.root / "backups", **options)
-        self.assertEqual(
-            {p["entry_id"] for p in report["proposed_references"]},
-            {10, 11, 12, 13},
-            report["proposed_references"],
-        )
+        self.assertEqual(report["proposed_references"], [])
         self.assertEqual(report["match_counts"]["inflected expression"], 2)
-        self.assertEqual(report["new_review_candidates"], 4)
+        self.assertEqual(report["new_review_candidates"], 9)
         report = search.reconcile(
             self.live, self.root / "backups", confirmed=True, **options
         )
-        self.assertEqual(report["applied_references"], 4)
+        self.assertEqual(report["applied_references"], 0)
         with read_database(self.live) as db:
             self.assertEqual(
                 db.execute("SELECT count(*) FROM lexeme_pages").fetchone()[0], 7
             )
-            self.assertTrue(
-                db.execute(
-                    "SELECT 1 FROM lexeme_book_refs WHERE lexeme_id=10"
-                ).fetchone()
-            )
             self.assertFalse(
                 db.execute(
-                    "SELECT 1 FROM book_reference_review WHERE lexeme_id=11 AND page_id=1"
+                    "SELECT 1 FROM lexeme_book_occurrences WHERE lexeme_id=10"
+                ).fetchone()
+            )
+            self.assertTrue(
+                db.execute(
+                    "SELECT 1 FROM book_reference_review WHERE lexeme_id=11"
                 ).fetchone()
             )
             self.assertEqual(
@@ -906,6 +959,56 @@ class MorphologyTests(unittest.TestCase):
         self.assertEqual(report["proposed_references"][0]["format"], "shared_verb_pair")
         self.assertEqual(report["glossary_example_blocks_resolved"], 1)
 
+    def test_staged_sense_guard_and_legacy_checkpoints(self):
+        import json
+        from processing import book_membership as membership, staged_references
+
+        self.scan(confirmed=True)
+        with read_database(self.live) as db:
+            item = staged_references.groups(db)[0][(1, 1)][0]
+        value = dict(
+            decision="present", confidence="high", reason="Money.", excerpt=item["page"]
+        )
+        record = dict(
+            fingerprint=repair.fingerprint(item),
+            model="openai/test-astra",
+            result=value,
+        )
+        path = membership._path(self.root, item)
+        path.write_text(json.dumps(record))
+        self.assertEqual(membership._saved(self.root, item)[4], "present")
+        record["sense_review"] = 1
+        for sid in (None, True, 999):
+            value["sense_id"] = sid
+            path.write_text(json.dumps(record))
+            self.assertEqual(membership._saved(self.root, item)[4], "uncertain")
+        value["sense_id"] = 1
+        path.write_text(json.dumps(record))
+        self.assertEqual(membership._saved(self.root, item)[4], "present")
+
+    def test_duplicate_expressions_need_an_editor_and_third_page_is_reachable(self):
+        from processing import staged_references
+
+        with write_database(self.live) as db:
+            db.executescript("""
+                INSERT INTO pages VALUES(5,1,9,7,'У меня много денег. Они говорят друг с другом.','test');
+                INSERT INTO lexemes(id,lemma,pos,entry_type) VALUES
+                    (4,'друг с другом','NPRO','expression'),(5,'друг с другом','OTHER','expression');
+                INSERT INTO senses(lexeme_id,meaning) VALUES(4,'with each other'),(5,'with each other');
+            """)
+        self.scan(confirmed=True, all_books=True)
+        with read_database(self.live) as db:
+            groups, held, _ = staged_references.groups(db)
+            self.assertEqual(held, 2)
+            self.assertFalse({(4, 1), (5, 1)} & groups.keys())
+            self.assertEqual(len(groups[1, 1]), 3)
+            self.assertEqual(
+                len(staged_references.groups(db, scope={(1, 1)})[0][1, 1]), 2
+            )
+            self.assertEqual(
+                search.exclusion_report(db)["visible_after_excluding_all_books"], 5
+            )
+
     def test_staged_astra_is_scoped_resumable_and_abstention_stays_reviewable(self):
         import json
         from processing import book_membership as membership
@@ -920,6 +1023,7 @@ class MorphologyTests(unittest.TestCase):
                 "results": [
                     dict(
                         key=entry["key"],
+                        sense_id=entry["meanings"][0]["id"],
                         decision="present",
                         reason="Genitive plural.",
                         excerpt=data["page"],
@@ -981,6 +1085,7 @@ class MorphologyTests(unittest.TestCase):
                 "results": [
                     dict(
                         key=entry["key"],
+                        sense_id=entry["meanings"][0]["id"],
                         decision="present",
                         reason="Money is missing.",
                         excerpt=data["page"],

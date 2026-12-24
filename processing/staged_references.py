@@ -1,5 +1,6 @@
 """Bounded second opinion on unresolved, current textbook passages."""
 
+from collections import Counter
 import json
 import re
 
@@ -9,6 +10,12 @@ from . import reference_inference
 PROMPT = """These are unresolved morphological matches. A form generated from a
 paradigm, similar spelling, title, or neighbouring entry alone is never proof.
 For expressions verify the whole construction and intended sense together.
+For every present result also include integer sense_id identifying the active
+meaning actually illustrated, and explain the grammatical reading in context.
+A component citation never proves the phrase. Account for prepositions and
+syntax immediately outside the excerpt. For example, в настоящее время
+means currently and does not illustrate the grammatical present tense.
+A proper name or title never establishes a common meaning by itself.
 For a geographical sense require an actual place, never a person or brand.
 A paired glossary may establish a verb if the translation identifies its
 sense. A previous example-quality objection does not decide membership.
@@ -18,10 +25,17 @@ all occurrences on the page. Otherwise abstain if no clear positive witness.
 
 
 def groups(db, *, entry_ids=(), record=None, scope=None):
-    """At most two different pages per missing entry/book. Stop at a witness."""
+    """One surface per page. Stop at a witness. Bound unattended imports."""
     excluded = book_refs.set_aside(db) | set(lexical.active(db))
+    # The same expression may still exist under two POS codes. An AI
+    # witness for one must not silently choose between distinct records.
+
+    counts = Counter(lemma for wid, lemma in db.execute("""SELECT id,lemma FROM lexemes
+        WHERE human_status!='hidden' AND instr(lemma,' ')>0""") if wid not in excluded)
+    duplicates = {lemma for lemma, count in counts.items() if count > 1}
     result = {}
     seen = set()
+    held = set()
     for r in db.execute(review.OPEN + """
         SELECT r.*,a.book_id FROM available a JOIN book_reference_review r ON r.id=a.id
         JOIN groups g ON g.lexeme_id=a.lexeme_id AND g.book_id=a.book_id
@@ -34,7 +48,7 @@ def groups(db, *, entry_ids=(), record=None, scope=None):
             wid in excluded
             or (entry_ids and wid not in entry_ids)
             or (scope is not None and pair not in scope)
-            or len(result.get(pair, ())) >= 2
+            or (scope is not None and len(result.get(pair, ())) >= 2)
             or (wid, pid) in seen
         ):
             continue
@@ -43,6 +57,9 @@ def groups(db, *, entry_ids=(), record=None, scope=None):
             continue
         item, _, prior, snapshot = review.source(db, r)
         if snapshot != r["snapshot"] or review.conflicts(prior):
+            continue
+        if item["word"]["lemma"] in duplicates:
+            held.add(pair)
             continue
         if not any(s["meaning"].strip() for s in item["meanings"]):
             continue
@@ -76,10 +93,18 @@ def groups(db, *, entry_ids=(), record=None, scope=None):
                 ],
                 (),
             )
-    return result, 0, 0
+    return result, len(held), 0
 
 
-def validate_witness(row):
+def validate_witness(row, item, value, *, legacy=False):
+    # A legacy single-sense review already identified one precise target.
+    # With multiple meanings there is no way to recover the chosen one.
+    active = {s["id"] for s in item["meanings"] if s["meaning"].strip()}
+    sid = value.get("sense_id")
+    if not (legacy and sid is None and len(active) == 1):
+        if type(sid) is not int or sid not in active:
+            raise ValueError("No current meaning selected")
+
     # The general checker tokenizes punctuation. A discovered expression must
     # also remain contiguous inside the chosen quotation, including boundaries.
     if " " in row[2] and not re.search(

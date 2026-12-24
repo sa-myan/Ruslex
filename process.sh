@@ -329,8 +329,14 @@ case "$command" in
     compose run --rm --no-deps promoter python -m processing.cli book-families-apply "$name" --confirm
     compose run --rm --no-deps worker python -m processing.cli book-paronyms-run "$name" "$@"
     compose run --rm --no-deps promoter python -m processing.cli book-paronyms-apply "$name" --confirm
-    compose run --rm --no-deps promoter python -m processing.cli book-reconcile-new "$name" --confirm
     reference_model=${RUSLEX_REFERENCE_MODEL-$(sed -n 's/^RUSLEX_REFERENCE_MODEL=//p' .env | tail -n 1)}
+    if [ -n "$reference_model" ]; then
+      compose run --rm --no-deps worker python -m processing.cli identity-audit run "$name" --scope imported --model "$reference_model" "$@"
+      compose run --rm --no-deps promoter python -m processing.cli identity-audit apply "$name" --scope imported --confirm
+    else
+      echo 'Offline reference scan only. Name and passage checks require RUSLEX_REFERENCE_MODEL.'
+    fi
+    compose run --rm --no-deps promoter python -m processing.cli book-reconcile-new "$name" --confirm
     if [ -n "$reference_model" ]; then
       compose run --rm --no-deps worker python -m processing.cli book-reference-review run "$name" --review-import --model "$reference_model" "$@"
       compose run --rm --no-deps promoter python -m processing.cli book-reference-review apply "$name" --review-import --confirm

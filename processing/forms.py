@@ -34,7 +34,10 @@ invent an analysis, and never exclude it merely because it is unfamiliar.
 Admit geographical names including cities, countries and rivers when context
 establishes a place. Use usage="geography" and the canonical nominative lemma.
 Exclude only purely personal names. For shop or organization labels like магазин
-«Зенит» choose review with usage="organization" at the decision level. Never
+«Зенит» choose review with usage="organization" at the decision level.
+For names of products, brands, publications and programs used only as labels,
+choose review with usage="title". Do not discard an independent ordinary
+reading on another page. Do not attach a title-only page to that reading. Never
 label planets as geographical places. Compare ALL contexts. A city, personal name
 and ordinary word may share the spelling. For mixed uses add mixed=true and admit
 only independently supported identities. Distinguish predicate мне легко (PRED)
@@ -191,7 +194,7 @@ def validate_decisions(batch: list[dict], response: dict) -> list:
         action = item.get("decision")
         if action not in {"admit", "exclude", "review"}:
             raise ValueError("Invalid review decision")
-        if item.get("usage") == "organization":
+        if item.get("usage") in ("organization","title"):
             action = "review"
         confidence = item.get("confidence", "low")
         entries = []

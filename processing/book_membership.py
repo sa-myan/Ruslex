@@ -6,7 +6,7 @@ the live DB.
 """
 import json
 import re
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from contextlib import nullcontext
 
 from lexicon_core import book_refs, repair
@@ -157,7 +157,13 @@ def _saved(work, item):
         raise ValueError("Saved membership checkpoint mismatch")
     row = book_refs.check_row(item, record["result"], record["model"])
     if "staged_snapshot" in item and row[4] == "present":
-        staged_references.validate_witness(row)
+        try:
+            staged_references.validate_witness(row,item,record["result"],
+                                              legacy=record.get("sense_review") is None)
+        except ValueError:
+            # Keep the old checkpoint. An ambiguous legacy verdict needs an editor.
+            row = book_refs.check_row(item, {"decision":"uncertain","confidence":"low",
+                "reason":"Saved witness does not identify a current sense"},record["model"])
     return row
 
 
@@ -242,7 +248,7 @@ def run(source, work, *, model, workers=1, max_items=None, provider=opencode,
             try:
                 row = book_refs.check_row(item, value, model)
                 if staged and row[4] == "present":
-                    staged_references.validate_witness(row)
+                    staged_references.validate_witness(row,item,value)
             except (ValueError, KeyError, TypeError):
                 value = {"decision":"uncertain","confidence":"low","excerpt":"",
                          "reason":"Source witness or decision could not be validated"}
@@ -250,13 +256,15 @@ def run(source, work, *, model, workers=1, max_items=None, provider=opencode,
             if (fresh or staged) and actual != model:
                 raise RuntimeError("Reference review received a result from a different model")
             atomic_json(_path(work,item), {"fingerprint":repair.fingerprint(item),
-                       "result":value,"model":actual})
+                       "result":value,"model":actual,**({"sense_review":1} if staged else {})})
 
         def batch(items):
             payload = {"page":items[0]["page"],
                        "entries":[{k:v for k,v in item.items() if k!="page"} for item in items]}
             guidance = TEACHING_PROMPT if teaching else staged_references.PROMPT if staged else ""
-            prompt = guidance + PROMPT + json.dumps(payload, ensure_ascii=False)
+            schema = PROMPT.replace('"decision":"present|rejected|uncertain"',
+                '"sense_id":123,"decision":"present|rejected|uncertain"') if staged else PROMPT
+            prompt = guidance + schema + json.dumps(payload, ensure_ascii=False)
             for attempt in range(2):
                 try:
                     with requested_model_only() if fresh or staged else nullcontext():
@@ -279,27 +287,37 @@ def run(source, work, *, model, workers=1, max_items=None, provider=opencode,
                     if attempt:
                         raise
                     prompt += "\nReturn the requested JSON with exactly the supplied key."
-        while max_items is None or done < max_items:
-            tasks = []
-            resolved = 0
-            for items in groups.values():
-                saved = [_saved(work,i) for i in items]
-                if any(r and r[4]=="present" for r in saved):
-                    resolved += 1
-                    continue
-                next_item = next((i for i,r in zip(items,saved) if r is None), None)
-                if next_item is not None:
-                    tasks.append(next_item)
+        # Read historical checkpoints once. A long tail of pages for one
+        # ambiguous word should not rescan thousands of unrelated files.
+        pending = {}
+        for pair, items in groups.items():
+            saved = [_saved(work, i) for i in items]
+            if any(r and r[4] == "present" for r in saved):
+                resolved += 1
+            else:
+                queue = deque(i for i, r in zip(items, saved) if r is None)
+                if queue:
+                    pending[pair] = queue
+        while pending and (max_items is None or done < max_items):
+            pairs = list(pending)
             if max_items is not None:
-                tasks = tasks[:max_items-done]
-            if not tasks:
-                break
+                pairs = pairs[:max_items-done]
+            tasks = [pending[pair].popleft() for pair in pairs]
             by_page = {}
             for item in tasks:
                 by_page.setdefault(item["link"]["page_id"],[]).append(item)
             batches = [items[k:k+8] for items in by_page.values() for k in range(0,len(items),8)]
             print(f"[AI book-reference-review] checking {len(tasks)} missing pairs in {len(batches)} batches; {resolved} already confirmed in checkpoints", flush=True)
             checkpointed_batches(batches, workers=workers, run=batch)
+            for pair, item in zip(pairs, tasks):
+                row = _saved(work, item)
+                if not row:
+                    raise RuntimeError("Missing reference checkpoint after review")
+                if row[4] == "present":
+                    resolved += 1
+                    del pending[pair]
+                elif not pending[pair]:
+                    del pending[pair]
             done += len(tasks)
         return {**_report(groups, blocked, work, report_proofs=fresh or staged), "new_checks":done, "live_mutation":"none"}
 

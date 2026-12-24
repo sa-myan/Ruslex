@@ -122,3 +122,13 @@ it('can hide pending matches in excluded books and inspect the last scan', async
   change('Book 1', 'ignore');
   await waitForBookFilter({ exclude_pending: [], exclude_book_id: [] });
 });
+
+it('explains excluding every book and keeps the titles filter in the URL', async () => {
+  history.replaceState({}, '', '/?exclude_book_id=1&exclude_book_id=2&exclude_book_id=3');
+  component = mount(Search, { target: document.body });
+  await vi.waitFor(() => expect(document.body.textContent).toContain('no confirmed book reference'));
+  change('Names and vocabulary', 'title');
+  await waitForBookFilter({ identity: ['title'], exclude_book_id: ['1', '2', '3'] });
+  change('Book 1', 'ignore');
+  await vi.waitFor(() => expect(document.body.textContent).not.toContain('no confirmed book reference'));
+});

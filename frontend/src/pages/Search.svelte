@@ -287,7 +287,8 @@
         <option value="geography">Geographical names</option>
         <option value="aside">All names set aside</option>
         <option value="person">People</option>
-        <option value="organization">Organization names only</option>
+        <option value="organization">Organizations</option>
+        <option value="title">Titles and brands</option>
         <option value="linked">Grouped entries and dependent forms</option>
         <option value="all">All entries including grouped forms and names</option>
       </select>
@@ -445,6 +446,9 @@
     {/if}
     {#if excludedLabels.length}
       Excluding entries {bookBasis === "verified" ? "with saved evidence in" : "associated with"} {excludedLabels.join(' or ')}.{#if excludePending} Pending and deferred matches are excluded too.{/if}
+      {#if books.length && books.every((book) => excludedBooks.includes(String(book.id)))}
+        <span class="block mt-1">{bookBasis === "verified" ? "These entries have no saved examples in the selected books. They may still have confirmed references." : "These entries have no confirmed book reference. Some may appear in the text and still need review."}</span>
+      {/if}
     {/if}
   </p>
 {/if}
@@ -482,7 +486,7 @@
         >
         {#if word.entry_type === 'abbreviation'}<span class="badge badge-outline">Abbreviation</span
           >{/if}
-        {#if word.identity_kind}<span class="badge badge-outline">{word.identity_kind === 'geography' ? 'Place' : word.identity_kind === 'person' ? 'Person' : 'Organization'}</span>{/if}
+        {#if word.identity_kind}<span class="badge badge-outline">{word.identity_kind === 'geography' ? 'Place' : word.identity_kind === 'person' ? 'Person' : word.identity_kind === 'title' ? 'Title or brand' : 'Organization'}</span>{/if}
         {#if word.aspect}<span class="badge badge-outline">{word.aspect}</span>{/if}
         {#if $reviewMode}<span class="badge badge-warning">{word.human_status}</span>{/if}
       </div>

@@ -41,6 +41,16 @@ Rehearsal and smoke testing operate on disposable database copies. Deploy stops 
 
 In Django admin, explicitly grant **Processing observer** to accounts that should see the Processing page. **Query user** remains a separate explicit grant. Editor, Reviewer and staff status alone do not confer database-query or processing access.
 
+## Reference and name review (core version 9)
+
+The coordinated deployment archives only positive checks produced by
+`deterministic:shared-expression-v1` in `_rx_retired_expression_checks`.
+It preserves their witnesses, original source history, approved examples,
+independent checks and all processing workspaces. The same upgrade adds
+private usage labels and clear decisions. After deployment, follow
+[Name review](BOOK_PROCESSING.md#review-how-names-are-used) and run the
+full reference scan. Use the original staged audit name to reuse results.
+
 ## Paronym explanations (core schema version 2)
 
 Saved paronyms now have a public **Difference in usage**, separate from private relationship notes. Approving an audit keeps its AI explanation with the pair; **Work mode → Edit** on either word page lets an editor change or clear the displayed text. The original AI explanation remains available, and Undo refuses to discard later edits. The Relationships catalogue also displays the contrast.

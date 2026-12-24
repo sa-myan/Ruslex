@@ -101,6 +101,87 @@ class IdentityTests(unittest.TestCase):
         self.task("clear", selected=["entry-1"], confirmed=True)
         self.assertEqual(self.task()["remaining"], 0)
 
+    def test_usage_reuses_review_without_editing_curated_geography(self):
+        with write_database(self.path) as db:
+            db.execute(
+                "UPDATE lexemes SET notes='private',human_status='kept' WHERE id=2"
+            )
+            db.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(2,'Yaroslavl')")
+        self.task("run")
+        preview = self.task(scope="usage", details=True)
+        self.assertEqual(preview["reused_identity_checks"], 3)
+        self.assertEqual(preview["remaining_ai_entries"], 0)
+        self.assertEqual(preview["ready"], 3, preview)
+        result = self.task("apply", scope="usage", confirmed=True)
+        self.assertEqual(result["applied"], 3)
+        self.assertEqual(self.task(scope="usage")["ready"], 0)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(
+                book_refs.name_kinds(db),
+                {1: "organization", 2: "geography", 3: "person"},
+            )
+            self.assertEqual(book_refs.set_aside(db), {1, 3})
+            self.assertEqual(
+                db.execute("SELECT notes FROM lexemes WHERE id=2").fetchone()[0],
+                "private",
+            )
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM lexeme_book_occurrences").fetchone()[
+                    0
+                ],
+                0,
+            )
+            db.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(1,'zenith')")
+            self.assertEqual(book_refs.set_aside(db), {3})
+        self.task("clear", scope="usage", selected=["entry-3"], confirmed=True)
+        self.assertEqual(self.task(scope="usage")["outcomes"]["manually_cleared"], 1)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(book_refs.set_aside(db), set())
+
+    def test_old_geography_without_a_gloss_only_rechecks_the_missing_link(self):
+        with write_database(self.path) as db:
+            db.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(2,'Yaroslavl')")
+
+        def no_gloss(prompt, *args):
+            result = answer(prompt)
+            result.pop("meaning")
+            return result
+
+        self.task("run", provider=no_gloss)
+        self.assertEqual(self.task("run", scope="usage")["new_checks"], 1)
+        self.assertEqual(
+            self.task("run", scope="usage", provider=None)["new_checks"], 0
+        )
+        self.assertEqual(self.task(scope="usage")["outcomes"]["geography"], 1)
+
+    def test_title_only_is_reversible_and_other_uses_are_protected(self):
+        with write_database(self.path) as db:
+            db.executescript("""
+                INSERT INTO lexemes(id,lemma,pos) VALUES(4,'огонёк','NOUN'),(5,'марс','NOUN');
+                INSERT INTO pages VALUES(4,1,4,4,'Читаю журнал «Огонёк».','test'),
+                    (5,1,5,5,'Виден Марс.','test');
+                INSERT INTO senses(lexeme_id,meaning) VALUES(4,'light');
+                UPDATE lexemes SET human_status='kept' WHERE id=3;
+            """)
+
+        def classify(prompt, *args):
+            r = answer(prompt)
+            self.assertNotEqual(r["case"], "entry-5")
+            if r["case"] == "entry-4":
+                r["decision"] = "title"
+            if r["case"] == "entry-1":
+                r["exclusive"] = False
+            return r
+
+        self.task("run", scope="usage", provider=classify)
+        report = self.task("apply", scope="usage", confirmed=True)
+        self.assertEqual(report["outcomes"]["mixed_or_sampled"], 1)
+        self.assertEqual(report["outcomes"]["curated"], 1)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(book_refs.set_aside(db), {4})
+            db.execute("INSERT INTO lexeme_pages VALUES(4,2,'огонёк','new',1)")
+            self.assertEqual(book_refs.set_aside(db), set())
+
     def test_manual_is_read_only(self):
         with write_database(self.path) as db:
             repair.remove(
@@ -405,7 +486,9 @@ class IdentityTests(unittest.TestCase):
                 [(2, 2)],
             )
             self.assertFalse(db.execute("SELECT 1 FROM lexeme_names").fetchone())
-            self.assertEqual(db.execute(book_refs.REVIEWED_PLACES).fetchall(), [(2, "geography")])
+            self.assertEqual(
+                db.execute(book_refs.REVIEWED_PLACES).fetchall(), [(2, "geography")]
+            )
             db.execute("UPDATE senses SET meaning='magazine' WHERE lexeme_id=2")
             self.assertFalse(db.execute(book_refs.REVIEWED_PLACES).fetchall())
             db.rollback()
@@ -838,7 +921,7 @@ class IdentityTests(unittest.TestCase):
     def test_v7_additive_and_duplicate_upgrade(self):
         with sqlite3.connect(self.path) as db:
             db.execute("DROP TABLE lexical_links")
-            db.execute("DELETE FROM _rx_versions WHERE version=8")
+            db.execute("DELETE FROM _rx_versions WHERE version>=8")
             db.commit()
             prior = list(db.execute("SELECT * FROM lexeme_book_refs"))
             self.assertTrue(repair.migrate(db)["changed"])

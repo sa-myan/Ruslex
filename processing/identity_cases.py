@@ -156,17 +156,20 @@ def collect(db, root, scope, selected, *, tolerate_stale=False):
         """SELECT l.id,n.kind FROM lexemes l JOIN lexeme_names n ON l.id=n.lexeme_id
             AND (l.lemma,l.pos,l.entry_type)=(n.lemma,n.pos,n.entry_type)"""
     ):
-        words[wid]["kind"] = kind
+        if wid in words:
+            words[wid]["kind"] = kind
     for wid, bid in db.execute(
         """SELECT DISTINCT o.lexeme_id,p.book_id FROM lexeme_book_occurrences o
             JOIN pages p ON p.id=o.page_id ORDER BY 1,2"""
     ):
-        words[wid].setdefault("books", []).append(bid)
+        if wid in words:
+            words[wid].setdefault("books", []).append(bid)
     for wid, phrase in db.execute(
         """SELECT DISTINCT c.word_id,l.lemma FROM expression_components c
              JOIN lexemes l ON l.id=c.expression_id ORDER BY 1,2"""
     ):
-        words[wid].setdefault("components_of", []).append(phrase)
+        if wid in words:
+            words[wid].setdefault("components_of", []).append(phrase)
     prior = defaultdict(list)
     for wid, pid, reason, actor in db.execute(
         """SELECT lexeme_id,page_id,reason,model FROM lexeme_book_prior WHERE blocks=1
@@ -206,11 +209,14 @@ def collect(db, root, scope, selected, *, tolerate_stale=False):
         gaps = {
             r[0]
             for r in db.execute("SELECT DISTINCT lexeme_id FROM lexeme_book_refs")
-            if not any(k in words[r[0]] for k in ("meanings", "inactive", "books"))
+            if r[0] in words
+            and not any(k in words[r[0]] for k in ("meanings", "inactive", "books"))
         }
         saved = _saved(db, root / "context-meanings", gaps, tolerate_stale)
         for wid, w in words.items():
-            if w.get("kind") or w["entry_type"] == "abbreviation":
+            if scope != "usage" and (
+                w.get("kind") or w["entry_type"] == "abbreviation"
+            ):
                 continue
             tags = set()
             if w["entry_type"] == "word":
@@ -231,7 +237,8 @@ def collect(db, root, scope, selected, *, tolerate_stale=False):
                 continue
             old = saved.get(wid)
             if (
-                not suspects
+                scope != "usage"
+                and not suspects
                 and f"entry-{wid}" not in selected
                 and (
                     (wid not in gaps and w.get("meanings"))
@@ -250,8 +257,12 @@ def collect(db, root, scope, selected, *, tolerate_stale=False):
             if old:
                 case["earlier_review"] = old
             cases[f"entry-{wid}"] = case
-        for row in repair.rows(
-            db, "SELECT * FROM reviews WHERE status='excluded' ORDER BY id"
+        for row in (
+            ()
+            if scope == "usage"
+            else repair.rows(
+                db, "SELECT * FROM reviews WHERE status='excluded' ORDER BY id"
+            )
         ):
             if manual(row) or not row["model"].strip():
                 continue
@@ -308,10 +319,13 @@ def collect(db, root, scope, selected, *, tolerate_stale=False):
             parts = tuple(mr.key(normalize(form)).split())
             if parts:
                 index[parts[0]][parts].setdefault(key, {})[normalize(form)] = "analysis"
+    phrases = (
+        mr.reference_inference.Phrases(searchable, morph) if scope == "usage" else None
+    )
     for pid, bid, printed, text in db.execute(
         "SELECT id,book_id,printed_page,markdown FROM pages ORDER BY id"
     ):
-        hits = mr.matches(text, index, {})
+        hits = mr.matches(text, index, {}, phrases)
         for (key, surface), spans in hits.items():
             c = cases[key]
             if c.get("book_id", bid) != bid or c.get("page_id", pid) != pid:
@@ -373,5 +387,8 @@ def collect(db, root, scope, selected, *, tolerate_stale=False):
             group = (p["book_id"], p["surface"], p["capital"])
             (other if group in seen else first).append(p)
             seen.add(group)
+        if scope == "usage":
+            # Keep the standard slice intact so older checkpoints still match.
+            c["_all"] = first + other
         c["passages"] = (first + other)[:16]
     return cases
