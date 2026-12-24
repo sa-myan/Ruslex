@@ -46,8 +46,8 @@ def _unconfirmed_entries(db):
     """)}
 
 
-def _scan(db):
-    missing = _unconfirmed_entries(db)
+def _scan(db, *, targets=None, books=None, confirmed=()):
+    missing = _unconfirmed_entries(db) if targets is None else targets
     words = repair.rows(db, """
         SELECT id,lemma,pos,entry_type FROM lexemes WHERE human_status!='hidden'
     """)
@@ -82,13 +82,17 @@ def _scan(db):
     accepted = {}
     blocked_matches = {}
     pages_scanned = 0
+    only_book = next(iter(books)) if books and len(books) == 1 else None
     for page in db.execute("""
         SELECT p.id,p.book_id,p.printed_page,p.markdown,b.title
         FROM pages p JOIN books b ON b.id=p.book_id
+        WHERE (? IS NULL OR p.book_id=?)
         ORDER BY p.book_id,p.pdf_page
-    """):
-        pages_scanned += 1
+    """, (only_book,only_book)):
         page_id, book_id, printed_page, markdown, title = page
+        if books is not None and book_id not in books:
+            continue
+        pages_scanned += 1
         tokens = book_refs.surface_tokens(markdown)
         for offset, token in enumerate(tokens):
             for wid, wanted in by_headword.get(token, ()):
@@ -104,7 +108,7 @@ def _scan(db):
             if len(matching) != 1:
                 continue
             wid = next(iter(matching))
-            if wid not in targets or (wid, book_id) in accepted:
+            if wid not in targets or (wid, book_id) in accepted or (wid, book_id) in confirmed:
                 continue
             if (wid, page_id) in blocked:
                 blocked_matches[wid, page_id] = {
@@ -136,7 +140,7 @@ def _scan(db):
             except ValueError:
                 continue
             accepted[wid, book_id] = (row, {
-                "entry_id": wid, "lemma": word["lemma"], "book": title,
+                "entry_id": wid, "lemma": word["lemma"], "book": title, "book_id":book_id,
                 "page_id": page_id, "printed_page": printed_page, "witness": row[10],
             })
 

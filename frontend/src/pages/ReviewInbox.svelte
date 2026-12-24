@@ -11,6 +11,7 @@
   import RelationshipReview from './RelationshipReview.svelte';
   import FamilyReview from './FamilyReview.svelte';
   import OcrReview from './OcrReview.svelte';
+  import ReferenceReview from './ReferenceReview.svelte';
   import AIReview from './AIReview.svelte';
 
   type Category = {
@@ -80,6 +81,8 @@
   {#key selected}
     {#if selected === 'ai' && $editMode}
       <AIReview />
+    {:else if selected === 'references' && $editMode}
+      <ReferenceReview />
     {:else if selected === 'ocr' && $editMode}
       <OcrReview />
     {:else if selected === 'lexemes' && $reviewMode}

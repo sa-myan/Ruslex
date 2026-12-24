@@ -6,6 +6,7 @@ from .storage import atomic_json
 
 REQUIREMENTS = "book_finish_requirements.json"
 STRESS_SUGGESTIONS = "stress_suggestions_completion.json"
+REFERENCES = "book_references_completion.json"
 PARONYMS = "book_paronyms_completion.json"
 
 
@@ -23,14 +24,18 @@ def required(work: Path, book: str) -> bool:
     path = work / REQUIREMENTS
     if not path.is_file():
         return False
-    if json.loads(path.read_text(encoding="utf-8")) != {"book": book, "version": 1}:
+    if json.loads(path.read_text(encoding="utf-8")) not in ({"book": book, "version": 1}, {"book": book, "version": 2}):
         raise RuntimeError("Invalid book-finish requirements")
     return True
 
 
-def enroll(work: Path, book: str) -> None:
+def references_required(work: Path, book: str) -> bool:
+    return required(work, book) and json.loads((work / REQUIREMENTS).read_text())["version"] == 2
+
+
+def enroll(work: Path, book: str, *, references=False) -> None:
     if not required(work, book):
-        atomic_json(work / REQUIREMENTS, {"book": book, "version": 1})
+        atomic_json(work / REQUIREMENTS, {"book": book, "version": 2 if references else 1})
 
 
 def enroll_unfinished(work: Path, book: str) -> None:

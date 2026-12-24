@@ -128,6 +128,12 @@ The optional `--workers 3` affects only its AI analysis stages.
    Stage validated proposals in the existing paronym inbox; existing exact
    review scopes and decisions are retained. No synonym is removed until
    approved in the paronym review.
+5. For newly created workspaces, run the offline
+   [morphological reference search](BOOK_PROCESSING.md#reconcile-book-references-by-russian-inflection)
+   on this book only. Skip confirmed entries, accept strict glossary proofs
+   and stage unresolved passages in **Review inbox → Book references**.
+   This stage has its own completion receipt and makes no AI calls. Existing
+   workspaces keep their original requirements.
 
 New and unfinished book workspaces use versioned finish requirements.
 A book with no new word entries completes paronyms with zero AI calls.

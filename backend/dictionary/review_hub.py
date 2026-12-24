@@ -108,6 +108,14 @@ def summary(*, can_review: bool, can_edit: bool) -> dict:
             "pending": counts.get("pending", 0), "deferred": counts.get("deferred", 0),
             "available": _has("paronym_review_items"),
         })
+    if can_edit and _has("book_reference_review"):
+        from lexicon_core import reference_review
+        counts = reference_review.counts(connections[LEXICON].connection)
+        categories.append({
+            "id": "references", "label": "Book references",
+            "pending": counts.get("pending", 0), "deferred": counts.get("deferred", 0),
+            "available": True,
+        })
     if can_edit and _has("family_review_items"):
         from .family_api import review_counts
         connection = connections[LEXICON]

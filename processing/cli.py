@@ -144,6 +144,13 @@ def main(argv=None):
     upgrade.add_argument("--confirm", action="store_true")
     refs = commands.add_parser("book-references", help="Recover book provenance from promoted workspaces, without AI")
     refs.add_argument("--confirm", action="store_true")
+    reconcile = commands.add_parser("book-reconcile", help="Search for missing book references using Russian inflections, offline")
+    reconcile.add_argument("--all-books", action="store_true", help="Include missing books for partially referenced entries")
+    reconcile.add_argument("--entry-id", action="append", type=int, default=[], help="Limit to these entries and show passages")
+    reconcile.add_argument("--confirm", action="store_true", help="Apply strict glossary proofs and stage ambiguous passages for editors")
+    finish_refs = commands.add_parser("book-reconcile-new", help="Reconcile a newly promoted book")
+    add_workspace(finish_refs)
+    finish_refs.add_argument("--confirm", action="store_true", required=True)
     refs.add_argument("--scan", action="store_true",
                       help="Find explicit bilingual glossary references in saved OCR")
     ref_review = commands.add_parser("book-reference-review", help="Review only unresolved book membership")
@@ -697,7 +704,7 @@ def main(argv=None):
         book_writers = {
             "book-run", "book-promote", "book-aftercare", "book-stress-run",
             "book-stress-apply", "book-families-run", "book-families-apply",
-            "book-paronyms-run", "book-paronyms-apply", "import-ocr", "resolve",
+            "book-paronyms-run", "book-paronyms-apply", "book-reconcile-new", "import-ocr", "resolve",
             "reopen-excluded", "decide-form", "enrich-prepare", "enrich-run",
             "enrich-apply", "promote",
         }
@@ -720,6 +727,13 @@ def main(argv=None):
             from .workspace_upgrade import upgrade
 
             result = upgrade(LIVE_DB, workspace_dir(args.name), confirmed=args.confirm)
+        elif args.command == "book-reconcile":
+            from .morphology_references import reconcile
+            result = reconcile(LIVE_DB, BACKUP_ROOT, confirmed=args.confirm,
+                               all_books=args.all_books, entry_ids=args.entry_id)
+        elif args.command == "book-reconcile-new":
+            from .morphology_references import finish
+            result = finish(LIVE_DB, workspace_dir(args.name), BACKUP_ROOT)
         elif args.command == "book-references":
             if args.scan:
                 from .book_reference_scan import scan

@@ -141,7 +141,7 @@ class ProcessingLauncherTest(unittest.TestCase):
         result = self.run_command("book-finish", "test_book", "--confirm")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.log_lines()
-        self.assertEqual(len(calls), 9)
+        self.assertEqual(len(calls), 10)
         self.assertTrue(calls[0].endswith("media-init"))
         self.assertIn("promoter python -m processing.cli book-promote test_book --confirm",
                       calls[1])
@@ -154,6 +154,8 @@ class ProcessingLauncherTest(unittest.TestCase):
         self.assertIn("promoter python -m processing.cli book-families-apply test_book --confirm", calls[6])
         self.assertIn("worker python -m processing.cli book-paronyms-run test_book", calls[7])
         self.assertIn("promoter python -m processing.cli book-paronyms-apply test_book --confirm", calls[8])
+
+        self.assertIn("promoter python -m processing.cli book-reconcile-new test_book --confirm", calls[9])
 
     def test_book_finish_worker_limit_only_passes_to_ai_stages(self):
         result = self.run_command("book-finish", "test_book", "--confirm", "--workers", "4")

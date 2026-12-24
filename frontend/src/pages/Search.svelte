@@ -21,6 +21,8 @@
     '': 'Any',
     confirmed: 'Confirmed book reference',
     unconfirmed: 'Unconfirmed book source',
+    pending: 'Pending or deferred book review',
+    no_hits: 'No hits in last full scan',
     none: 'No recorded book source',
   };
   type ReferenceStatus = keyof typeof referenceStatuses;
@@ -39,12 +41,14 @@
     initialBookIds.length ? initialBookIds : legacyBookId ? [legacyBookId] : [],
   );
   let excludedBooks = $state([...new Set(initial.getAll('exclude_book_id'))]);
+  let excludePending = $state(initial.get('exclude_pending') === '1');
   let bookMatch = $state<BookMatch>(
     initialBookMatch === 'all' || initialBookMatch === 'one' ? initialBookMatch : 'any',
   );
   let bookBasis = $state(initial.get("book_basis") === "verified" ? "verified" : "recorded");
   let referenceStatus = $state<ReferenceStatus>(
     initialReferenceStatus === 'confirmed' || initialReferenceStatus === 'unconfirmed' ||
+      initialReferenceStatus === 'pending' || initialReferenceStatus === 'no_hits' ||
       initialReferenceStatus === 'none' ? initialReferenceStatus : '',
   );
   let pageBookId = $state(initial.get('page_book_id') ?? '');
@@ -135,6 +139,7 @@
   function clearBooks(): void {
     includedBooks = [];
     excludedBooks = [];
+    excludePending = false;
     bookMatch = 'any';
     bookBasis = 'recorded';
     referenceStatus = '';
@@ -155,6 +160,7 @@
     for (const id of includedBooks) params.append('include_book_id', id);
     for (const id of excludedBooks) params.append('exclude_book_id', id);
     if (bookBasis === 'verified') params.set('book_basis', bookBasis);
+    if (excludedBooks.length && excludePending) params.set('exclude_pending', '1');
     if (referenceStatus) params.set('reference_status', referenceStatus);
     if (includedBooks.length > 1 && bookMatch !== 'any') params.set('book_match', bookMatch);
     if (pageRangeActive && pageBookId) params.set('page_book_id', pageBookId);
@@ -321,6 +327,12 @@
       {#if referenceStatus === 'unconfirmed'}
         <p class="text-xs opacity-65 mt-2">Book history exists, but no occurrence is confirmed.</p>
       {/if}
+      {#if excludedBooks.length}
+        <label class="flex items-center gap-2 mt-3 text-sm">
+          <input type="checkbox" class="checkbox checkbox-sm" bind:checked={excludePending} onchange={schedule} />
+          Also exclude pending and deferred matches in excluded books
+        </label>
+      {/if}
       {#if includedBooks.length > 1}
         <label class="field mt-3">
           <span>Match included books</span>
@@ -418,7 +430,7 @@
       {bookBasis === "verified" ? "Saved evidence in" : "Associated with"} {bookModes[bookMatch].toLowerCase()} of {includedLabels.join(', ')}.
     {/if}
     {#if excludedLabels.length}
-      Excluding entries {bookBasis === "verified" ? "with saved evidence in" : "associated with"} {excludedLabels.join(' or ')}.
+      Excluding entries {bookBasis === "verified" ? "with saved evidence in" : "associated with"} {excludedLabels.join(' or ')}.{#if excludePending} Pending and deferred matches are excluded too.{/if}
     {/if}
   </p>
 {/if}

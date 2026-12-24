@@ -153,6 +153,10 @@ class BookAutoTests(unittest.TestCase):
         for filename in (book_finish.STRESS_SUGGESTIONS, book_finish.PARONYMS):
             (target / filename).write_text(json.dumps({"book": "Existing Book", "completed": True}))
         finished = status(target, "Existing Book")
+        self.assertFalse(finished["all_automatic_stages_complete"])
+        (target / book_finish.REFERENCES).write_text(json.dumps({"book": "Existing Book", "completed": True}))
+        finished = status(target, "Existing Book")
+        self.assertEqual(finished["stages"]["book_references"], "complete")
         self.assertTrue(finished["all_automatic_stages_complete"])
         self.assertEqual(finished["stages"]["paronyms"], "complete")
         self.assertEqual(finished["stages"]["inflected_form_stress"], "complete")

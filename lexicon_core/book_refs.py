@@ -227,7 +227,8 @@ MEMBERSHIP_SCHEMA = (
                       AND a.surface=c.surface AND a.blocks=1)
        AND NOT EXISTS(SELECT 1 FROM lexeme_book_checks a
                       WHERE a.lexeme_id=c.lexeme_id AND a.page_id=c.page_id
-                      AND a.surface=c.surface AND a.revision=c.revision AND a.decision IN ('rejected','uncertain'))""",
+                      AND a.surface=c.surface AND a.revision=c.revision AND (a.decision='rejected'
+                        OR (a.decision='uncertain' AND c.model!='human:book-reference')))""",
 )
 
 
@@ -309,7 +310,7 @@ def surface_tokens(text):
     import re
     import unicodedata
     return re.findall(r"[а-яё0-9]+(?:[-‑][а-яё0-9]+)*",
-        unicodedata.normalize("NFC", text).replace("\u0301","").replace("\u0300","").lower())
+        unicodedata.normalize("NFC", text).replace("\u0301","").replace("\u0300","").replace("‑","-").lower())
 
 
 def contains_surface(found, target):

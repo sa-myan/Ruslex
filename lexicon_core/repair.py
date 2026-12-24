@@ -9,7 +9,7 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 
-VERSION = 5
+VERSION = 6
 PRIVATE_PREFIX = "_rx_"
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS source_media(id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -430,6 +430,7 @@ def migrate(db):
     from .paronym_explanations import upgrade as upgrade_paronyms
     from .families import install as install_families
     from .book_refs import install as install_book_refs
+    from .reference_review import install as install_reference_review
 
     if (
         installed(db)
@@ -437,14 +438,18 @@ def migrate(db):
     ):
         try:
             db.execute("BEGIN IMMEDIATE")
-            if not db.execute("SELECT 1 FROM _rx_versions WHERE version=2").fetchone():
-                upgrade_paronyms(db)
-                db.execute("INSERT INTO _rx_versions VALUES(2,?)", (now(),))
-            install_families(db)
-            if not db.execute("SELECT 1 FROM _rx_versions WHERE version=3").fetchone():
-                db.execute("INSERT INTO _rx_versions VALUES(3,?)", (now(),))
-            book_references = install_book_refs(db)
-            db.execute("INSERT OR IGNORE INTO _rx_versions VALUES(4,?)", (now(),))
+            book_references = {}
+            if not db.execute("SELECT 1 FROM _rx_versions WHERE version=5").fetchone():
+                if not db.execute("SELECT 1 FROM _rx_versions WHERE version=2").fetchone():
+                    upgrade_paronyms(db)
+                    db.execute("INSERT INTO _rx_versions VALUES(2,?)", (now(),))
+                install_families(db)
+                if not db.execute("SELECT 1 FROM _rx_versions WHERE version=3").fetchone():
+                    db.execute("INSERT INTO _rx_versions VALUES(3,?)", (now(),))
+                book_references = install_book_refs(db)
+                db.execute("INSERT OR IGNORE INTO _rx_versions VALUES(4,?)", (now(),))
+                db.execute("INSERT INTO _rx_versions VALUES(5,?)", (now(),))
+            install_reference_review(db)
             db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
             if db.execute("PRAGMA foreign_key_check").fetchall():
                 raise ValueError("Migration introduced foreign key violations")
@@ -611,6 +616,8 @@ def migrate(db):
         db.execute("INSERT INTO _rx_versions VALUES(3,?)", (now(),))
         book_references = install_book_refs(db)
         db.execute("INSERT OR IGNORE INTO _rx_versions VALUES(4,?)", (now(),))
+        db.execute("INSERT INTO _rx_versions VALUES(5,?)", (now(),))
+        install_reference_review(db)
         db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
         if db.execute("PRAGMA foreign_key_check").fetchall():
             raise ValueError("Migration introduced foreign key violations")

@@ -174,3 +174,13 @@ Quality applications and attachment operations also print their own backup paths
 Automated checks cover disposable legacy/current databases, migration/idempotence/recovery, scoped paronyms, API permissions and stale decisions, worker isolation/resumption, source attachment paths, frontend compilation and rendering helpers. Paid model output, the real corpus, and VPS Docker deployment must be verified there. A local browser connection was unavailable during the implementation; the visual/interaction checks above remain part of deployment acceptance.
 
 Validation on 11 December 2026: 266 Python tests run (5 optional-environment tests skipped), full synthetic Django API smoke passed, 74 frontend tests passed, Svelte check reported 0 errors/warnings, production frontend build passed, and both shell launchers passed syntax checks.
+
+## Morphological book references (core schema version 6)
+
+The version 5 upgrade path adds a review queue, last-scan no-hit labels and
+an updated membership view. An editor can resolve an uncertain check using
+a validated passage. Rejected checks still veto publication. The migration
+does not run a scan, repeat core cleanup, reset old decisions or invalidate
+version 5 quality receipts. Follow the coordinated release steps above.
+[Preview the morphological search](BOOK_PROCESSING.md#reconcile-book-references-by-russian-inflection)
+before staging any historical review.

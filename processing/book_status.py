@@ -85,7 +85,11 @@ def status(workspace: Path, book: str) -> dict:
                 return "legacy_not_required"
             return "awaiting_post_promotion"
         extensions_done = not extended or bool(suggestions and paronyms)
+        needs_refs = book_finish.references_required(workspace, book)
+        refs = book_finish.receipt(workspace, book_finish.REFERENCES, book)
+        extensions_done = extensions_done and (not needs_refs or bool(refs))
         stages = {
+            "book_references": extension_stage(refs) if needs_refs else "legacy_not_required",
             "stress_suggestions": extension_stage(suggestions),
             "paronyms": extension_stage(paronyms),
             "word_families": ("complete" if family_done else
@@ -110,7 +114,7 @@ def status(workspace: Path, book: str) -> dict:
             stages["paronyms"] = ("awaiting_review_staging" if paronym_progress["state"] == "complete"
                                   else paronym_progress["state"])
         if stress_ai_done and (family_done or not family_required) and not extensions_done:
-            next_step = "book-finish --confirm to finish stress suggestions and new-word paronyms"
+            next_step = "book-finish --confirm to finish remaining post-promotion checks"
         elif stress_ai_done and (family_done or not family_required):
             next_step = "Automatic stages finished; check Review inbox for human exceptions"
         elif stress_ai_done and family_required and not family_done:

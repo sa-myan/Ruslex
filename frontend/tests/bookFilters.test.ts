@@ -107,3 +107,18 @@ it('separates no recorded source from unconfirmed source and preserves book excl
   change('Book reference status', '');
   await waitForBookFilter({ reference_status: [], exclude_book_id: ['1'] });
 });
+
+it('can hide pending matches in excluded books and inspect the last scan', async () => {
+  history.replaceState({}, '', '/?exclude_book_id=1&reference_status=pending');
+  component = mount(Search, { target: document.body });
+  await vi.waitFor(() => expect(field('Book reference status').value).toBe('pending'));
+  const box = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(
+    (input) => input.closest('label')?.textContent?.includes('Also exclude pending'),
+  );
+  box!.click();
+  await waitForBookFilter({ exclude_pending: ['1'], exclude_book_id: ['1'] });
+  change('Book reference status', 'no_hits');
+  await waitForBookFilter({ reference_status: ['no_hits'] });
+  change('Book 1', 'ignore');
+  await waitForBookFilter({ exclude_pending: [], exclude_book_id: [] });
+});

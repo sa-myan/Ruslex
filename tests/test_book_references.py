@@ -528,7 +528,7 @@ class BookReferenceTests(unittest.TestCase):
             db.execute("DROP VIEW lexeme_book_occurrences")
             db.execute("DROP TABLE lexeme_book_checks")
             db.execute("DROP TABLE lexeme_book_prior")
-            db.execute("DELETE FROM _rx_versions WHERE version=5")
+            db.execute("DELETE FROM _rx_versions WHERE version>=5")
             db.execute("INSERT INTO lexeme_book_refs VALUES(2,1,'столе','import')")
             db.execute("INSERT INTO _rx_evidence VALUES(2,1,'столе','x','remove','Wrong lexeme','model')")
             db.commit()

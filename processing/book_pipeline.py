@@ -82,7 +82,7 @@ def start(
     create_workspace(live, workspace)
     from .book_finish import enroll
 
-    enroll(workspace, book)
+    enroll(workspace, book, references=True)
     with write_database(workspace / "candidate.db") as db:
         imported = import_book(
             db,
@@ -131,7 +131,7 @@ def retrospective(live: Path, workspace: Path, *, book: str) -> dict:
     create_workspace(live, workspace)
     from .book_finish import enroll
 
-    enroll(workspace, book)
+    enroll(workspace, book, references=True)
     atomic_json(
         workspace / "book-import.json",
         {
@@ -560,7 +560,7 @@ def finalize(
         completion = workspace / "quality_completion.json"
         if (
             not completion.exists()
-            or json.loads(completion.read_text()).get("version") not in {3, 4, repair.VERSION}
+            or json.loads(completion.read_text()).get("version") not in {3, 4, 5, repair.VERSION}
         ):
             raise RuntimeError(
                 "Evidence and example checks are required; resume book-run before book-promote"

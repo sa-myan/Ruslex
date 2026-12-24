@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 from contextlib import nullcontext
 
 from lexicon_core import book_refs, repair
+from lexicon_core.reference_review import TEACHING_FORMAT, EXAMPLE_LIMITATION, LEXICAL_REJECTION
 from . import book_reference_scan, quality
 from .storage import atomic_json, read_database, write_database
 from .pronunciations import _backup, _check
@@ -42,24 +43,6 @@ wrong sense, or possible grammatical homograph unconfirmed. For a positive
 answer, quote the smallest contiguous source text that shows the association
 and explain which part of the quote identifies the lexeme.
 """
-TEACHING_FORMAT = re.compile(
-    r"\b(?:pronunciation (?:example|drill|exercise|list)|"
-    r"stress (?:drill|exercise|list)|form drill|(?:inflection|conjugation|declension) (?:drill|exercise|table)|"
-    r"list of (?:inflected )?forms)\b"
-)
-EXAMPLE_LIMITATION = re.compile(
-    r"\b(?:does not illustrate|no (?:use|usage|context|contextual|subject|sentence|example)|"
-    r"without (?:a |any )?(?:use|usage|context|sentence|example))\b"
-)
-LEXICAL_REJECTION = re.compile(
-    r"\b(?:homograph|ambiguous|proper name|personal name|person['’]s name|surname|"
-    r"title|program|programme|demonstrative|different (?:word|lexeme|lemma|meaning|sense|part of speech)|"
-    r"wrong|incorrect|ocr|typo|unrelated|absent|no (?:occurrence|match)|"
-    r"not as|not (?:the|this) (?:word|lexeme|lemma|intended|noun|verb|adjective|adverb)|"
-    r"does not (?:mean|refer to|identify|establish|distinguish))\b"
-)
-
-
 def teaching_removal(decision, reason):
     """Recheck only recorded formatting objections with a specific teaching format."""
     text = " ".join(reason.casefold().split())

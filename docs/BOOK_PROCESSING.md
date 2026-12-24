@@ -637,3 +637,69 @@ without being published as a contextual example. Existing evidence receipts,
 model checkpoints and lexical processing scopes remain unchanged; neither
 the recovery nor the targeted review reruns enrichment, stress, families,
 examples or relationships.
+
+### Reconcile book references by Russian inflection
+
+Run this before considering another AI audit. The first pass is read-only and
+works on core version 5 or later with the updated processing image.
+
+```sh
+./process.sh book-reconcile
+./process.sh book-reconcile --entry-id 40 --entry-id 1582
+./process.sh book-reconcile --all-books
+```
+
+The default scope covers visible entries with recorded book history but no
+confirmed source. It searches across all saved books. The wider scope also
+checks missing book associations for partially referenced entries. An entry
+with no recorded history is outside both scopes. Use repeatable entry IDs to
+limit either scope and print the matching pages and excerpts. Preview output
+may contain private textbook text.
+
+The search indexes headwords, current saved inflections and known pymorphy3
+paradigms, including irregular and plural forms. It also checks imported and
+derived surfaces on their original pages. It preserves case and stress in the
+displayed OCR while matching capitalized and accented words. A possible е/ё
+variant, a shared spelling or a generated form alone never proves membership.
+Expressions use contiguous tokens and recorded surfaces. Missing OCR, bad OCR,
+unrecognized morphology and discontinuous phrases can still leave gaps.
+
+- `entries_with_other_forms_only` counts entries with matches but no exact
+  headword hit. It includes spelling variants and recorded surfaces.
+- `entries_without_hits` counts entries with no located spelling in the scan.
+  It does not establish absence from the original printed books.
+- `entry_book_pairs_for_review` counts unresolved entry and book combinations.
+  A single combination may have many candidate pages and forms.
+- `proposed_references` lists the only automatic approvals, using the existing
+  unique full-row glossary rule. Explicit prior objections remain protected.
+- `sample` shows a few unresolved passages. Review the scope and proposals
+  before confirming. The search does not call a model or read model credentials.
+
+Once core version 6 is deployed and there is no import awaiting promotion,
+apply the chosen scope. The default and wider scopes are separate choices.
+
+```sh
+./process.sh book-reconcile --confirm
+# Optional wider follow-up, after previewing --all-books
+./process.sh book-reconcile --all-books --confirm
+```
+
+Confirmation backs up the lexicon before changes, applies only the strict
+glossary proofs and stages unresolved passages. Rerunning an unchanged scope
+preserves decisions and deferred work. A concurrent database change interrupts
+staging. Preview again before retrying. No paid processing is repeated.
+
+In **Review inbox → Book references**, editors see one question per entry
+and book. Browse the candidate forms and pages, select the exact passage,
+and approve only if it identifies the intended lexeme. Rejection covers
+the displayed form on that page, including its other excerpts. Defer puts
+the whole entry and book combination aside. Skip leaves it pending.
+A confirmed passage removes the remaining alternatives for that book from
+the inbox. Stale cards cannot be approved. Rescan the same scope after edits.
+These decisions are independent of the contextual-example list.
+
+**Dictionary → Filters → Books** includes pending or deferred matches and
+entries with no hits at the last saved full scan. Adding pages invalidates
+the no-hit label until the next full scan. With excluded books selected,
+you can also exclude pending and deferred matches in those books. This option
+only covers staged candidates, so it cannot certify that a word is absent.

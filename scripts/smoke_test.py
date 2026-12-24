@@ -610,6 +610,17 @@ def check_book_filters(anonymous, connections) -> None:
         check_matches("Confirmed source status precedes pagination",
                       {only_b, ab, bc, only_c}, reference_status="confirmed")
 
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("""INSERT INTO book_reference_no_hits
+                SELECT id,lemma,pos,entry_type,(SELECT COUNT(*) FROM pages) FROM lexemes WHERE id=%s""", [only_a])
+            cur.execute("""INSERT INTO book_reference_review(lexeme_id,page_id,surface,snapshot,passages,reason,priority)
+                VALUES(%s,%s,'тест','test','[]','test',0)""",[only_b,pages[(a,10)]])
+        check_matches("Pending reference filter includes partially referenced entries",
+                      {only_b},reference_status="pending")
+        check_matches("Last full scan distinguishes entries without any OCR hit",
+                      {only_a},reference_status="no_hits")
+        check_matches("Strict subtraction excludes pending references in the selected book",
+                      {bc},include_book_id=b,exclude_book_id=a,exclude_pending="1")
         detail = anonymous.get(f"/api/lexemes/{only_a}").json()
         check(detail["source_page_count"] == 0 and detail["reference_page_count"] == 0,
               "Entry detail does not expose unconfirmed provenance")
@@ -1854,6 +1865,47 @@ def check_sense_cleanup(anonymous, reviewer, editor, connections) -> None:
         )
 
 
+def check_reference_review(anonymous, reviewer, editor, connections) -> None:
+    from lexicon_core import reference_review as queue
+    from django.db import transaction
+
+    endpoint = "/api/reference-review/next"
+    check(anonymous.get(endpoint).status_code == reviewer.get(endpoint).status_code == 403,
+          "Only editors can browse unresolved textbook passages")
+    with transaction.atomic(using="lexicon"):
+        db = connections["lexicon"].connection
+        book = db.execute("INSERT INTO books(title,edition) VALUES('Reference fixture','review')").lastrowid
+        text = "Мы ищем новую тестоссылку."
+        page = db.execute("INSERT INTO pages(book_id,pdf_page,printed_page,markdown,source) VALUES(?,5,4,?,'test')",
+                          (book, text)).lastrowid
+        word = db.execute("INSERT INTO lexemes(lemma,pos,entry_type,human_status) VALUES('тестоссылка','NOUN','word','kept')").lastrowid
+        db.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(?,'test link')",(word,))
+        row = {"lexeme_id":word, "page_id":page, "surface":"тестоссылку"}
+        snapshot = queue.source(db,row)[3]
+        rid = db.execute("""INSERT INTO book_reference_review(lexeme_id,page_id,surface,snapshot,passages,reason,priority)
+                         VALUES(?,?,?,?,?,'saved form',0)""",
+                         (word,page,row["surface"],snapshot,json.dumps([text]))).lastrowid
+        item = editor.get(endpoint,{"after":rid-1}).json()["item"]
+        check(item["passages"] == [text] and item["printed_page"] == 4 and not item["stale"],
+              "Editor sees exact OCR and printed page")
+        check(any(c["id"]=="references" and c["pending"] for c in editor.get("/api/review/inbox").json()["categories"]),
+              "Unconfirmed references appear in the editor inbox")
+        route = f"/api/reference-review/{rid}/decision"
+        payload = {"snapshot":snapshot, "status":"pending", "action":"approve", "passage":0}
+        check(json_request(reviewer,"patch",route,payload).status_code == 403,
+              "Reviewer cannot publish membership")
+        check(json_request(editor,"patch",route,{**payload,"excerpt":"invented"}).status_code == 400,
+              "Client cannot supply an invented witness")
+        check(json_request(editor,"patch",route,payload).status_code == 200,
+              "Editor can approve a saved passage")
+        check(json_request(editor,"patch",route,payload).status_code == 400,
+              "A stale editor tab cannot approve again")
+        detail = anonymous.get(f"/api/lexemes/{word}").json()
+        check(detail["reference_page_count"] == 1 and detail["source_page_count"] == 0,
+              "Membership restores book references without publishing an example")
+        transaction.set_rollback(True, using="lexicon")
+
+
 def check_ocr_review(anonymous, reviewer, editor, connections) -> None:
     """OCR exceptions are source-linked, permission-gated and idempotent."""
     with connections["lexicon"].cursor() as cur:
@@ -2104,6 +2156,7 @@ def main() -> None:
         check_pronunciation(anonymous, reviewer, editor, connections)
         check_pronunciation_review_jump(anonymous, reviewer, editor, connections)
         check_abbreviations(anonymous, editor, connections)
+        check_reference_review(anonymous, reviewer, editor, connections)
         check_ocr_review(anonymous, reviewer, editor, connections)
         check_constructions(anonymous, reviewer, editor, connections)
         check_sense_cleanup(anonymous, reviewer, editor, connections)

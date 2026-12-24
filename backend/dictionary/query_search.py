@@ -222,9 +222,14 @@ def _filter_sources(queryset, params):
         raise ValueError("A book cannot be both included and excluded")
 
     reference_status = params.get("reference_status", "")
-    if reference_status not in {"", "confirmed", "unconfirmed", "none"}:
+    from lexicon_core import reference_review
+    if reference_status not in {"", "confirmed", "unconfirmed", "none", "pending", "no_hits"}:
         raise ValueError("Invalid book reference status")
-    if reference_status:
+    if reference_status == "pending":
+        queryset = queryset.filter(id__in=RawSQL(reference_review.OPEN + "SELECT lexeme_id FROM groups", []))
+    elif reference_status == "no_hits":
+        queryset = queryset.filter(id__in=RawSQL(reference_review.NO_HITS, []))
+    elif reference_status:
         confirmed = RawSQL(f"SELECT lexeme_id FROM {book_reference_table()}", [])
         if reference_status == "confirmed":
             queryset = queryset.filter(id__in=confirmed)
@@ -247,6 +252,10 @@ def _filter_sources(queryset, params):
         queryset = queryset.filter(id__in=_book_matches(included, count, basis=basis))
     if excluded:
         queryset = queryset.exclude(id__in=_book_matches(excluded, basis=basis))
+        if params.get("exclude_pending") == "1":
+            queryset = queryset.exclude(id__in=RawSQL(
+                reference_review.OPEN + f"SELECT lexeme_id FROM groups WHERE book_id IN ({_sql_placeholders(len(excluded))})",
+                sorted(excluded)))
 
     pages = {
         key: _source_number(params[key], "source page")

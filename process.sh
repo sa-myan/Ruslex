@@ -143,7 +143,7 @@ case "$command" in
     esac
     compose run --rm --no-deps "$service" python -m processing.cli "$command" "$@"
     ;;
-  book-references)
+  book-references|book-reconcile)
     case " $* " in
       *" --confirm "*) service=promoter ;;
       *) service=rehearsal ;;
@@ -321,6 +321,7 @@ case "$command" in
     compose run --rm --no-deps promoter python -m processing.cli book-families-apply "$name" --confirm
     compose run --rm --no-deps worker python -m processing.cli book-paronyms-run "$name" "$@"
     compose run --rm --no-deps promoter python -m processing.cli book-paronyms-apply "$name" --confirm
+    compose run --rm --no-deps promoter python -m processing.cli book-reconcile-new "$name" --confirm
     echo 'Book finish succeeded. Review remaining human exceptions in the website.'
     ;;
   book-aftercare)
