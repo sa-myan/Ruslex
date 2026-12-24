@@ -670,11 +670,12 @@ def check_book_filters(anonymous, connections) -> None:
 
 
 def check_public_search(anonymous, queries, connections) -> None:
-    from django.http import QueryDict
-
     from django.db import transaction
+    from django.http import QueryDict
+    from lexicon_core import book_refs, lexical
+
+    current = queries.search(QueryDict(""))
     with transaction.atomic(using="lexicon"), connections["lexicon"].cursor() as cursor:
-        from lexicon_core import lexical
         ids = []
         for spelling in ("тестсловоформа", "тесторигинал"):
             cursor.execute("INSERT INTO lexemes(lemma,pos) VALUES(%s,'NOUN')", [spelling])
@@ -694,12 +695,20 @@ def check_public_search(anonymous, queries, connections) -> None:
             check(any(item["id"] == wid for item in visible) == (kind == "geography"), f"Name visibility for {kind}")
             named = anonymous.get("/api/lexemes", {"q":lemma,"identity":kind}).json()["items"]
             check(named[0]["identity_kind"] == kind and named[0]["stressed_lemma"][0].isupper(), f"Name filter and capitalization for {kind}")
+        cursor.execute("INSERT INTO lexemes(lemma,pos) VALUES('тесткомпонент','NOUN')")
+        lexical.link(connections["lexicon"].connection, cursor.lastrowid, None, "component", "smoke")
+        # Of the six temporary entries, only the canonical spelling and place
+        # belong in vocabulary. Check this before the transaction rolls back.
+        check(
+            anonymous.get("/api/lexemes").json()["total"] == current["total"] + 2,
+            "Default count accounts for names, spelling aliases and dependent forms",
+        )
         transaction.set_rollback(True, using="lexicon")
     all_words = queries.search(QueryDict("status=all&identity=all"), allow_review=True)
     with connections["lexicon"].cursor() as cursor:
-        cursor.execute("SELECT COUNT(*) FROM lexemes WHERE human_status!='hidden'")
-        current_count = cursor.fetchone()[0]
-    check(all_words["total"] == current_count, "Full search includes all entries")
+        cursor.execute("SELECT id FROM lexemes WHERE human_status!='hidden'")
+        all_ids = {row[0] for row in cursor.fetchall()}
+    check(all_words["total"] == len(all_ids), "Full search includes all entries")
 
     hidden_id = (
         max([r["id"] for r in queries.legacy_rows("SELECT id FROM lexemes")], default=0)
@@ -717,27 +726,33 @@ def check_public_search(anonymous, queries, connections) -> None:
     search_response = anonymous.get("/api/lexemes?q=read")
     check(search_response.status_code == 200, "English search succeeds")
     check(search_response.json()["total"] > 0, "English search returns matches")
-    default_items = anonymous.get("/api/lexemes").json()["items"]
+    public = anonymous.get("/api/lexemes").json()
+    default_items = public["items"]
     check(
         all(item["human_status"] != "hidden" for item in default_items),
         "Hidden entries excluded from default search",
     )
 
-    # Validate current database behavior, not the historical state of v3.
-    # An unchanged total lexeme count is not a dataset identity checksum:
-    # human edits to visibility/senses legitimately change results and ranking.
-    visible_count = queries.legacy_rows(
-        "SELECT COUNT(*) AS n FROM lexemes WHERE human_status != 'hidden'"
-    )[0]["n"]
-    current = queries.search(QueryDict(""))
+    # Compute the expected vocabulary independently of the search pipeline.
+    # A grouped spelling remains visible if its target is outside the selection.
+    db = connections["lexicon"].connection
+    vocabulary = all_ids - book_refs.set_aside(db)
+    dependent = lexical.dependent_only(db)
+    grouped = {
+        source for source, (target, role) in lexical.active(db).items()
+        if source in dependent or (role in {"spelling", "duplicate"} and target in vocabulary)
+    }
+    expected = sorted(vocabulary - grouped)
     check(
-        current["total"] == visible_count,
-        "Default search reflects current visible entries",
+        public["total"] == current["total"] == len(expected),
+        f"Default search reflects current vocabulary (expected {len(expected)}, "
+        f"API {public['total']}, query {current['total']})",
     )
     check(
-        [item["id"] for item in current["items"]]
-        == sorted(item["id"] for item in current["items"]),
-        "Unfiltered results have stable lexeme-ID order",
+        [item["id"] for item in default_items]
+        == [item["id"] for item in current["items"]]
+        == expected[:current["page_size"]],
+        "Default search returns the first vocabulary page in lexeme-ID order",
     )
     for search_term in ("read", "write", "book", "читать", "замок"):
         params = QueryDict("", mutable=True)
