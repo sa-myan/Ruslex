@@ -4,7 +4,7 @@ Only one positive, disambiguated witness is needed for a missing word/book
 pair. Old negative decisions are vetoes. Workers never write the live DB.
 """
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 
 from lexicon_core import book_refs, repair
 from . import quality
@@ -29,7 +29,7 @@ INPUT:
 """
 
 
-def candidates(db):
+def candidates(db, *, record=None):
     if not book_refs.has_table(db, book_refs.CHECKS):
         raise ValueError("Deploy schema version 5 before reference review")
     confirmed = set(map(tuple, db.execute("""SELECT DISTINCT c.lexeme_id,p.book_id
@@ -46,7 +46,12 @@ def candidates(db):
     for row in db.execute("""SELECT lexeme_id,page_id,surface,fingerprint,decision,reason,model,blocks
                               FROM lexeme_book_prior ORDER BY fingerprint,decision,reason,model"""):
         prior.setdefault(tuple(row[:3]), []).append(list(row[3:]))
-    checked = set(map(tuple, db.execute("SELECT lexeme_id,page_id,surface,revision FROM lexeme_book_checks")))
+    checked = defaultdict(list)
+    for wid, pid, surface, revision, decision, reason in db.execute("""
+        SELECT lexeme_id,page_id,surface,revision,decision,reason
+        FROM lexeme_book_checks ORDER BY decision, reason
+    """):
+        checked[wid, pid, surface, revision].append((decision, reason))
     groups = {}
     blocked = set()
     page_tokens = {}
@@ -61,21 +66,27 @@ def candidates(db):
         key = (wid,pid,surface)
         if pid not in page_tokens:
             page_tokens[pid] = book_refs.surface_tokens(page["markdown"])
-        if not book_refs.contains_surface(page_tokens[pid], book_refs.surface_tokens(surface)):
-            blocked.add(group)
-            continue
         history = prior.get(key, [])
-        if any(h[-1] for h in history):
+        decisions = []
+        if not book_refs.contains_surface(page_tokens[pid], book_refs.surface_tokens(surface)):
+            outcome = "surface_missing_from_ocr"
+        elif any(row[-1] for row in history):
+            outcome = "blocked_by_prior_decision"
+        else:
+            item = {"key": f"{wid}-{pid}-{repair.fingerprint(surface)[:12]}",
+                    "link": dict(zip(("lexeme_id","page_id","surface"),key)),
+                    "word": words[wid], "meanings": meanings[wid], "page": page["markdown"],
+                    "prior": history}
+            decisions = checked.get((*key, book_refs.revision(item)), [])
+            if decisions:
+                outcome = "already_checked"
+            else:
+                outcome = "eligible"
+                groups.setdefault(group, []).append(item)
+        if outcome != "eligible":
             blocked.add(group)
-            continue
-        item = {"key": f"{wid}-{pid}-{repair.fingerprint(surface)[:12]}",
-                "link": dict(zip(("lexeme_id","page_id","surface"),key)),
-                "word": words[wid], "meanings": meanings[wid], "page": page["markdown"],
-                "prior": history}
-        if (*key, book_refs.revision(item)) in checked:
-            blocked.add(group)
-            continue
-        groups.setdefault(group, []).append(item)
+        if record is not None:
+            record(group, pid, surface, outcome, history, decisions)
     for items in groups.values():
         items.sort(key=lambda i: (not any(h[1] == "keep" for h in i["prior"]), i["link"]["page_id"]))
     return groups, len(blocked - groups.keys()), len(confirmed)
@@ -236,10 +247,78 @@ def _report(groups, blocked, work):
             **dict(counts), "live_mutation":"none"}
 
 
-def plan(source, work):
+def plan(source, work, *, explain=False, entry_ids=()):
+    if explain or entry_ids:
+        return explain_plan(source, work, entry_ids=entry_ids)
     with read_database(source) as db:
         groups, blocked, _ = candidates(db)
     return _report(groups, blocked, work)
+
+
+def explain_plan(source, work, *, entry_ids=()):
+    """Explain candidate exclusions from the same scan the review uses."""
+    requested = set(entry_ids)
+    outcomes = defaultdict(set)
+    entries = defaultdict(list)
+
+    def record(group, page_id, surface, outcome, history, decisions):
+        outcomes[group].add(outcome)
+        for decision, _ in decisions:
+            outcomes[group].add("already_checked_" + decision)
+        if group[0] in requested:
+            entries[group[0]].append({
+                "book_id": group[1],
+                "page_id": page_id,
+                "surface": surface,
+                "status": outcome,
+                "prior_decisions": [
+                    {"decision": decision, "reason": reason, "model": model,
+                     "blocks_review": bool(blocks)}
+                    for _, decision, reason, model, blocks in history
+                ],
+                "applied_checks": [
+                    {"decision": decision, "reason": reason}
+                    for decision, reason in decisions
+                ],
+            })
+
+    with read_database(source) as db:
+        groups, blocked, _ = candidates(db, record=record)
+        # A derived reference alone never qualified as an import candidate,
+        # so it was also invisible in the previous blocked-pair total.
+        for wid, book_id in db.execute("""
+            SELECT DISTINCT r.lexeme_id,p.book_id
+            FROM lexeme_book_refs r JOIN pages p ON p.id=r.page_id
+            JOIN lexemes l ON l.id=r.lexeme_id
+            WHERE r.kind='derived' AND l.human_status!='hidden'
+              AND NOT EXISTS (
+                SELECT 1 FROM lexeme_book_occurrences o JOIN pages op ON op.id=o.page_id
+                WHERE o.lexeme_id=r.lexeme_id AND op.book_id=p.book_id
+              )
+            ORDER BY r.lexeme_id,p.book_id
+        """):
+            if (wid, book_id) not in outcomes:
+                record((wid, book_id), None, None, "derived_only", (), ())
+
+        catalog = {
+            row[0]: {"entry_id": row[0], "lemma": row[1], "pos": row[2]}
+            for row in db.execute("SELECT id,lemma,pos FROM lexemes WHERE human_status!='hidden'")
+            if row[0] in requested
+        }
+    pair_counts = Counter(
+        outcome for pair, statuses in outcomes.items() if pair not in groups
+        for outcome in statuses
+    )
+    return {
+        **_report(groups, blocked, work),
+        "unconfirmed_pairs_by_reason": dict(sorted(pair_counts.items())),
+        "reason_counts_can_overlap": True,
+        "entries": [
+            {**catalog.get(entry_id, {"entry_id": entry_id, "entry_not_found": True}),
+             "unconfirmed_candidates": entries[entry_id]}
+            for entry_id in sorted(requested)
+        ],
+    }
 
 
 def apply(source, work, backups, *, confirmed):

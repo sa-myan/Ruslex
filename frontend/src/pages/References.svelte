@@ -142,9 +142,6 @@
       <div class="mb-4">
         <strong>{selected.title} · printed {selected.printed_page}</strong>
         <a class="link link-primary text-sm ml-2" href={`/textbook-page/${selected.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>
-        {#if !selected.occurrence_count}
-          <p class="text-sm opacity-70 mt-2">This is an import or derived-vocabulary reference, not a verified occurrence. No contextual excerpt was retained.</p>
-        {/if}
       </div>
     {/if}
     <h3 class="font-bold mb-3">Evidence excerpts ({sources?.total ?? 0})</h3>

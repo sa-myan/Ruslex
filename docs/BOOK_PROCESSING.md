@@ -586,6 +586,11 @@ results stay private; identity, meaning, source or prior-decision changes
 invalidate the relevant saved proposal. Apply is backed up, explicit, and
 does not edit any contextual evidence or lexical content.
 
+When the plan has no eligible pairs, add `--explain` to see why candidates
+were excluded. Add `--entry-id ID` once per entry to see its page IDs and
+saved decisions. The reason counts can overlap because an entry can have
+several candidate pages for one book. This report uses no AI and writes no data.
+
 Excluding every book returns words without a *confirmed* book occurrence,
 not necessarily manually added words. Some genuine uses cannot be proved
 from the retained OCR or were rejected before; leaving them unconfirmed is

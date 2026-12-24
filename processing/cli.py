@@ -151,6 +151,9 @@ def main(argv=None):
     ref_review.add_argument("--workers", type=int, choices=(1,2,3), default=1)
     ref_review.add_argument("--max-items", type=int)
     ref_review.add_argument("--confirm", action="store_true")
+    ref_review.add_argument("--explain", action="store_true", help="Report why candidates were excluded (plan/status)")
+    ref_review.add_argument("--entry-id", type=int, action="append", default=[],
+                            help="Show saved decisions for this entry ID (repeatable, plan/status)")
     media = commands.add_parser(
         "source-media", help="Attach local OCR images and original PDF"
     )
@@ -717,10 +720,12 @@ def main(argv=None):
         elif args.command == "book-reference-review":
             from . import book_membership
             work = workspace_dir(args.name) / "book-membership"
+            if (args.explain or args.entry_id) and args.action not in ("plan", "status"):
+                raise ValueError("--explain and --entry-id require plan or status")
             if args.action == "run":
                 result = book_membership.run(LIVE_DB, work, model=args.model, workers=args.workers, max_items=args.max_items)
             elif args.action in ("plan", "status"):
-                result = book_membership.plan(LIVE_DB, work)
+                result = book_membership.plan(LIVE_DB, work, explain=args.explain, entry_ids=args.entry_id)
             else:
                 result = book_membership.apply(LIVE_DB, work, BACKUP_ROOT, confirmed=args.confirm)
         elif args.command == "source-media":

@@ -265,6 +265,53 @@ class BookReferenceTests(unittest.TestCase):
             self.assertFalse(db.execute("SELECT 1 FROM lexeme_book_occurrences WHERE lexeme_id=1 AND page_id=1").fetchone())
             self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
 
+    def test_reference_plan_explains_exclusions_without_writes(self):
+        with sqlite3.connect(self.live) as db:
+            db.executemany(
+                "INSERT INTO lexeme_book_refs VALUES(?,?,?,?)",
+                [(1, 2, "книга", "import"), (2, 1, "стол", "import"),
+                 (2, 1, "столе", "import"), (3, 2, "тайна", "derived"),
+                 (4, 1, "на столе", "import")],
+            )
+            db.executemany(
+                "INSERT INTO lexeme_book_prior VALUES(?,?,?,?,?,?,?,?)",
+                [
+                    book_refs.prior_row((1, 1, "книга"), "x", "remove", "No useful contextual excerpt", "legacy"),
+                    book_refs.prior_row((2, 1, "столе"), "y", "remove", "Wrong lexeme", "legacy"),
+                ],
+            )
+            item = {
+                "word": {"id": 1, "lemma": "книга", "pos": "NOUN", "entry_type": "word"},
+                "link": {"lexeme_id": 1, "page_id": 2, "surface": "книга"},
+                "meanings": [{"id": 1, "meaning": "book", "description": ""}],
+                "page": "Другая книга.",
+            }
+            row = book_refs.check_row(
+                item, {"decision": "uncertain", "confidence": "low", "reason": "No proof"},
+                "model",
+            )
+            db.execute("INSERT INTO lexeme_book_checks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", row)
+
+        before = self.live.read_bytes()
+        work = self.root / "reference-review"
+        result = book_membership.plan(self.live, work, entry_ids=[1, 2, 3, 4, 999])
+        self.assertEqual(result["eligible_missing_pairs"], 1)
+        self.assertEqual(result["pairs_with_only_blocked_or_already_reviewed_candidates"], 3)
+        self.assertEqual(
+            result["unconfirmed_pairs_by_reason"],
+            {"already_checked": 1, "already_checked_uncertain": 1,
+             "blocked_by_prior_decision": 2, "derived_only": 1, "surface_missing_from_ocr": 1},
+        )
+        entries = {entry["entry_id"]: entry for entry in result["entries"]}
+        first = entries[1]["unconfirmed_candidates"]
+        self.assertEqual(first[0]["prior_decisions"][0]["reason"], "No useful contextual excerpt")
+        self.assertEqual(first[1]["applied_checks"], [{"decision": "uncertain", "reason": "No proof"}])
+        self.assertEqual(entries[3]["unconfirmed_candidates"][0]["status"], "derived_only")
+        self.assertEqual(entries[4]["unconfirmed_candidates"][0]["status"], "eligible")
+        self.assertTrue(entries[999]["entry_not_found"])
+        self.assertEqual(self.live.read_bytes(), before)
+        self.assertFalse(work.exists())
+
     def test_exact_glossary_witness_and_historical_veto(self):
         self.assertEqual(book_refs.exact_proof("том — volume", "том", "том — volume"),"том — volume")
         for excerpt in ("том","том —","Том — volume","том — book"):
