@@ -69,7 +69,7 @@ def conflicts(history):
 _GLOSS_OBJECTION = re.compile(
     r"(?:the )?(?:gloss(?:ary)?|translation) (?:gives|confirms|identifies|establishes|shows) "
     r"(?:the )?(?:(?P<label>[a-z-]+) )?(?:sense|meaning),? but "
-    r"(?:(?:the )?(?:page|exercise|text) (?:gives|provides|has|contains) no "
+    r"(?:(?:(?:the )?(?:page|exercise|text) (?:gives|provides|has|contains) )?no "
     r"(?:contextual )?(?:example|sentence)(?: of [a-z -]+)?|"
     r"(?:the )?sentence(?: about [a-z -]+)? leaves the (?:adjective|verb|noun|word) blank)\.?"
 )
@@ -86,7 +86,13 @@ def acknowledged_gloss(row, gloss):
         and bool(
             match
             and match["label"]
-            in (None, "intended", "correct", "listed", gloss.casefold())
+            in (
+                None,
+                "intended",
+                "correct",
+                "listed",
+                gloss.casefold().removeprefix("to "),
+            )
         )
     )
 

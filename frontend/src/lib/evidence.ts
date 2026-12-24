@@ -1,15 +1,16 @@
 // Mirror lexicon_core.russian_text. Keep offsets for matching raw witnesses.
 export function russianReading(text: string, keepStress = true): string {
-  const accented = 'ÁÉÓÝáéóýAEOYaeoy';
-  const russian = 'АЕОУаеоуАЕОУаеоу';
+  const accented = 'ÁÉÍÓÝáéíóýAEIOYaeioy';
+  const russian = 'АЕИОУаеиоуАЕИОУаеиоу';
   const visual = 'ABCEHKMOPTXaceopxy';
   const cyrillic = 'АВСЕНКМОРТХасеорху';
   return text.replace(/[\p{L}\p{M}\p{N}_]+/gu, (token) => {
     const count = token.match(/[А-Яа-яЁё]/gu)?.length ?? 0;
     if (!count || !/\p{Script=Latin}/u.test(token)) return token;
+    if (token === 'вo' || token === 'Вo') return token[0] + 'о';
     let fixed = token.replace(
-      /[ÁÉÓÝáéóý]|[AEOYaeoy](?=\u0301)/gu,
-      (c) => russian[accented.indexOf(c)] + (keepStress && accented.indexOf(c) < 8 ? '\u0301' : ''),
+      /[ÁÉÍÓÝáéíóý]|[AEIOYaeioy](?=\u0301)/gu,
+      (c) => russian[accented.indexOf(c)] + (keepStress && accented.indexOf(c) < 10 ? '\u0301' : ''),
     );
     if (count >= 2 && fixed.match(/\p{Script=Latin}/gu)?.length === 1) {
       fixed = fixed.replace(/[ABCEHKMOPTXaceopxy]/u, (c) => cyrillic[visual.indexOf(c)]);

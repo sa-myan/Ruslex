@@ -113,6 +113,11 @@ After rebuilding the processing image, preview the dictionary repair.
 The report separates original OCR counts from changes to stored headwords,
 inflected forms, stressed spellings, examples, patterns, construction text
 and expression components. The default preview shows up to 12 rows per list.
+The OCR report groups remaining mixed tokens by spelling and frequency.
+Use `--details` to see the complete list. Counts refer to occurrences, so
+a repeated spelling can account for many tokens. The spelling rules include
+stressed Latin í in Russian words such as `спасíбо` and the short preposition
+`вo` with Latin o. Other ambiguous two-letter tokens remain unchanged.
 The details may contain private text. The unresolved list is diagnostic only.
 Check it for homographs, protected identities and ambiguous spellings.
 The command never merges entries or reassigns references.

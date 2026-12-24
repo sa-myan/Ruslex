@@ -597,3 +597,60 @@ class MorphologyTests(unittest.TestCase):
         self.assertEqual([r["entry_id"] for r in result["unmatched_entries"]], [14])
         self.assertEqual(len(result["lexical_enrichment"]["entries"]), 3)
         self.assertEqual(result["new_review_candidates"], 0)
+
+    def test_gap_context_preserves_overlapping_roles_and_sources(self):
+        from processing.participles import SCHEMA
+
+        with write_database(self.live) as db:
+            db.executescript(SCHEMA)
+            self.add_entry(db, 10, "взбить", "VERB", None, "Здесь пример.")
+            self.add_entry(db, 11, "взбитый", "PRTF", None, "Взбитый крем.")
+            self.add_entry(
+                db, 12, "взбить сливки", "VERB", "whip cream", "Взбить сливки."
+            )
+            db.execute("UPDATE lexemes SET entry_type='expression' WHERE id=12")
+            db.execute("UPDATE lexemes SET human_status='followup' WHERE id=10")
+            db.execute(
+                "INSERT INTO expression_components(expression_id,word_id,position) VALUES(12,10,1)"
+            )
+            db.execute(
+                "INSERT INTO participial_links(participle_id,verb_id,created_at) VALUES(11,10,'now')"
+            )
+            db.execute("INSERT INTO lexeme_book_refs VALUES(10,12,'взбить','derived')")
+        before = self.live.read_bytes()
+        report = self.scan(entry_ids=[10, 11])["lexical_enrichment"]
+        self.assertEqual(before, self.live.read_bytes())
+        self.assertEqual(
+            report["by_linked_roles"],
+            {"expression_component+parent_verb": 1, "participle": 1},
+        )
+        self.assertEqual(report["by_provenance"], {"derived+import": 1, "import": 1})
+        self.assertEqual(report["by_human_status"], {"followup": 1, "unreviewed": 1})
+
+    def test_explicit_verb_sense_needs_exact_pair_and_same_gloss(self):
+        line = "посещать / посетить – to visit"
+        reason = (
+            "The glossary gives the visit sense but no contextual example of the verb."
+        )
+        with write_database(self.live) as db:
+            self.add_entry(db, 10, "посещать", "VERB", "to visit", line, reason)
+            self.add_entry(db, 11, "посетить", "VERB", "to visit", "Текст")
+            db.execute(
+                "INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type) VALUES(11,10,'aspect_pair')"
+            )
+        result = self.scan(entry_ids=[10])
+        self.assertEqual([p["entry_id"] for p in result["proposed_references"]], [10])
+        with write_database(self.live) as db:
+            db.execute(
+                "UPDATE lexeme_book_prior SET reason=? WHERE lexeme_id=10",
+                (reason.replace("visit", "travel"),),
+            )
+        self.assertFalse(self.scan(entry_ids=[10])["proposed_references"])
+        with write_database(self.live) as db:
+            db.execute(
+                "UPDATE lexeme_book_prior SET reason=? WHERE lexeme_id=10",
+                (
+                    "The gloss gives a translation but no example of what is formed or produced.",
+                ),
+            )
+        self.assertFalse(self.scan(entry_ids=[10])["proposed_references"])

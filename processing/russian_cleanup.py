@@ -150,14 +150,15 @@ def clean(source, backups, *, confirmed=False, details=False):
     with (write_database if confirmed else read_database)(source) as db:
         version = db.execute("PRAGMA data_version").fetchone()[0]
         fixes, review = plan(db)
-        pages = tokens = repairable = 0
+        pages = tokens = 0
+        remaining = Counter()
         if book_refs.has_table(db, "pages"):
             for (text,) in db.execute("SELECT markdown FROM pages"):
                 mixed = ru.mixed_tokens(text)
                 if mixed:
                     pages += 1
                     tokens += len(mixed)
-                    repairable += sum(ru.corrected(t) != t for t in mixed)
+                    remaining.update(t for t in mixed if ru.corrected(t) == t)
         report = {
             "dictionary_fixes": len(fixes),
             "fixes_by_field": dict(
@@ -169,7 +170,12 @@ def clean(source, backups, *, confirmed=False, details=False):
             "original_ocr": {
                 "pages_with_mixed_tokens": pages,
                 "mixed_tokens": tokens,
-                "automatically_normalized_for_reading": repairable,
+                "automatically_normalized_for_reading": tokens - remaining.total(),
+                "remaining_mixed_tokens": remaining.total(),
+                "remaining_distinct_spellings": len(remaining),
+                "unresolved_spellings": dict(
+                    remaining.most_common(None if details else 12)
+                ),
             },
             "ai_calls": 0,
             "live_mutation": "none",

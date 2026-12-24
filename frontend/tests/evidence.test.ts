@@ -50,3 +50,10 @@ it('highlights mixed OCR stress without editing original Russian or folding Lati
   expect(parts.map((p) => p.text).join('')).toBe(source);
   expect(foldEvidence('Áнна Антóн é café')).toBe('анна антон é café');
 });
+
+it('corrects the short preposition and stressed и without transliterating technical labels', () => {
+  expect(cleanEvidence('билет вo что? (вин.) спасíбо спасíбо Bo xв Sí')).toBe(
+    'билет во что? (вин.) спаси́бо спаси́бо Bo xв Sí',
+  );
+  expect(foldEvidence('Вo что? спасíбо')).toBe('во что? спасибо');
+});

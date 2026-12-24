@@ -25,6 +25,17 @@ class RussianTextTests(unittest.TestCase):
         with self.assertRaises(BadRequest):
             russian_value("water")
 
+    def test_short_preposition_and_accented_i(self):
+        text = "Вo что? вo что? спасíбо спасíбо"
+        self.assertEqual(ru.corrected(text), "Во что? во что? спаси́бо спаси́бо")
+        self.assertEqual(len(ru.ocr_stress(text)), len(text))
+        self.assertEqual(ru.plain(text), "Во что? во что? спасибо спасибо")
+        self.assertEqual(ru.corrected("Bo Co VO вO xв i í Sí"), "Bo Co VO вO xв i í Sí")
+        self.assertEqual(russian_value("билет вo что? (вин.)"), "билет во что? (вин.)")
+        self.assertEqual(
+            [w for w, _ in ocr.tokenize("спасíбо вo что")], ["спасибо", "во", "что"]
+        )
+
     def test_prevention(self):
         self.assertEqual(identity({"lemma": "Водá", "pos": "NOUN"})["lemma"], "вода")
         self.assertEqual(russian_value("Этo водá. NASA"), "Это вода́. NASA")
@@ -126,6 +137,28 @@ class RussianTextTests(unittest.TestCase):
                 "live_mutation"
             ],
             "none",
+        )
+
+    def test_short_preposition_repair_retains_grammatical_text(self):
+        self.fixture()
+        with sqlite3.connect(self.db) as db:
+            db.execute(
+                "INSERT INTO patterns(id,sense_id,pattern) VALUES(489,1,'билет вo что? (вин.)')"
+            )
+            db.execute("UPDATE pages SET markdown='спасíбо мQт мQт'")
+        report = russian_cleanup.clean(self.db, self.backups, confirmed=True)
+        self.assertEqual(report["original_ocr"]["unresolved_spellings"], {"мQт": 2})
+        with read_database(self.db) as db:
+            self.assertEqual(
+                db.execute("SELECT pattern FROM patterns WHERE id=489").fetchone()[0],
+                "билет во что? (вин.)",
+            )
+            self.assertEqual(
+                db.execute("SELECT markdown FROM pages").fetchone()[0],
+                "спасíбо мQт мQт",
+            )
+        self.assertEqual(
+            russian_cleanup.clean(self.db, self.backups)["dictionary_fixes"], 0
         )
 
     def test_changed_during_backup(self):

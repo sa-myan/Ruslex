@@ -114,6 +114,34 @@ def matches(markdown, index, local):
     return hits
 
 
+def gap_context(db, needs_meaning):
+    """Describe current facts without altering the identity used in review hashes."""
+    if not needs_meaning:
+        return {}
+    roles = defaultdict(set)
+    for (wid,) in db.execute("SELECT DISTINCT word_id FROM expression_components"):
+        roles[wid].add("expression_component")
+    if book_refs.has_table(db, "participial_links"):
+        for participle, verb in db.execute(
+            "SELECT participle_id,verb_id FROM participial_links"
+        ):
+            roles[participle].add("participle")
+            roles[verb].add("parent_verb")
+    sources = defaultdict(set)
+    for wid, kind in db.execute("SELECT DISTINCT lexeme_id,kind FROM lexeme_book_refs"):
+        if wid in needs_meaning:
+            sources[wid].add(kind)
+    return {
+        wid: {
+            "human_status": status,
+            "provenance": "+".join(sorted(sources[wid])),
+            "linked_as": sorted(roles[wid]),
+        }
+        for wid, status in db.execute("SELECT id,human_status FROM lexemes")
+        if wid in needs_meaning
+    }
+
+
 def _scan(
     db,
     *,
@@ -370,6 +398,7 @@ def _scan(
     # different reasons for excluding the same entry.
     totals = Counter()
     gaps = []
+    context = gap_context(db, needs_meaning)
     for wid in sorted(words):
         states = outcomes[wid]
         if not states:
@@ -393,6 +422,7 @@ def _scan(
             gaps.append(
                 {
                     **summary(wid),
+                    **context[wid],
                     "reason": (
                         "blank_active_meaning"
                         if meanings[wid]
@@ -412,6 +442,11 @@ def _scan(
             "entries_without_usable_meaning": len(gaps),
             "by_reason": dict(Counter(g["reason"] for g in gaps)),
             "by_outcome": dict(Counter(g["outcome"] for g in gaps)),
+            "by_human_status": dict(Counter(g["human_status"] for g in gaps)),
+            "by_provenance": dict(Counter(g["provenance"] for g in gaps)),
+            "by_linked_roles": dict(
+                Counter("+".join(g["linked_as"]) or "none" for g in gaps)
+            ),
             "with_matching_text": len(needs_meaning & found),
             "entries" if list_missing_meanings or entry_ids else "sample": (
                 gaps if list_missing_meanings or entry_ids else gaps[:6]

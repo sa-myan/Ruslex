@@ -687,7 +687,12 @@ unrecognized morphology and discontinuous phrases can still leave gaps.
   the full corpus. Wider scans can also count entries with no hits in their
   remaining books. Those partially sourced entries stay out of this list.
 - `lexical_enrichment` separates missing, inactive and empty senses from
-  inadequate context. Use `--list-missing-meanings` for the complete list.
+  inadequate context. It groups these entries by current review status, source
+  history and links to expressions or participles. A link describes the current
+  dictionary and cannot establish when a word was created. For example, an
+  expression can introduce a component after the vocabulary selection is
+  frozen. Use `--list-missing-meanings` for the complete list. An entry blocked
+  by a prior decision can also lack senses. Check `by_outcome` for this overlap.
 - `entries_with_mixed_script_hits` counts entries located using normalized
   Russian spellings. See [Russian spelling cleanup](WORD_FORMS.md#mixed-latin-and-cyrillic-spellings)
   for the separate audit and repair of stored dictionary records.
