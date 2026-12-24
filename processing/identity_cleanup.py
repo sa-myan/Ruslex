@@ -206,14 +206,23 @@ def _grammatical(db, item, value):
             and re.search(r"(?:^|[—?!])\s*нет[.!]\s*(?:я|ты|он|она|мы|вы|они) не\b", q)
         ):
             pos = "PRCL"
-        elif lemma == "сколько" and gloss == "how much" and "сколько стоит" in q:
-            pos = "NUMR"
+        elif (
+            lemma == "сколько"
+            and gloss == "how much"
+            and re.search(r"\bсколько стоит\b", q)
+            and len(re.findall(r"\bсколько\b", q)) == 1
+        ):
+            # Respect the local price/count distinction. A price question
+            # alone cannot establish a new grammatical identity.
+            pos = "ADVB"
         else:
             raise _Held(f"No verified grammatical pattern for {gloss}")
         p = item["passages"][s["passage"]]
         if p["surface"] != lemma or s["membership"] != "present":
             raise _Held(f"{pos}: missing exact membership witness")
         dst, mode = _reading_target(db, lemma, pos, gloss, p)
+        if lemma == "сколько" and mode == "add_meaning":
+            raise _Held("Price question requires an existing ADVB reading for how much")
         if any(parts[0] == pos for parts in results):
             raise _Held(f"{pos}: competing readings")
         results.append((pos, dst, s, mode))
@@ -323,12 +332,34 @@ def _plan(db, root):
                         "SELECT subject,snapshot FROM _rx_recovery WHERE id=? AND status='available'",
                         (event,),
                     ).fetchone()
-                    if (
-                        row
-                        and row[0] == "lexemes"
-                        and len(json.loads(row[1])["lexemes"]) == 1
-                    ):
-                        jobs[key] = ("restore", event, c, r, model)
+                    if not row or row[0] != "lexemes":
+                        continue
+                    originals = json.loads(row[1])["lexemes"]
+                    if len(originals) == 1:
+                        # Enrich only the preview, after verifying the saved
+                        # checkpoint. Never send editorial metadata to the model.
+                        original = originals[0]["values"]
+                        occupied = db.execute(
+                            """SELECT id FROM lexemes WHERE id=?
+                               OR (lemma=? AND pos=?) ORDER BY id""",
+                            (original["id"], original["lemma"], original["pos"]),
+                        )
+                        preview = dict(
+                            original_id=original["id"],
+                            pos=original["pos"],
+                            entry_type=original["entry_type"],
+                            meanings=c["removed_meanings"],
+                            has_notes=bool(original.get("notes")),
+                            human_status=original.get("human_status"),
+                            conflicting_ids=[v[0] for v in occupied],
+                        )
+                        jobs[key] = (
+                            "restore",
+                            event,
+                            dict(c, original=preview),
+                            r,
+                            model,
+                        )
                 continue
             if (
                 not wid
@@ -521,6 +552,8 @@ def _describe(k, job, details):
     action, data, c, r, model = job
     word = c.get("entry", c)
     result = {"case": k, "lemma": word["lemma"], "action": action}
+    if action == "restore":
+        result["original"] = c["original"]
     if action in ("duplicate", "component", "participle", "spelling"):
         result.update(data)
         result["lemma"] = word["lemma"]

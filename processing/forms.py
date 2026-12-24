@@ -39,7 +39,9 @@ label planets as geographical places. Compare ALL contexts. A city, personal nam
 and ordinary word may share the spelling. For mixed uses add mixed=true and admit
 only independently supported identities. Distinguish predicate мне легко (PRED)
 from adverb он легко читает (ADVB), interrogative что from conjunction что,
-and standalone нет from existential нет. State the reason. Keep real
+and standalone нет from existential нет. In this lexicon use ADVB for price
+questions like «Сколько стоит эта книга?» and NUMR for counts like «Сколько
+книг?». Keep both readings if independently attested. State the reason. Keep real
 vocabulary, independent common uses and meaningful acronyms. If mixed, admit
 only supported lexical readings. Morphological name_hints are not proof.
 Modern money is деньги, never the historical coin деньга. Distinguish the

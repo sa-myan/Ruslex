@@ -964,6 +964,10 @@ The automatic plan can include the following changes.
   Keep meanings without references when a passage supports only the meaning.
   An exact quotation and a compatible grammatical reading are required for
   splitting a supported ambiguous entry. This never globally replaces its POS.
+  For сколько, new OCR imports offer both ADVB (price) and NUMR (count).
+  Cleanup can reuse an existing ADVB reading for “how much” in a price
+  question. It holds missing or conflicting readings for review. An uncertain
+  identity audit still blocks automatic changes.
 - Set aside exclusively personal names. Put organization candidates into
   Review inbox → Vocabulary → Follow-up. An old automatic organization label
   from this audit may be reopened. Planets are skipped. For a mixed place
@@ -985,7 +989,13 @@ read -r -p 'Reviewed automatic_token: ' token
 
 Manual rejections are excluded from the token. Inspect the `explicit_only`
 list first. Only high-confidence reconsiderations of whole entries with a
-matching recovery snapshot qualify. The following illustrates one restoration,
+matching recovery snapshot qualify. A selected case or a plan with `--details`
+shows the saved quote and the `original` record with its ID, POS, entry type,
+meanings, prior status, notes flag and current ID or lemma/POS conflicts.
+A restoration brings back those original data. The AI reason can suggest a
+different spelling or reading, but it cannot rewrite the snapshot. Skip
+conflicts and check mixed uses separately. Apply still rechecks dependencies
+and related records. The following illustrates one restoration,
 only if that exact case is listed and the cited usage and original identity
 are correct. Repeat `--case` for several approved restorations in one transaction.
 If reviewing geographic rejections, do this before changing the comparison

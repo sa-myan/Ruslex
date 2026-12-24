@@ -305,6 +305,22 @@ class IdentityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.cleanup("apply", confirmed=True)
         case = plan["explicit_only"][0].split()[0]
+        before = self.path.read_bytes()
+        preview = self.cleanup(selected=[case])["proposals"][0]
+        self.assertEqual(
+            preview["original"],
+            {
+                "original_id": 2,
+                "pos": "NOUN",
+                "entry_type": "word",
+                "meanings": [],
+                "has_notes": False,
+                "human_status": "unreviewed",
+                "conflicting_ids": [],
+            },
+        )
+        self.assertIn("Ярослáвле", preview["quote"])
+        self.assertEqual(before, self.path.read_bytes())
         self.cleanup("apply", confirmed=True, selected=[case])
         with sqlite3.connect(self.path) as db:
             self.assertTrue(db.execute("SELECT 1 FROM lexemes WHERE id=2").fetchone())
@@ -326,6 +342,29 @@ class IdentityTests(unittest.TestCase):
             )
         with self.assertRaises(ValueError):
             self.cleanup("apply", confirmed=True, selected=[case])
+
+    def test_restore_preview_shows_old_meaning_and_id_conflict_without_notes(self):
+        with write_database(self.path) as db:
+            db.execute("UPDATE lexemes SET notes='private' WHERE id=2")
+            db.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(2,'Yaroslavl')")
+            repair.remove(
+                db,
+                "lexemes",
+                "id=?",
+                (2,),
+                actor="editor",
+                reason="private",
+                identity={"id": 2, "lemma": "ярославль", "pos": "NOUN"},
+            )
+            db.execute("INSERT INTO lexemes(id,lemma,pos) VALUES(2,'друг','NOUN')")
+        self.task("run", scope="rejects")
+        plan = self.cleanup(details=True)
+        self.assertEqual(plan["ai_calls"], 0)
+        self.assertNotIn("private", json.dumps(plan))
+        original = plan["proposals"][0]["original"]
+        self.assertTrue(original["has_notes"])
+        self.assertEqual(original["meanings"], ["Yaroslavl"])
+        self.assertEqual(original["conflicting_ids"], [2])
 
     def test_group_and_clear_preserve_entries_and_evidence(self):
         from lexicon_core import lexical
@@ -456,6 +495,47 @@ class IdentityTests(unittest.TestCase):
         self.assertIn("NPRO entry-7", plan["context_holds"]["entry-5"]["reason"])
         with self.assertRaises(ValueError):
             self.cleanup("apply", confirmed=True, selected=["entry-5"])
+
+    def test_price_reading_requires_matching_adverb_and_never_uses_numeral(self):
+        from processing import identity_cleanup as cleanup
+        from unittest.mock import Mock
+
+        analyses = ocr.parse_forms("сколько", Mock(**{"parse.return_value": []}))
+        self.assertEqual({a["pos"] for a in analyses}, {"ADVB", "NUMR"})
+        item = dict(
+            entry=dict(lemma="сколько", pos="OTHER"),
+            passages=[dict(surface="сколько", page_id=1, book_id=1)],
+        )
+        sense = dict(
+            quote="Ско́лько стоит эта книга?",
+            meaning="how much",
+            membership="present",
+            passage=0,
+        )
+        value = dict(senses=[sense])
+        with write_database(self.path) as db:
+            db.execute("INSERT INTO lexemes(id,lemma,pos) VALUES(5,'сколько','NUMR')")
+            db.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(5,'how much')")
+            with self.assertRaises(cleanup._Held):
+                cleanup._grammatical(db, item, value)
+            db.execute("INSERT INTO lexemes(id,lemma,pos) VALUES(6,'сколько','ADVB')")
+            with self.assertRaises(cleanup._Held):
+                cleanup._grammatical(db, item, value)
+            db.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(6,'how much')")
+            self.assertEqual(
+                cleanup._grammatical(db, item, value),
+                [("ADVB", 6, sense, "add_reference")],
+            )
+            for quote in (
+                "Сколько книг?",
+                "Сколько стоит и сколько книг?",
+                "Насколько стоит доверять?",
+                "Сколько стоитесь?",
+            ):
+                with self.subTest(quote=quote), self.assertRaises(cleanup._Held):
+                    cleanup._grammatical(
+                        db, item, dict(senses=[dict(sense, quote=quote)])
+                    )
 
     def test_grammar_checkpoint_reuse(self):
         self._grammar_checkpoint()
