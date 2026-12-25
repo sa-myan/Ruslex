@@ -741,8 +741,29 @@ and context decisions first. Remaining candidates require usable textbook
 context. The worker reviews up to 16 passages together for one entry.
 No definition is inserted. A high-confidence witness must resolve to an
 exact form and quote on the current page. Previously rejected or uncertain
-membership pages, deferred cards and retired expression witnesses stay
-closed. A previous example removal can coexist with a valid book link.
+membership forms, deferred cards and retired expression witnesses are excluded
+from automatic linking on those pages. The scanner keeps looking for a different
+valid occurrence in the same book. A previous example removal can coexist
+with a valid book link.
+
+A general identity review can answer a different question. For example,
+a place and a person may share a name even when one passage clearly names
+the place. `prior_reviews_needing_membership` shows inconclusive answers
+that need a focused passage check. A completed gap check takes precedence,
+including an abstention. The earlier explanation can inform the new check.
+The earlier checkpoint is retained. For up to 150 selected entries,
+`held_entries` groups IDs and lemmas by reason.
+
+Deploy the web and processing images together before applying this version.
+`new_editor_cards` counts additional entries going to **Review → Book references**.
+For unresolved readings with usable context the promoter queues one form
+on one page, including up to four excerpts. Existing pending or deferred work
+takes precedence. An uncertain membership check may go directly to an editor.
+Explicit membership rejections stay closed. An editor can supersede an old
+example removal for membership on a dedicated card. Approval retains the
+history and leaves the rejected example unpublished. Changes to the text,
+identity, definitions, history or selected excerpts invalidate the card.
+A pending card alone never makes the entry count as linked.
 
 `first_links_ready` counts entries receiving a book link. `set_aside_ready`
 reports people, organizations and title-only uses separately. Those labels

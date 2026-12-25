@@ -120,6 +120,17 @@ class AttributionTests(unittest.TestCase):
             )
 
     @unittest.skipUnless(importlib.util.find_spec("pymorphy3"), "needs morphology")
+    def test_closed_page_does_not_consume_the_book_proof(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+                INSERT INTO lexeme_book_checks VALUES
+                (1,1,'кошек','rev','rejected','кошка','NOUN','word','[]','','','held','human');
+                INSERT INTO pages VALUES(3,1,2,2,'У нас есть кошка.','test');
+            """)
+        report = self.associate(details=True, entry_ids=[1], book_id=1)
+        self.assertEqual([p["page_id"] for p in report["proposals"]], [3])
+
+    @unittest.skipUnless(importlib.util.find_spec("pymorphy3"), "needs morphology")
     def test_distinct_passages_places_expressions_and_namesakes(self):
         with write_database(self.live) as db:
             db.executescript("""

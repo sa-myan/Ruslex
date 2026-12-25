@@ -124,6 +124,27 @@ def snapshot(item, page_meta, prior):
     return repair.fingerprint([book_refs.revision(item), page_meta, prior])
 
 
+# Membership and example quality are separate decisions. Only the dedicated
+# editor card can supersede an old example removal, never a rejected link.
+EDITOR_PREFIX = "membership:"
+
+
+def can_reconsider(prior):
+    return all(r["decision"] == "remove" for r in conflicts(prior))
+
+
+def editor_snapshot(revision, quotes):
+    return EDITOR_PREFIX + repair.fingerprint([revision, quotes])
+
+
+def current_card(row, prior, revision):
+    if row["snapshot"].startswith(EDITOR_PREFIX):
+        return can_reconsider(prior) and row["snapshot"] == editor_snapshot(
+            revision, json.loads(row["passages"])
+        )
+    return revision == row["snapshot"] and not conflicts(prior)
+
+
 # Count one unresolved question per entry and book. A confirmation via any
 # route retires every alternative for that pair without deleting their history.
 OPEN = """WITH confirmed AS MATERIALIZED (
@@ -207,7 +228,7 @@ def next_item(db, queue, after, offset=0):
         "meanings": item["meanings"],
         "passages": json.loads(row["passages"]),
         "prior": [r["reason"] for r in prior],
-        "stale": revision != row["snapshot"] or bool(conflicts(prior)),
+        "stale": not current_card(row, prior, revision),
     }
 
 
@@ -227,10 +248,9 @@ def decide(db, review_id, payload, actor):
     row = found[0]
     item, meta, prior, revision = source(db, row)
     if (
-        revision != row["snapshot"]
-        or revision != payload.get("snapshot")
+        not current_card(row, prior, revision)
+        or row["snapshot"] != payload.get("snapshot")
         or row["status"] != payload.get("status")
-        or conflicts(prior)
     ):
         raise ValueError("Source or decision changed. Refresh the queue or rescan.")
     wid, pid, surface = row["lexeme_id"], row["page_id"], row["surface"]
@@ -251,7 +271,9 @@ def decide(db, review_id, payload, actor):
             raise ValueError("Select a source passage")
         excerpt = passages[index]
         for r in prior:
-            if r["blocks"] and example_only(r):
+            if r["blocks"] and (
+                example_only(r) or row["snapshot"].startswith(EDITOR_PREFIX)
+            ):
                 db.execute(
                     """UPDATE lexeme_book_prior SET blocks=0 WHERE lexeme_id=? AND page_id=?
                     AND surface=? AND fingerprint=? AND decision=? AND reason=? AND model=?""",

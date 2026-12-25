@@ -277,6 +277,7 @@ def _scan(
             links[pid].append((wid, surface, kind))
     accepted = {(p["entry_id"], p["book_id"]) for p in glossary["proposed_references"]}
     staged = {}
+    editor_keys = set()
     no_hit_records = {}
     if book_refs.has_table(db, review.TABLE):
         staged = {
@@ -290,6 +291,16 @@ def _scan(
             if r[0] in words
             and (book_id is None or r[6] == book_id or r[0] in new_entries)
         }
+        # The gap queue also covers words without definitions and historical
+        # example objections. A general scan must not discard a current card.
+        for key_tuple, (revision, rid, status, _) in list(staged.items()):
+            if not revision.startswith(review.EDITOR_PREFIX):
+                continue
+            card = repair.rows(db, "SELECT * FROM book_reference_review WHERE id=?", (rid,))[0]
+            _, _, history, current = review.source(db, card)
+            if review.current_card(card, history, current):
+                editor_keys.add(key_tuple)
+                del staged[key_tuple]
         no_hit_records = {
             r[0]: tuple(r) for r in db.execute("SELECT * FROM book_reference_no_hits")
         }
@@ -415,7 +426,9 @@ def _scan(
                     priority += 2
                     reason += " · check ambiguous spelling"
                 old = staged.pop((wid, pid, surface), None)
-                if old and old[0] == revision:
+                if (wid, pid, surface) in editor_keys:
+                    state = "editor_review"
+                elif old and old[0] == revision:
                     state = old[2]
                 else:
                     candidates.append(

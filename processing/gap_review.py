@@ -2,6 +2,7 @@
 
 from collections import Counter
 from contextlib import nullcontext
+import json
 import re
 
 from lexicon_core import book_refs, lexical, repair, reference_review as review
@@ -153,6 +154,79 @@ def _proof(db, case, result, location):
     )
 
 
+def _membership_case(case, available, place):
+    # Keep the original gap checkpoint key, even after other words gained links.
+    return dict(
+        case,
+        gap_review=True,
+        usage_review=True,
+        passages=available[:16],
+        reviewed_place=place,
+        alternatives=[
+            {k: v for k, v in alt.items() if k != "books"}
+            for alt in case["alternatives"]
+        ],
+    )
+
+
+def _needs_membership(case, result, source, reason):
+    """A broad identity decision can leave the narrower passage question open."""
+    if source not in {"usage", "identity"}:
+        return False
+    if reason in ("uncertain", "witness_or_identity_conflict"):
+        return True
+    if reason == "component":
+        # A title fragment or a word with a separate active sense merits
+        # checking. Do not repeatedly ask about a known dependent form.
+        return bool(case.get("meanings") or all(p["capital"] for p in case["passages"]))
+    if reason == "protected_or_mixed":
+        # A partial survey cannot justify setting aside the entire entry.
+        return not result["exclusive"] or case["total_hits"] > len(case["passages"])
+    return False
+
+
+def _editor_card(db, wid, passages, reason):
+    """One actionable card per unresolved entry. Respect existing queue positions."""
+    if db.execute(
+        """SELECT 1 FROM book_reference_review WHERE lexeme_id=?
+        AND status IN ('pending','deferred')""", (wid,)
+    ).fetchone():
+        return
+    for p in passages:
+        pid, surface = p["page_id"], p["surface"]
+        if db.execute(
+            """SELECT 1 FROM book_reference_review
+            WHERE lexeme_id=? AND page_id=? AND surface=? AND status='rejected'""",
+            (wid, pid, surface),
+        ).fetchone():
+            continue
+        row = dict(lexeme_id=wid, page_id=pid, surface=surface)
+        item, _, prior, revision = review.source(db, row)
+        if not review.can_reconsider(prior) or any(
+            r["decision"] == "present" and r["fingerprint"] == book_refs.revision(item)
+            for r in prior
+        ):
+            continue
+        excerpts = list(dict.fromkeys(
+            h["raw"] for h in passages
+            if h["page_id"] == pid and h["surface"] == surface
+        ))[:4]
+        try:
+            quotes = [book_refs.exact_proof(item["page"], surface, q) for q in excerpts]
+        except ValueError:
+            continue
+        snapshot = review.editor_snapshot(revision, quotes)
+        if db.execute(
+            """SELECT 1 FROM book_reference_review WHERE lexeme_id=? AND page_id=?
+            AND surface=? AND snapshot=?""", (wid, pid, surface, snapshot)
+        ).fetchone():
+            continue
+        message = "Check this exact word and grammatical use. " + reason
+        if review.conflicts(prior):
+            message = "Approval overrides the old example objection for membership. " + message
+        return (wid, pid, surface, snapshot, json.dumps(quotes, ensure_ascii=False), message)
+
+
 def _plan(db, root, work, selected, scope, details):
     if not book_refs.has_table(db, book_refs.ATTESTATIONS):
         raise ValueError("Deploy core version 10 first")
@@ -178,19 +252,14 @@ def _plan(db, root, work, selected, scope, details):
         direct = book_attribution._scan(
             db, paradigms.analyzer(), None, set(), eligible
         )[0]
-    closed = set(
-        map(
-            tuple,
-            db.execute("""
-        SELECT lexeme_id,page_id FROM lexeme_book_checks WHERE decision!='present'
-        UNION SELECT lexeme_id,page_id FROM book_reference_review WHERE status IN ('rejected','deferred')
-        UNION SELECT lexeme_id,page_id FROM _rx_retired_expression_checks"""),
-        )
-    )
-    direct = {
-        pair: proof
-        for pair, proof in direct.items()
-        if (proof["lexeme_id"], proof["page_id"]) not in closed
+    closed = book_attribution.closed_forms(db)
+    uncertain = {
+        (wid, pid, review.normalize(surface))
+        for wid, pid, surface in db.execute("""
+            SELECT lexeme_id,page_id,surface FROM lexeme_book_checks
+            WHERE decision='uncertain'
+            EXCEPT SELECT lexeme_id,page_id,surface FROM _rx_retired_expression_checks
+        """)
     }
     proofs = list(direct.values())
     remaining = eligible - {wid for wid, _ in direct}
@@ -203,16 +272,30 @@ def _plan(db, root, work, selected, scope, details):
     )
     cleared = set(map(tuple, db.execute("SELECT * FROM _rx_usage_keep")))
     pending, labels, held = {}, {}, {}
+    cards = []
+    explanations = {}
+    followup = Counter()
+    background = {}
     reused = Counter()
+    editor_pending = set()
+    if scope is None:
+        for row in repair.rows(db, """SELECT * FROM book_reference_review
+                WHERE status IN ('pending','deferred') AND snapshot LIKE 'membership:%'"""):
+            if row["lexeme_id"] in remaining:
+                _, _, prior, revision = review.source(db, row)
+                if review.current_card(row, prior, revision):
+                    editor_pending.add(row["lexeme_id"])
     for key, c in cases.items():
         wid = c["id"]
+        if wid in editor_pending:
+            held[key] = "editor_review"
+            continue
         hits = c.pop("_all")
         place = gaps[wid]["label"] == "geography"
-        available = [
+        contextual = [
             p
             for p in hits
-            if (wid, p["page_id"]) not in closed
-            and len(book_refs.surface_tokens(p["raw"])) > len(p["surface"].split())
+            if len(book_refs.surface_tokens(p["raw"])) > len(p["surface"].split())
             and book_refs.contains_surface(
                 reference_material.non_drill_tokens(p["raw"]),
                 book_refs.surface_tokens(p["surface"]),
@@ -222,34 +305,36 @@ def _plan(db, root, work, selected, scope, details):
             held[key] = "needs_grammar_decision"
             continue
         if c["lemma"] == "деньга":
-            available = [p for p in available if p["surface"] not in lexical.MONEY]
+            contextual = [p for p in contextual if p["surface"] not in lexical.MONEY]
+        available = [
+            p for p in contextual if (wid, p["page_id"], p["surface"]) not in closed
+        ]
         if not available:
             held[key] = "already_decided_or_no_context" if hits else "no_hit"
+            unresolved = [
+                p for p in contextual if (wid, p["page_id"], p["surface"]) in uncertain
+            ]
+            if unresolved:
+                card = _editor_card(db, wid, unresolved, "Earlier membership check was uncertain.")
+                if card:
+                    cards.append(card)
             continue
-        saved = _saved(root, c, hits)
-        if saved:
-            c, result, model, source = saved
-            reused[source] += 1
+        question = _membership_case(c, available, place)
+        # A completed passage check, including an abstention, is final for
+        # this revision. Never fall back to a broader task over its answer.
+        checked = usage_audit._saved(work, question)
+        previous = None if checked else _saved(root, c, hits)
+        if checked:
+            c, result, model, source = question, *checked, "gap"
+        elif previous:
+            c, result, model, source = previous
         else:
-            # Preserve all-hit coverage in the guard. A sample cannot justify
-            # suppressing a whole entry. Keep volatile book counts out of keys.
-            c.update(
-                gap_review=True,
-                usage_review=True,
-                passages=available[:16],
-                reviewed_place=place,
-            )
-            for alt in c["alternatives"]:
-                alt.pop("books", None)
-            saved = usage_audit._saved(work, c)
-            if not saved:
-                pending[key] = c
-                continue
-            result, model = saved
-            reused["gap"] += 1
+            pending[key] = question
+            continue
+        reused[source] += 1
         kind = result["decision"]
         if result["confidence"] != "high" or kind == "uncertain":
-            held[key] = "uncertain"
+            reason = "uncertain"
         elif kind in book_refs.ASIDE_KINDS:
             if (
                 place
@@ -258,18 +343,34 @@ def _plan(db, root, work, selected, scope, details):
                 or usage_audit._classify(c, result, set(), allow_old_objection=True)
                 != kind
             ):
-                held[key] = "protected_or_mixed"
+                reason = "protected_or_mixed"
             else:
                 labels[key] = (c, result, model)
+                continue
         elif kind in ("ordinary", "geography"):
             p = c["passages"][result["passage"]]
             proof = _proof(db, c, result, place) if p in available else None
             if proof:
                 proofs.append(proof)
-            else:
-                held[key] = "witness_or_identity_conflict"
+                continue
+            reason = "witness_or_identity_conflict"
         else:
-            held[key] = kind
+            reason = kind
+        if _needs_membership(c, result, source, reason):
+            # Earlier advice is prompt context only. A later change to an
+            # alternative's book count must not cause a second paid check.
+            background[key] = {
+                k: result[k] for k in ("decision", "confidence", "reason")
+            }
+            followup[reason] += 1
+            pending[key] = question
+            continue
+        held[key] = reason
+        explanations[key] = dict(source=source, explanation=result["reason"])
+        if reason in {"uncertain", "witness_or_identity_conflict", "protected_or_mixed"}:
+            card = _editor_card(db, wid, available, result["reason"])
+            if card:
+                cards.append(card)
     report = dict(
         filter_before=len(gaps),
         entries_in_scope=len(ids),
@@ -279,21 +380,37 @@ def _plan(db, root, work, selected, scope, details):
         first_links_ready=len({p["lexeme_id"] for p in proofs}),
         set_aside_ready=dict(Counter(r["decision"] for _, r, _ in labels.values())),
         held=dict(Counter(held.values())),
+        new_editor_cards=len(cards),
+        prior_reviews_needing_membership=dict(followup),
         remaining_ai_entries=len(pending),
         new_checks=0,
         live_mutation="none",
     )
+    if scope is None and len(ids) <= 150:
+        report["held_entries"] = {
+            reason: " | ".join(
+                f"{c['id']} {c['lemma']}" for k, c in cases.items() if held.get(k) == reason
+            )
+            for reason in sorted(set(held.values()))
+        }
     if details:
         report.update(
             proposals=proofs,
             labels={k: r["decision"] for k, (_, r, _) in labels.items()},
             unresolved={
-                k: dict(lemma=gaps[int(k[6:])]["lemma"], reason=v)
+                k: dict(lemma=gaps[int(k[6:])]["lemma"], reason=v, **explanations.get(k, {}))
                 for k, v in held.items()
             },
+            outside=[
+                dict(id=i, lemma=gaps[i]["lemma"],
+                     reason="planet" if gaps[i]["lemma"] in lexical.PLANETS
+                     else "grouped" if i in grouped else "no_provenance")
+                for i in sorted(ids - eligible)
+            ],
+            editor_entries=[row[0] for row in cards],
             pending=[c["lemma"] for c in pending.values()],
         )
-    return report, pending, proofs, labels
+    return report, pending, proofs, labels, cards, background
 
 
 def execute(
@@ -332,13 +449,14 @@ def execute(
                 return dict(new_checks=0, live_mutation="none", remaining_ai_entries=0)
         with (write_database if confirmed else read_database)(live) as db:
             version = db.execute("PRAGMA data_version").fetchone()[0]
-            report, pending, proofs, labels = _plan(
+            report, pending, proofs, labels, cards, background = _plan(
                 db, root, work, selected, scope, details
             )
             if action == "run":
                 count = (
                     audit._review(
-                        pending, work, False, model, workers, max_items, provider
+                        pending, work, False, model, workers, max_items, provider,
+                        background=background,
                     )
                     if pending
                     else 0
@@ -353,11 +471,16 @@ def execute(
                 return report
             if imported and pending:
                 raise ValueError("Finish the imported gap review first")
-            if proofs or labels:
+            if proofs or labels or cards:
                 backup = audit.cm._backup(live, backups, "reference-reconciliation")
                 db.execute("BEGIN IMMEDIATE")
                 if db.execute("PRAGMA data_version").fetchone()[0] != version:
                     raise RuntimeError("Dictionary changed. Preview again.")
+                db.executemany(
+                    """INSERT INTO book_reference_review
+                    (lexeme_id,page_id,surface,snapshot,passages,reason,priority)
+                    VALUES(?,?,?,?,?,?,0)""", cards
+                )
                 book_attribution.store_proofs(db, proofs)
                 for c, r, source in labels.values():
                     usage_audit._store(db, c, r, source, root.name)

@@ -161,7 +161,8 @@ The optional `--workers 3` affects only its AI analysis stages.
    import that still lack every book link qualify. The worker reuses
    existing decisions and groups eligible passages by entry. The promoter
    validates the results, saves links and exclusive labels separately,
-   and records completion. Older receipts without this scope skip the pass.
+   queues unresolved passage decisions under **Book references** and
+   records completion. Older receipts without this scope skip the pass.
 
 New and unfinished book workspaces use versioned finish requirements.
 A book with no new word entries completes paronyms with zero AI calls.

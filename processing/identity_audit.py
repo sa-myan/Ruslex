@@ -112,7 +112,7 @@ def validate(case, value, manual):
     return answer
 
 
-def _review(cases, work, manual, model, workers, limit, provider):
+def _review(cases, work, manual, model, workers, limit, provider, *, background=None):
     config = {"version": VERSION, "model": cm._model(model)}
     path = work / "manifest.json"
     if path.exists() and json.loads(path.read_text()) != config:
@@ -135,6 +135,8 @@ def _review(cases, work, manual, model, workers, limit, provider):
         payload = {
             k: v for k, v in c.items() if k not in {"guard", "has_notes", "inactive"}
         }
+        if background and c["case"] in background:
+            payload["previous_identity"] = background[c["case"]]
         payload["rejection_check"] = manual
         instructions = PROMPT
         if c.get("usage_review"):
@@ -162,7 +164,13 @@ validation. Do not pick an entry just because a token is spelled the same.
 A word inside a longer construction must illustrate its own reading.
 A previous example-quality objection is separate from lexical identity.
 If unsure, return uncertain. For names and titles, exclusive requires
-coverage of every hit and no independent use.
+coverage of every hit and no independent use. If previous_identity is given,
+it concerns dictionary identity, not whether any one passage supports a
+first link. Use it as a clue. A mixed corpus can establish one valid link
+without establishing exclusivity. A person's name never proves a place.
+For a proper title containing a word, distinguish label-only use from
+independent vocabulary. Don't invent a common meaning or a whole place
+name for an adjective that is only part of a proper name.
 INPUT:""")
         prompt = instructions + json.dumps(payload, ensure_ascii=False)
         for attempt in range(2):

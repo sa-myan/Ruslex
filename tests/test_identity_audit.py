@@ -172,6 +172,92 @@ class IdentityTests(unittest.TestCase):
             )
         self.assertEqual(self.task(scope="gaps")["remaining_ai_entries"], 1)
 
+    def test_inconclusive_identity_is_not_a_completed_membership_check(self):
+        def inconclusive(prompt, *args):
+            return dict(answer(prompt, *args), decision="uncertain", reason="Mixed names")
+
+        only = {"selected": ["entry-3"]}
+        self.task("run", provider=inconclusive, **only)
+        options = dict(only, scope="gaps")
+        plan = self.task(**options)
+        self.assertEqual(plan["prior_reviews_needing_membership"], {"uncertain": 1})
+        self.assertEqual(plan["new_editor_cards"], 0)
+
+        def classify(prompt, *args):
+            d = json.loads(prompt.split("INPUT:\n")[-1])
+            self.assertEqual(d["previous_identity"]["reason"], "Mixed names")
+            self.assertTrue(d["gap_review"])
+            return answer(prompt, *args)
+
+        self.assertEqual(self.task("run", provider=classify, **options)["new_checks"], 1)
+        self.assertEqual(self.task("run", provider=None, **options)["new_checks"], 0)
+        self.assertEqual(self.task(**options)["set_aside_ready"], {"person": 1})
+        self.assertEqual(self.task("run", provider=None, **only)["new_checks"], 0)
+
+    def test_ambiguous_first_link_can_be_decided_in_the_app(self):
+        from lexicon_core import reference_review as review
+        from processing import morphology_references
+
+        with write_database(self.path) as db:
+            db.executescript("""
+                INSERT INTO pages VALUES(4,1,4,4,'На столе лежит том стихов.','test');
+                INSERT INTO lexemes(id,lemma,pos) VALUES(4,'том','NOUN');
+                INSERT INTO lexeme_book_refs VALUES(4,4,'том','import');
+                INSERT INTO lexeme_book_prior VALUES(4,4,'том','old','remove','Possibly a name.','manual',1);
+            """)
+
+        def abstain(prompt, *args):
+            return dict(answer(prompt, *args), decision="uncertain", reason="Which reading?")
+
+        opts = dict(scope="gaps", selected=["entry-4"])
+        self.task("run", provider=abstain, **opts)
+        plan = self.task(details=True, **opts)
+        self.assertEqual(plan["editor_entries"], [4])
+        self.assertEqual(plan["unresolved"]["entry-4"]["explanation"], "Which reading?")
+        applied = self.task("apply", confirmed=True, **opts)
+        self.assertEqual(applied["new_editor_cards"], 1)
+        self.assertEqual(applied["filter_after"], applied["filter_before"])
+        self.assertEqual(self.task("apply", confirmed=True, **opts)["live_mutation"], "none")
+        self.assertEqual(self.task("run", provider=None, **opts)["new_checks"], 0)
+        morphology_references.reconcile(
+            self.path, self.root / "backups", confirmed=True, entry_ids=[4]
+        )
+        with write_database(self.path) as db:
+            item = review.next_item(db, "pending", 0)
+            self.assertFalse(item["stale"])
+            self.assertEqual(item["prior"], ["Possibly a name."])
+            self.assertEqual(item["passages"], ["На столе лежит том стихов."])
+            self.assertEqual(db.execute("SELECT blocks FROM lexeme_book_prior").fetchone()[0], 1)
+            payload = dict(action="approve", snapshot=item["snapshot"], status="pending", passage=0)
+            db.execute("UPDATE pages SET markdown='Изменено.' WHERE id=4")
+            with self.assertRaises(ValueError):
+                review.decide(db, item["id"], payload, "editor")
+            db.execute("UPDATE pages SET markdown='На столе лежит том стихов.' WHERE id=4")
+            review.decide(db, item["id"], payload, "editor")
+            self.assertEqual(review.counts(db), {})
+            self.assertEqual(db.execute("SELECT blocks FROM lexeme_book_prior").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM lexeme_pages").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT lexeme_id FROM lexeme_book_occurrences").fetchone()[0], 4)
+
+    def test_uncertain_membership_goes_to_editor_without_a_second_worker_call(self):
+        from lexicon_core import reference_review as review
+
+        with write_database(self.path) as db:
+            db.executescript("""
+                INSERT INTO lexeme_book_checks VALUES
+                (3,3,'анна','old','uncertain','анна','NOUN','word','[]','','','held','old'),
+                (1,1,'зенит','old','rejected','зенит','NOUN','word','[]','','','held','old');
+            """)
+        opts = dict(scope="gaps", selected=["entry-1", "entry-3"])
+        self.assertEqual(self.task("run", provider=None, **opts)["new_checks"], 0)
+        self.assertEqual(self.task("apply", confirmed=True, **opts)["new_editor_cards"], 1)
+        with write_database(self.path) as db:
+            item = review.next_item(db, "pending", 0)
+            self.assertEqual(item["lexeme_id"], 3)
+            payload = dict(action="reject", snapshot=item["snapshot"], status="pending")
+            review.decide(db, item["id"], payload, "editor")
+        self.assertEqual(self.task(**opts)["new_editor_cards"], 0)
+
     def test_import_gap_review_never_reopens_old_workspaces(self):
         from unittest.mock import patch
         from processing import book_finish

@@ -184,6 +184,19 @@ def _history(db):
     return objections
 
 
+def closed_forms(db):
+    """Skip disputed membership before choosing the first proof in a book."""
+    return {
+        (wid, pid, review.normalize(surface))
+        for wid, pid, surface in db.execute("""
+            SELECT lexeme_id,page_id,surface FROM lexeme_book_checks WHERE decision!='present'
+            UNION SELECT lexeme_id,page_id,surface FROM book_reference_review
+                WHERE status IN ('rejected','deferred')
+            UNION SELECT lexeme_id,page_id,surface FROM _rx_retired_expression_checks
+        """)
+    }
+
+
 def _scan(db, morph, book_id, new_entries, entry_ids):
     existing = set(
         map(
@@ -227,12 +240,7 @@ def _scan(db, morph, book_id, new_entries, entry_ids):
         if wid in places
     }
     objections = _history(db)
-    retired = {
-        (wid, pid, review.normalize(form))
-        for wid, pid, form in db.execute(
-            "SELECT lexeme_id,page_id,surface FROM _rx_retired_expression_checks"
-        )
-    }
+    closed = closed_forms(db)
     # Recorded forms can locate productive compounds absent from the local
     # morphology dictionary. They still need independent validation below.
     local = defaultdict(lambda: defaultdict(lambda: defaultdict(dict)))
@@ -275,7 +283,7 @@ def _scan(db, morph, book_id, new_entries, entry_ids):
             if keys[search.key(review.normalize(w["lemma"]))] != 1:
                 continue
             quote = reviewed.get((wid, pid))
-            if (wid, pid, surface) in retired:
+            if (wid, pid, surface) in closed:
                 continue
             history = objections.get((wid, pid, surface), [])
             for start, end in offsets:
