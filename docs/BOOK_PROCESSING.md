@@ -715,6 +715,44 @@ again after such corrections. Use the original `context-meanings` audit
 name for unfinished definitions. A newly linked entry can still use its
 saved proposal without rechecking or counting its book twice.
 
+### Resolve first links in the remaining filter results
+
+Use the same workspace that holds your context and identity decisions.
+The offline plan covers entries visible after excluding all books. An
+entry with a link to any book is already out of scope. Run this after
+`book-associate` on existing data.
+
+```sh
+./process.sh identity-audit plan gaps_v1 --scope gaps
+./process.sh identity-audit run gaps_v1 --scope gaps --model openai/gpt-6.3-astra --workers 2
+./process.sh identity-audit plan gaps_v1 --scope gaps --details
+./process.sh identity-audit apply gaps_v1 --scope gaps --confirm
+./process.sh book-gaps
+```
+
+Only `run` can contact a provider. Skip it when `remaining_ai_entries` is
+zero. The plan and apply steps work offline with any completed subset.
+Use `--max-items` on run to cap new cases or repeat `--case entry-123` to
+restrict a command to selected IDs. Rerunning with the same workspace
+and model resumes the saved cases. Detailed output is private.
+
+The pass tries deterministic evidence and matching saved identity, usage
+and context decisions first. Remaining candidates require usable textbook
+context. The worker reviews up to 16 passages together for one entry.
+No definition is inserted. A high-confidence witness must resolve to an
+exact form and quote on the current page. Previously rejected or uncertain
+membership pages, deferred cards and retired expression witnesses stay
+closed. A previous example removal can coexist with a valid book link.
+
+`first_links_ready` counts entries receiving a book link. `set_aside_ready`
+reports people, organizations and title-only uses separately. Those labels
+require exclusive use across all hits. They move the entry to a separate
+filter and retain the underlying data. Kept entries, notes and explicit
+label clears are protected. `held` includes unresolved identities and
+insufficient evidence. These entries can remain visible. Run the plan with
+`--details` to inspect their IDs and reasons. No raw hit is sufficient by
+itself to credit a book.
+
 ### Reconcile book references by Russian inflection
 
 Use this for the remaining gaps after association. The first pass is read-only and

@@ -125,8 +125,17 @@ def _method(word, surface, text, start, end, parse, place, reviewed):
             geo = (lemma, "NOUN", "place") in readings
             exact = surface == lemma
             explicit = facility or LOCATION.search(before) or LANDMARK.match(after)
+            # For a reviewed place, a directional/locative preposition and
+            # capitalization can resolve a competing lowercase noun (Индии
+            # also parses as a form of индий). Never resolve a person this way.
+            locative = (
+                place and geo and re.search(r"\b(?:из|в|во|на)\s*$", before)
+                and all(kind != "name" for _, _, kind in readings)
+                and sum(kind == "place" for _, _, kind in readings) == 1
+                and not after.startswith(("имени", "университет"))
+            )
             if (geo or (place and exact)) and (
-                reviewed or explicit or (geo and len(readings) == 1)
+                reviewed or explicit or locative or (geo and len(readings) == 1)
             ):
                 return "geography"
     if place or quoted or (capital and TITLE.search(before)):
@@ -321,6 +330,16 @@ def _scan(db, morph, book_id, new_entries, entry_ids):
     return proposed, existing, hits, pages, len(eligible)
 
 
+def store_proofs(db, rows):
+    db.executemany(
+        """INSERT OR REPLACE INTO _rx_book_attestations
+        (lexeme_id,page_id,book_id,lemma,pos,entry_type,surface,page_text,start,original,method)
+        SELECT :lexeme_id,id,book_id,:lemma,:pos,:entry_type,:surface,markdown,:start,:original,:method
+        FROM pages WHERE id=:page_id AND book_id=:book_id""",
+        rows,
+    )
+
+
 def associate(
     live,
     backups,
@@ -383,13 +402,7 @@ def associate(
         db.execute("BEGIN IMMEDIATE")
         if db.execute("PRAGMA data_version").fetchone()[0] != version:
             raise RuntimeError("Dictionary changed during scan. Run again.")
-        db.executemany(
-            """INSERT OR REPLACE INTO _rx_book_attestations
-            (lexeme_id,page_id,book_id,lemma,pos,entry_type,surface,page_text,start,original,method)
-            SELECT :lexeme_id,id,book_id,:lemma,:pos,:entry_type,:surface,markdown,:start,:original,:method
-            FROM pages WHERE id=:page_id AND book_id=:book_id""",
-            rows,
-        )
+        store_proofs(db, rows)
         current = set(
             map(
                 tuple,

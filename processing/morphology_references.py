@@ -806,5 +806,12 @@ def finish(live, workspace, backups, *, associate_only=False):
     record["missing_meanings"] = gaps["entries_without_usable_meaning"]
     if record["missing_meanings"] or attribution.get("linked_without_meanings"):
         record["meaning_review"] = "Preview missing meanings with ./process.sh context-meanings plan gaps_v1"
+    # Freeze import scope. Older receipts never opt into new paid work.
+    with read_database(live) as db:
+        _, unlinked = exclusion_snapshot(db)
+        imported = {r[0] for r in db.execute("""
+            SELECT DISTINCT r.lexeme_id FROM lexeme_book_refs r
+            JOIN pages p ON p.id=r.page_id WHERE p.book_id=?""", (bid,))}
+        record["gap_ids"] = sorted(unlinked.keys() & (imported | new_entries))
     atomic_json(workspace / book_finish.REFERENCES, record)
-    return {k: v for k, v in record.items() if k != "review_pairs"}
+    return {k: v for k, v in record.items() if k not in ("review_pairs", "gap_ids")}

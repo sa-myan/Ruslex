@@ -370,6 +370,8 @@ case "$command" in
     if [ -n "$reference_model" ]; then
       compose run --rm --no-deps worker python -m processing.cli book-reference-review run "$name" --review-import --model "$reference_model" "$@"
       compose run --rm --no-deps promoter python -m processing.cli book-reference-review apply "$name" --review-import --confirm
+      compose run --rm --no-deps worker python -m processing.cli identity-audit run "$name" --scope imported-gaps --model "$reference_model" "$@"
+      compose run --rm --no-deps promoter python -m processing.cli identity-audit apply "$name" --scope imported-gaps --confirm
     fi
     echo 'Book finish succeeded. Review remaining human exceptions in the website.'
     ;;

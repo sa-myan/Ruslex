@@ -155,6 +155,13 @@ The optional `--workers 3` affects only its AI analysis stages.
    Uncertainty stays in the inbox. Resume an interrupted pass with the same
    workspace and model. Existing finish receipts without a review scope
    cannot trigger a new paid review.
+7. With the same optional Astra setting, finish checks for
+   [remaining first links](BOOK_PROCESSING.md#resolve-first-links-in-the-remaining-filter-results)
+   after the staged review. Only recorded gaps scoped to the current
+   import that still lack every book link qualify. The worker reuses
+   existing decisions and groups eligible passages by entry. The promoter
+   validates the results, saves links and exclusive labels separately,
+   and records completion. Older receipts without this scope skip the pass.
 
 New and unfinished book workspaces use versioned finish requirements.
 A book with no new word entries completes paronyms with zero AI calls.

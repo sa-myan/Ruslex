@@ -304,17 +304,19 @@ class ProcessingLauncherTest(unittest.TestCase):
             "book-finish", "test_book", "--confirm", "--workers", "2"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("identity-audit run test_book --scope imported --model openai/test-astra --workers 2", self.log_lines()[-5])
-        self.assertIn("identity-audit apply test_book --scope imported --confirm", self.log_lines()[-4])
-        self.assertIn("book-reconcile-new test_book", self.log_lines()[-3])
+        self.assertIn("identity-audit run test_book --scope imported --model openai/test-astra --workers 2", self.log_lines()[-7])
+        self.assertIn("identity-audit apply test_book --scope imported --confirm", self.log_lines()[-6])
+        self.assertIn("book-reconcile-new test_book", self.log_lines()[-5])
         self.assertIn(
             "worker python -m processing.cli book-reference-review run test_book --review-import --model openai/test-astra --workers 2",
-            self.log_lines()[-2],
+            self.log_lines()[-4],
         )
         self.assertIn(
             "promoter python -m processing.cli book-reference-review apply test_book --review-import --confirm",
-            self.log_lines()[-1],
+            self.log_lines()[-3],
         )
+        self.assertIn("worker python -m processing.cli identity-audit run test_book --scope imported-gaps --model openai/test-astra --workers 2",self.log_lines()[-2])
+        self.assertIn("promoter python -m processing.cli identity-audit apply test_book --scope imported-gaps --confirm",self.log_lines()[-1])
 
 
 if __name__ == "__main__":

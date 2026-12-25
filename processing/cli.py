@@ -195,7 +195,7 @@ def main(argv=None):
     identity = commands.add_parser("identity-audit", help="Review lexical identities and manual exclusions")
     identity.add_argument("action", choices=("plan","status","run","apply","clear"))
     add_workspace(identity)
-    identity.add_argument("--scope", choices=("entries","geography","rejects","usage","imported"), default="entries")
+    identity.add_argument("--scope", choices=("entries","geography","rejects","usage","imported","gaps","imported-gaps"), default="entries")
     identity.add_argument("--case", action="append", default=[])
     identity.add_argument("--labels-token", help="Approve exactly the label-only changes from plan")
     identity.add_argument("--model")

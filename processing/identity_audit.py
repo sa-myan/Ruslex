@@ -150,6 +150,20 @@ the headword and existing senses. For geography return the exact active
 English place gloss as meaning when available. Distinguish river, magazine, vehicle,
 personal and city readings. Never classify a planet as a place.
 INPUT:""")
+        if c.get("gap_review"):
+            instructions = instructions.replace("INPUT:", """Resolve the first missing textbook link. A definition or a good example is
+not required. Decide whether a passage actually uses THIS lemma and part of
+speech, including complete inflected expressions. Distinguish a geographical
+place from a personal name or organization. A geographical label requires
+a place use. For ordinary or geography, cite ONE exact passage that proves
+that use. If there are existing meanings, copy the one supported English
+meaning exactly into meaning. Otherwise give a short English gloss for
+validation. Do not pick an entry just because a token is spelled the same.
+A word inside a longer construction must illustrate its own reading.
+A previous example-quality objection is separate from lexical identity.
+If unsure, return uncertain. For names and titles, exclusive requires
+coverage of every hit and no independent use.
+INPUT:""")
         prompt = instructions + json.dumps(payload, ensure_ascii=False)
         for attempt in range(2):
             try:
@@ -529,6 +543,13 @@ def execute(
     confirmed=False,
     provider=opencode,
 ):
+    if scope in ("gaps", "imported-gaps"):
+        from . import gap_review
+        if labels_token or action == "clear":
+            raise ValueError("Gap review supports plan, status, run and apply")
+        return gap_review.execute(live, root, backups, action=action,
+            imported=scope=="imported-gaps", selected=set(selected), model=model,
+            workers=workers, max_items=max_items, details=details, confirmed=confirmed, provider=provider)
     if scope in ("usage","imported"):
         from . import usage_audit
         if labels_token:

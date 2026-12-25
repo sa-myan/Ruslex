@@ -70,6 +70,130 @@ class IdentityTests(unittest.TestCase):
             self.path, self.root / "gaps_v1", self.root / "backups", action=action, **kw
         )
 
+    def test_gap_reuses_previous_identities_and_reports_first_links_separately(self):
+        self.task("run")
+        before = self.path.read_bytes()
+        self.assertEqual(self.task("run", scope="gaps", provider=None)["new_checks"], 0)
+        plan = self.task(scope="gaps")
+        self.assertEqual(plan["reused"], {"identity": 2})
+        self.assertEqual(plan["set_aside_ready"], {"organization": 1, "person": 1})
+        self.assertEqual(plan["first_links_ready"], 1)
+        self.assertEqual(before, self.path.read_bytes())
+        report = self.task("apply", scope="gaps", confirmed=True)
+        self.assertEqual(report["filter_after"], 0)
+        self.assertTrue(Path(report["backup"]).exists())
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT lexeme_id,page_id FROM lexeme_book_occurrences"
+                ).fetchall(),
+                [(2, 2)],
+            )
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM senses").fetchone()[0], 0)
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM lexemes").fetchone()[0], 3
+            )
+        self.assertEqual(
+            self.task("apply", scope="gaps", confirmed=True)["live_mutation"], "none"
+        )
+
+    def test_gap_only_ambiguous_remainder_and_resume(self):
+        with write_database(self.path) as db:
+            db.executescript("""
+                INSERT INTO pages VALUES (4,1,4,4,'В Индии много рек. Мне нравится сатира на чиновников.','test');
+                INSERT INTO lexemes(id,lemma,pos) VALUES
+                    (4,'индия','NOUN'),(5,'сатира','NOUN'),(6,'волшебство','NOUN'),
+                    (7,'река','NOUN');
+                INSERT INTO lexeme_names VALUES(4,'индия','NOUN','word','geography','fixture','old');
+                INSERT INTO lexeme_book_refs VALUES(4,4,'индии','import'),(5,4,'сатира','import'),(6,4,'волшебство','derived');
+                INSERT INTO lexeme_book_prior VALUES(5,4,'сатира','fp','remove','Only a list.','manual',1);
+            """)
+        options = dict(
+            scope="gaps", selected=["entry-4", "entry-5", "entry-6", "entry-7"]
+        )
+        plan = self.task(details=True, **options)
+        self.assertEqual(plan["pending"], ["сатира"])
+        self.assertEqual(plan["first_links_ready"], 1)
+        self.assertEqual(plan["held"], {"no_hit": 1})
+        self.assertEqual(plan["outside_review"], 1)
+
+        def classify(prompt, *args):
+            d = json.loads(prompt.split("INPUT:\n")[-1])
+            self.assertTrue(d["gap_review"])
+            self.assertEqual(d["lemma"], "сатира")
+            return dict(
+                answer(prompt, *args),
+                meaning="satire",
+                quote="Мне нравится сатира на чиновников.",
+            )
+
+        self.assertEqual(
+            self.task("run", provider=classify, **options)["new_checks"], 1
+        )
+        self.assertEqual(self.task("run", provider=None, **options)["new_checks"], 0)
+        result = self.task("apply", confirmed=True, **options)
+        self.assertEqual(result["applied_pairs"], 2)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(
+                db.execute("SELECT blocks FROM lexeme_book_prior").fetchone()[0], 1
+            )
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM lexeme_pages").fetchone()[0], 0
+            )
+            self.assertEqual(
+                set(
+                    db.execute("SELECT lexeme_id,surface FROM lexeme_book_occurrences")
+                ),
+                {(4, "индии"), (5, "сатира")},
+            )
+
+    def test_gap_rejects_title_as_ordinary_and_ignores_closed_passages(self):
+        with write_database(self.path) as db:
+            db.execute(
+                """INSERT INTO lexeme_book_checks VALUES
+                (3,3,'анна','old','uncertain','анна','NOUN','word','[]','','','held','old')"""
+            )
+
+        def mistaken(prompt, *args):
+            return dict(answer(prompt, *args), decision="ordinary", meaning="zenith")
+
+        self.assertEqual(
+            self.task("run", scope="gaps", provider=mistaken)["new_checks"], 1
+        )
+        result = self.task(scope="gaps")
+        self.assertEqual(
+            result["held"],
+            {"witness_or_identity_conflict": 1, "already_decided_or_no_context": 1},
+        )
+        self.assertEqual(result["references_ready"], 1)
+        with write_database(self.path) as db:
+            db.execute(
+                "UPDATE pages SET markdown='В магазине «Зенит» продают книги.' WHERE id=1"
+            )
+        self.assertEqual(self.task(scope="gaps")["remaining_ai_entries"], 1)
+
+    def test_import_gap_review_never_reopens_old_workspaces(self):
+        from unittest.mock import patch
+        from processing import book_finish
+
+        root = self.root / "gaps_v1"
+        root.mkdir()
+        receipt = root / book_finish.REFERENCES
+        with patch("processing.book_stress._context", return_value={"book": "A"}):
+            data = dict(book="A", completed=True)
+            receipt.write_text(json.dumps(data))
+            self.assertEqual(
+                self.task("run", scope="imported-gaps", provider=None)["new_checks"], 0
+            )
+            receipt.write_text(json.dumps(dict(data, gap_ids=[3])))
+            self.assertEqual(self.task("run", scope="imported-gaps")["new_checks"], 1)
+            result = self.task("apply", scope="imported-gaps", confirmed=True)
+            self.assertEqual(result["applied_labels"], 1)
+            self.assertEqual(result["filter_after"], 2)
+            self.assertEqual(
+                self.task("run", scope="imported-gaps", provider=None)["new_checks"], 0
+            )
+
     def test_place_and_organization(self):
         before = self.path.read_bytes()
         self.assertEqual(self.task("run", scope="geography")["new_checks"], 1)

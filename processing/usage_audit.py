@@ -49,7 +49,7 @@ def _saved(work, c):
     return audit._read(work, c, model, False), model
 
 
-def _classify(c, r, occurrences):
+def _classify(c, r, occurrences, *, allow_old_objection=False):
     kind = r["decision"]
     if r["confidence"] != "high" or kind == "uncertain":
         return "uncertain"
@@ -73,7 +73,7 @@ def _classify(c, r, occurrences):
     if (
         c["has_notes"]
         or c["human_status"] == "kept"
-        or c["human_objection"]
+        or (c["human_objection"] and not allow_old_objection)
         or c.get("removed_sense")
         or c.get("inactive")
     ):
