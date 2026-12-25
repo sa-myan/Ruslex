@@ -152,6 +152,9 @@ def main(argv=None):
         action="store_true",
         help="List every changed and unresolved record",
     )
+    audit_dictionary = commands.add_parser("dictionary-audit", help="Check all current word identities, forms, senses and citations offline")
+    audit_dictionary.add_argument("--details", action="store_true")
+    audit_dictionary.add_argument("--confirm", action="store_true")
     adverbs = commands.add_parser("adverb-repair", help="Audit comparative components and quantity senses offline")
     adverbs.add_argument("--lemma", required=True, choices=["мало","много"])
     adverbs.add_argument("--confirm", action="store_true")
@@ -798,6 +801,9 @@ def main(argv=None):
             from .workspace_upgrade import upgrade
 
             result = upgrade(LIVE_DB, workspace_dir(args.name), confirmed=args.confirm)
+        elif args.command == "dictionary-audit":
+            from .dictionary_audit import run as dictionary_audit
+            result = dictionary_audit(LIVE_DB, BACKUP_ROOT, confirmed=args.confirm, details=args.details)
         elif args.command == "adverb-repair":
             from .adverb_repair import run as repair_adverb
             result = repair_adverb(LIVE_DB, BACKUP_ROOT, lemma=args.lemma, confirmed=args.confirm)

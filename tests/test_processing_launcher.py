@@ -165,7 +165,8 @@ class ProcessingLauncherTest(unittest.TestCase):
         result = self.run_command("book-finish", "test_book", "--confirm")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.log_lines()
-        self.assertEqual(len(calls), 11)
+        self.assertEqual(len(calls), 12)
+        self.assertIn("rehearsal python -m processing.cli dictionary-audit", calls[-1])
         self.assertTrue(calls[0].endswith("media-init"))
         self.assertIn("promoter python -m processing.cli book-promote test_book --confirm",
                       calls[1])
@@ -304,19 +305,21 @@ class ProcessingLauncherTest(unittest.TestCase):
             "book-finish", "test_book", "--confirm", "--workers", "2"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("identity-audit run test_book --scope imported --model openai/test-astra --workers 2", self.log_lines()[-7])
-        self.assertIn("identity-audit apply test_book --scope imported --confirm", self.log_lines()[-6])
-        self.assertIn("book-reconcile-new test_book", self.log_lines()[-5])
+        calls = self.log_lines()
+        self.assertIn("rehearsal python -m processing.cli dictionary-audit", calls.pop())
+        self.assertIn("identity-audit run test_book --scope imported --model openai/test-astra --workers 2", calls[-7])
+        self.assertIn("identity-audit apply test_book --scope imported --confirm", calls[-6])
+        self.assertIn("book-reconcile-new test_book", calls[-5])
         self.assertIn(
             "worker python -m processing.cli book-reference-review run test_book --review-import --model openai/test-astra --workers 2",
-            self.log_lines()[-4],
+            calls[-4],
         )
         self.assertIn(
             "promoter python -m processing.cli book-reference-review apply test_book --review-import --confirm",
-            self.log_lines()[-3],
+            calls[-3],
         )
-        self.assertIn("worker python -m processing.cli identity-audit run test_book --scope imported-gaps --model openai/test-astra --workers 2",self.log_lines()[-2])
-        self.assertIn("promoter python -m processing.cli identity-audit apply test_book --scope imported-gaps --confirm",self.log_lines()[-1])
+        self.assertIn("worker python -m processing.cli identity-audit run test_book --scope imported-gaps --model openai/test-astra --workers 2",calls[-2])
+        self.assertIn("promoter python -m processing.cli identity-audit apply test_book --scope imported-gaps --confirm",calls[-1])
 
 
 if __name__ == "__main__":

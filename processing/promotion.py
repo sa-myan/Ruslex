@@ -138,6 +138,8 @@ def _compare(baseline, candidate):
         if additions and name in NO_NEW_ROWS:
             raise ValueError(f"Candidate cannot introduce {name} records")
         changes[name] = (columns, additions)
+    from .occurrence_guard import validate_additions
+    validate_additions(candidate, changes)
     return changes
 
 

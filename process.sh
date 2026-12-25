@@ -180,7 +180,7 @@ case "$command" in
   book-gaps)
     compose run --rm --no-deps rehearsal python -m processing.cli book-gaps "$@"
     ;;
-  book-references|book-associate|book-reconcile|russian-cleanup|adverb-repair)
+  book-references|book-associate|book-reconcile|russian-cleanup|adverb-repair|dictionary-audit)
     case " $* " in
       *" --confirm "*) service=promoter ;;
       *) service=rehearsal ;;
@@ -373,6 +373,7 @@ case "$command" in
       compose run --rm --no-deps worker python -m processing.cli identity-audit run "$name" --scope imported-gaps --model "$reference_model" "$@"
       compose run --rm --no-deps promoter python -m processing.cli identity-audit apply "$name" --scope imported-gaps --confirm
     fi
+    compose run --rm --no-deps rehearsal python -m processing.cli dictionary-audit
     echo 'Book finish succeeded. Review remaining human exceptions in the website.'
     ;;
   book-aftercare)

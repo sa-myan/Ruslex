@@ -132,8 +132,8 @@ def _plan(db, lemma):
     )
 
 
-def _apply(db, plan):
-    for component in plan["components"]:
+def apply_corrections(db, components, retire, moves, *, actor):
+    for component in components:
         db.execute(
             "UPDATE expression_components SET word_id=? WHERE id=?",
             (component["target"], component["id"]),
@@ -146,7 +146,7 @@ def _apply(db, plan):
             WHERE c.id=? AND r.kind='import'""",
             (component["id"],),
         )
-    for r in plan["retire_references"]:
+    for r in retire:
         key = (r["entry_id"], r["page_id"], r["surface"])
         where = "lexeme_id=? AND page_id=? AND surface=?"
         positive = where + " AND decision='present'"
@@ -156,23 +156,32 @@ def _apply(db, plan):
             key,
         )
         db.execute("DELETE FROM lexeme_book_checks WHERE " + positive, key)
-        db.execute("DELETE FROM _rx_book_attestations WHERE " + where, key)
+        if db.execute(
+            "SELECT 1 FROM _rx_book_attestations WHERE " + where, key
+        ).fetchone():
+            repair.remove(
+                db,
+                "_rx_book_attestations",
+                where,
+                key,
+                actor=actor,
+                reason=r.get("reason", "Different adverb in a comparative expression"),
+            )
         if db.execute("SELECT 1 FROM lexeme_pages WHERE " + where, key).fetchone():
             repair.remove(
                 db,
                 "lexeme_pages",
                 where,
                 key,
-                actor="adverb-repair",
-                reason="Different adverb in a comparative expression",
+                actor=actor,
+                reason=r.get("reason", "Different adverb in a comparative expression"),
             )
         db.execute(
-            """UPDATE book_reference_review SET status='stale',actor='adverb-repair',
+            """UPDATE book_reference_review SET status='stale',actor=?,
             decided_at=? WHERE """ + where + " AND status IN ('pending','deferred')",
-            (repair.now(), *key),
+            (actor, repair.now(), *key),
         )
-    sense = plan["move_sense"]
-    if sense:
+    for sense in moves:
         # Stable sense IDs keep examples, patterns, tags, links and origins intact.
         args = (sense["target"], sense["sense_id"])
         db.execute("UPDATE senses SET lexeme_id=? WHERE id=?", args)
@@ -215,7 +224,13 @@ def run(live, backups, *, lemma, confirmed=False):
             raise RuntimeError("Dictionary changed during preview")
         ids = list(_entries(db, lemma).values())
         before = _links(db, ids)
-        _apply(db, plan)
+        apply_corrections(
+            db,
+            plan["components"],
+            plan["retire_references"],
+            [plan["move_sense"]] if plan["move_sense"] else [],
+            actor="adverb-repair",
+        )
         retired = {
             (r["entry_id"], r["page_id"], r["surface"])
             for r in plan["retire_references"]

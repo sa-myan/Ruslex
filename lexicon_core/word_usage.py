@@ -1,9 +1,10 @@
 """Identity constraints shared by book imports, saved verdicts and editor review."""
 
+from functools import lru_cache
 import re
 import unicodedata
 
-from .russian_text import ocr_stress
+from .russian_text import analyzer, ocr_stress
 
 QUANTITY = {"мало", "много"}
 # These are independent dictionary headwords in Ruslex. A degree relationship
@@ -22,22 +23,120 @@ def spelling(value):
     )
 
 
+# Use dictionary parses only. A missing analysis (names, specialist terms,
+# compounds) is not evidence against a spelling. Never walk a relation graph.
+POS = {"INFN": "VERB", "GRND": "VERB", "ADJS": "ADJF", "PRON": "NPRO"}
+WORD = re.compile(r"[а-яё]+(?:-[а-яё]+)*")
+INFLECTED = {"NOUN", "VERB", "ADJF", "NPRO", "NUMR", "PREP"}
+
+
+@lru_cache(maxsize=32768)
+def readings(token):
+    try:
+        morph = analyzer()
+    except ImportError:
+        return frozenset()
+    return frozenset(
+        (p.normal_form.replace("ё", "е"), POS.get(p.tag.POS, p.tag.POS))
+        for p in morph.parse(token)
+        if p.is_known
+    )
+
+
+def key(value):
+    return " ".join(spelling(value).replace("ё", "е").split())
+
+
+def _different(base, pos, form):
+    if base == form:
+        return False
+    if pos == "ADVB" or (pos == "NUMR" and base in QUANTITY):
+        return True
+    if not WORD.fullmatch(base) or not WORD.fullmatch(form):
+        return False
+    left, right = readings(base), readings(form)
+    if not left or not right:
+        return False
+    if (
+        (base, pos) in left
+        and pos in INFLECTED
+        and all(
+            w == base and p in INFLECTED and p != pos and (base, p) in left
+            for w, p in right
+        )
+    ):
+        return True
+    if left & right:
+        return False
+    if pos is None:
+        return True
+    # Do not treat productive participles or comparative degrees as disjoint
+    # merely because their tag differs from the headword's tag.
+    if any(w == base for w, _ in right):
+        return False
+    if pos in {"CONJ", "PRCL", "INTJ", "PRED"}:
+        return (base, pos) in left and not (base == "давай" and form == "давайте")
+    return pos in INFLECTED and (base, pos) in left
+
+
+def conflict(lemma, pos, surface):
+    """A veto, never proof of membership. Preserve unknown and ambiguous forms."""
+    base, form = key(lemma), key(surface)
+    if base == form:
+        return None
+    parts, tokens = base.split(), form.split()
+    if len(parts) > 1:
+        if len(tokens) < len(parts):
+            return "partial_expression"
+        if len(parts) == len(tokens) and any(
+            _different(a, None, b) for a, b in zip(parts, tokens)
+        ):
+            return "different_expression"
+        return None
+    pos = POS.get(pos, pos)
+    if len(tokens) > 1:
+        if pos == "ADVB" or all(_different(base, pos, t) for t in tokens):
+            return "different_word"
+        return None
+    if _different(base, pos, form):
+        return "different_word"
+    return None
+
+
 def compatible(lemma, pos, surface):
-    """Reject a different word even if an old import recorded it as a form."""
-    if pos != "ADVB" and not (pos == "NUMR" and lemma in QUANTITY):
-        return True
-    if " " in lemma:
-        return True
-    return spelling(surface).replace("ё", "е") == spelling(lemma).replace("ё", "е")
+    return conflict(lemma, pos, surface) is None
 
 
 def component_lemma(lemma, pos, surface):
-    """Repair known comparative substitutions without guessing other components."""
+    """An independent literal adverb can replace a spurious degree expansion."""
     if compatible(lemma, pos, surface):
         return lemma
-    if pos == "ADVB" and COMPARATIVES.get(lemma) == spelling(surface):
-        return spelling(surface)
+    token = spelling(surface)
+    if pos == "ADVB" and (
+        COMPARATIVES.get(lemma) == token or readings(token) == {(key(token), "ADVB")}
+    ):
+        return token
     return None
+
+
+def sibling_evidence(lemma, pos, alternatives, text):
+    """Flag e.g. пекут under печь NOUN when печь VERB exists. Literal or
+    ambiguous tokens and missing parses never prove which sense is intended."""
+    if not alternatives or not WORD.fullmatch(key(lemma)):
+        return False
+    base = key(lemma)
+    target = POS.get(pos, pos)
+    other = {POS.get(p, p) for p in alternatives} - {target}
+    if not other or (base, target) not in readings(base):
+        return False
+    exclusive = False
+    for token in WORD.findall(key(text)):
+        parsed = readings(token)
+        if token == base or (base, target) in parsed:
+            return False
+        if parsed and all(w == base and p in other for w, p in parsed):
+            exclusive = True
+    return exclusive
 
 
 def quantity_pattern(lemma, patterns):
@@ -65,8 +164,6 @@ def quantity_conflict(lemma, pos, quote):
     after = re.match(r"[ \t]+([а-яё]+)(?![\w-])", text[hits[0].end() :])
     if not after:
         return False
-    from .russian_text import analyzer
-
     try:
         morph = analyzer()
     except ImportError:
@@ -83,3 +180,35 @@ def quantity_conflict(lemma, pos, quote):
     return bool(
         re.search(r"\b(?:я|ты|он|она|мы|вы|они)\s+$", text[: hits[0].start()])
     ) and all(t.POS == "VERB" for t in known)
+
+
+def context_conflict(lemma, pos, quote):
+    """Only single-use contexts. Never disqualify other uses on the same page."""
+    if quantity_conflict(lemma, pos, quote):
+        return True
+    if not quote or not isinstance(quote, str):
+        return False
+    base = key(lemma)
+    if base not in {"нет", "сколько"} and pos != "PRED":
+        return False
+    text = spelling(quote)
+    hits = list(re.finditer(rf"(?<![\w-]){re.escape(base)}(?![\w-])", text))
+    if len(hits) != 1:
+        return False
+    before, after = text[: hits[0].start()], text[hits[0].end() :]
+    if base == "нет" and pos == "PRED":
+        return bool(
+            re.search(r"(?:^|[?!:.\n])\s*(?:-\s+)?[—–-][ \t]*$", before)
+            and re.match(r"[,!.?]", after)
+        )
+    if base == "сколько" and pos == "NUMR":
+        return bool(re.match(r"[ \t]+стои(?:т|ли|ла|ло|л)\b|[ \t]+стоят\b", after))
+    if pos == "PRED" and re.search(r"\b(?:я|ты|он|она|мы|вы|они)\s+$", before):
+        following = re.match(r"[ \t]+([а-яё]+)(?![\w-])", after)
+        if following:
+            try:
+                known = [p for p in analyzer().parse(following[1]) if p.is_known]
+            except ImportError:
+                return False
+            return bool(known and all(p.tag.POS == "VERB" for p in known))
+    return False

@@ -278,6 +278,7 @@ def remove(db, table, where, params, *, actor, reason, identity=None):
         "examples",
         "patterns",
         "lexeme_pages",
+        "_rx_book_attestations",
         "lexeme_relations",
         "family_members",
     }:
@@ -320,7 +321,7 @@ def remove(db, table, where, params, *, actor, reason, identity=None):
             now(),
         ),
     ).lastrowid
-    if table == "lexeme_pages" and actor != "quality-audit":
+    if table == "lexeme_pages" and actor not in {"quality-audit", "dictionary-audit"}:
         from . import book_refs
         if book_refs.has_table(db, book_refs.PRIOR):
             for record in snapshot.get("lexeme_pages", []):

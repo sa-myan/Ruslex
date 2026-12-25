@@ -1,0 +1,449 @@
+"""Cross-check every current lexical identity against independent local evidence."""
+
+import re
+from collections import Counter, defaultdict
+
+from lexicon_core import (
+    book_gaps,
+    lexical,
+    russian_text,
+    book_refs,
+    word_usage as usage,
+)
+from . import adverb_repair, paradigms
+from .occurrence_guard import tokens as _tokens
+from .pronunciations import _backup, _check
+from .storage import read_database, write_database
+
+
+def _links(db):
+    return {
+        tuple(r)
+        for r in db.execute(
+            "SELECT lexeme_id,page_id,surface FROM lexeme_book_occurrences"
+        )
+    }
+
+
+def _protected(db):
+    # A positive editor decision can coexist with a machine witness. Treat the
+    # entire key as protected, even for older approvals shadowed by examples.
+    return {tuple(r) for r in db.execute("""
+        SELECT lexeme_id,page_id,surface FROM lexeme_book_checks
+          WHERE decision='present' AND (lower(model) LIKE 'human%'
+          OR lower(model) LIKE 'manual%' OR lower(model) LIKE 'editor%')
+        UNION SELECT lexeme_id,page_id,surface FROM _rx_evidence
+          WHERE decision='human_keep' OR lower(model) LIKE 'human%'
+        UNION SELECT lexeme_id,page_id,surface FROM book_reference_review
+          WHERE status='approved'
+        UNION SELECT lexeme_id,page_id,surface FROM _rx_book_attestations
+          WHERE method IN ('editor','geography')""")}
+
+
+def _clear_mismatch(word, surface):
+    # Do not remove a quotation on the strength of a missing parse, an OCR
+    # anomaly, different word order, or a disputed grammatical classification.
+    token = usage.key(surface)
+    if not usage.WORD.fullmatch(token):
+        comparative = usage.COMPARATIVES.get(word["lemma"])
+        return (
+            word["pos"] == "ADVB"
+            and comparative is not None
+            and token == "не " + comparative
+        )
+    pos = usage.POS.get(word["pos"], word["pos"])
+    parsed = usage.readings(token)
+    return bool(parsed) and (
+        any(p == pos for _, p in parsed)
+        or pos == "ADVB"
+        and all(p == "COMP" for _, p in parsed)
+        or usage.sibling_evidence(word["lemma"], pos, [tag for _, tag in parsed], token)
+    )
+
+
+def _embedded_only(surface, page, context):
+    """Old tokenizers extracted bits of по-русски and even endings of words.
+    Hold broken lines, spaced compounds and unclear OCR for inspection."""
+    form = usage.key(surface)
+    if not context or not re.fullmatch("[а-я]+", form):
+        return False
+    text = usage.spelling(page).replace("ё", "е")
+    excerpt = usage.key(context)
+    boundary = rf"(?<![а-яёa-z0-9-]){re.escape(form)}(?![а-яёa-z0-9-])"
+    if any(form not in s or re.search(boundary, s) for s in (text, excerpt)):
+        return False
+    # An underscore can join words in a pronunciation group. A line break
+    # or discretionary hyphen can also stand inside a real spelling.
+    if re.search(r"-\s|\s-|[а-я]_[а-я]", excerpt):
+        return False
+    return not re.search(boundary, re.sub(r"-\s+", "", text))
+
+
+class Audit:
+    def __init__(self, db):
+        self.db = db
+        self.words = lexical.entries(db)
+        self.groups = defaultdict(list)
+        for wid, word in self.words.items():
+            self.groups[word["lemma"]].append(wid)
+        self.links = _links(db)
+        self.unlinked = set(book_gaps.exclusion_snapshot(db)[1])
+        self.protected = _protected(db)
+        self.actions = []
+        self.held = []
+        self.scanned = Counter(
+            forms=0,
+            components=0,
+            patterns=0,
+            examples=0,
+            entries=len(self.words),
+            references=len(self.links),
+            homograph_groups=sum(len(g) > 1 for g in self.groups.values()),
+        )
+
+    def issue(self, wid, reason, **values):
+        w = self.words[wid]
+        self.held.append(
+            dict(entry_id=wid, lemma=w["lemma"], pos=w["pos"], reason=reason, **values)
+        )
+
+    def components(self):
+        for cid, eid, wid, position, surface, notes in self.db.execute("""
+            SELECT id,expression_id,word_id,position,surface,notes
+            FROM expression_components ORDER BY id"""):
+            if wid not in self.words or eid not in self.words:
+                continue
+            self.scanned["components"] += 1
+            word, expr = self.words[wid], self.words[eid]
+            if not surface or usage.compatible(word["lemma"], word["pos"], surface):
+                continue
+            token = usage.spelling(surface)
+            parts = usage.spelling(expr["lemma"]).split()
+            targets = self.groups.get(token, [])
+            data = dict(
+                id=cid, expression=expr["lemma"], expression_id=eid, surface=surface
+            )
+            if (
+                len(targets) == 1
+                and self.words[targets[0]]["entry_type"] == "word"
+                and self.words[targets[0]]["pos"] == word["pos"]
+                and not notes
+                and expr["entry_type"] == "expression"
+                and 0 < position <= len(parts)
+                and parts[position - 1] == token
+                and usage.readings(token) == {(usage.key(token), word["pos"])}
+            ):
+                self.actions.append(
+                    dict(action="component", source=wid, target=targets[0], **data)
+                )
+            else:
+                self.issue(wid, "component_mismatch", **data)
+
+    def senses(self):
+        moves = set()
+        for lemma in sorted(usage.QUANTITY):
+            for wid in self.groups.get(lemma, []):
+                if (
+                    self.words[wid]["pos"] != "ADVB"
+                    or self.words[wid]["entry_type"] != "word"
+                ):
+                    continue
+                plan = adverb_repair._plan(self.db, lemma)
+                move = plan["move_sense"]
+                retired = {
+                    (r["entry_id"], r["page_id"], r["surface"])
+                    for r in self.actions
+                    if r["action"] == "retire_reference"
+                }
+                if move and all(
+                    (r["entry_id"], r["page_id"], r["surface"]) in retired
+                    for r in plan["retire_references"]
+                ):
+                    moves.add(move["sense_id"])
+                    self.actions.append(dict(action="sense", **move))
+                elif move:
+                    self.issue(
+                        wid, "protected_sense_reference", sense_id=move["sense_id"]
+                    )
+                for reason in plan["held"]:
+                    if not reason.startswith("Check component"):
+                        self.issue(wid, "quantity_sense", detail=reason)
+        active = {}
+        glosses = defaultdict(set)
+        for sid, wid, meaning in self.db.execute(
+            "SELECT id,lexeme_id,meaning FROM senses WHERE active=1 ORDER BY id"
+        ):
+            if wid not in self.words:
+                continue
+            active[sid] = wid
+            if meaning.strip():
+                glosses[
+                    self.words[wid]["lemma"], " ".join(meaning.casefold().split())
+                ].add(wid)
+        with_gloss = {wid for owners in glosses.values() for wid in owners}
+        linked = {wid for wid, _, _ in self.links}
+        receiving = {a["target"] for a in self.actions if a["action"] == "sense"}
+        for ids in self.groups.values():
+            if len(ids) > 1 and with_gloss.intersection(ids):
+                for wid in ids:
+                    if wid in linked and wid not in with_gloss and wid not in receiving:
+                        self.issue(wid, "homograph_without_gloss", entries=ids)
+        self.scanned["senses"] = len(active)
+        for (_, meaning), owners in glosses.items():
+            if len(owners) > 1:
+                self.issue(
+                    min(owners), "shared_gloss", entries=sorted(owners), meaning=meaning
+                )
+        for table, col in (("patterns", "pattern"), ("examples", "russian")):
+            for rid, sid, text in self.db.execute(
+                f"SELECT id,sense_id,{col} FROM {table} WHERE active=1 ORDER BY id"
+            ):
+                if sid not in active:
+                    continue
+                self.scanned[table] += 1
+                if sid in moves:
+                    continue
+                wid = active[sid]
+                w = self.words[wid]
+                others = [
+                    self.words[i]["pos"] for i in self.groups[w["lemma"]] if i != wid
+                ]
+                if usage.sibling_evidence(w["lemma"], w["pos"], others, text) or (
+                    table == "examples"
+                    and usage.context_conflict(w["lemma"], w["pos"], text)
+                ):
+                    self.issue(
+                        wid,
+                        "sense_grammar",
+                        sense_id=sid,
+                        record=table,
+                        id=rid,
+                        text=text[:160],
+                    )
+
+    def forms(self):
+        if not paradigms.installed(self.db):
+            return
+        for wid, lemma, pos, form in self.db.execute(
+            """SELECT DISTINCT f.lexeme_id,l.lemma,l.pos,f.form
+            FROM lexeme_forms f JOIN lexemes l ON l.id=f.lexeme_id
+            WHERE (l.lemma,l.pos)=(f.lemma_at_generation,f.pos_at_generation)"""
+        ):
+            if wid in self.words:
+                self.scanned["forms"] += 1
+                if not usage.compatible(lemma, pos, form):
+                    self.issue(wid, "paradigm_mismatch", surface=form)
+
+    def references(self):
+        by_page = defaultdict(list)
+        for wid, pid, surface in sorted(self.links):
+            if wid in self.words:
+                by_page[pid].append((wid, surface))
+        contexts = {
+            (w, p, s): text
+            for w, p, s, text in self.db.execute(
+                "SELECT lexeme_id,page_id,surface,context FROM lexeme_pages"
+            )
+        }
+        for wid, pid, surface, proof in self.db.execute(
+            """SELECT c.lexeme_id,c.page_id,c.surface,c.proof
+            FROM lexeme_book_checks c JOIN pages p ON p.id=c.page_id
+            JOIN lexemes l ON l.id=c.lexeme_id WHERE c.decision='present'
+            AND c.page_text=p.markdown AND (c.lemma,c.pos,c.entry_type)=(l.lemma,l.pos,l.entry_type)"""
+        ):
+            contexts.setdefault((wid, pid, surface), proof)
+        for wid, pid, surface, original in self.db.execute(
+            "SELECT lexeme_id,page_id,surface,original FROM _rx_book_attestations"
+        ):
+            contexts.setdefault((wid, pid, surface), original)
+        for pid, bid, number, page in self.db.execute(
+            "SELECT id,book_id,printed_page,markdown FROM pages ORDER BY id"
+        ):
+            self.scanned["pages"] += 1
+            if pid not in by_page:
+                continue
+            tokens = _tokens(page)
+            counts = Counter(tokens)
+            owners = defaultdict(set)
+            for wid, surface in by_page[pid]:
+                word = self.words[wid]
+                lemma, pos = word["lemma"], word["pos"]
+                key = (wid, pid, surface)
+                data = dict(
+                    page_id=pid, book_id=bid, printed_page=number, surface=surface
+                )
+                reason = usage.conflict(lemma, pos, surface)
+                target = _tokens(surface)
+                count = (
+                    counts[target[0]]
+                    if len(target) == 1
+                    else (
+                        sum(
+                            tokens[i : i + len(target)] == target
+                            for i in range(len(tokens) - len(target) + 1)
+                        )
+                        if target
+                        else 0
+                    )
+                )
+                context = contexts.get(key, "")
+                if reason:
+                    if (
+                        key not in self.protected
+                        and reason == "different_word"
+                        and count
+                        and word["entry_type"] == "word"
+                        and _clear_mismatch(word, surface)
+                    ):
+                        self.actions.append(
+                            dict(
+                                action="retire_reference",
+                                entry_id=wid,
+                                lemma=lemma,
+                                reason=reason,
+                                **data,
+                            )
+                        )
+                    else:
+                        self.issue(wid, reason, protected=key in self.protected, **data)
+                    continue
+                if not count:
+                    if key not in self.protected and _embedded_only(
+                        surface, page, context
+                    ):
+                        self.actions.append(
+                            dict(
+                                action="retire_reference",
+                                entry_id=wid,
+                                lemma=lemma,
+                                reason="embedded_fragment",
+                                **data,
+                            )
+                        )
+                    else:
+                        self.issue(wid, "surface_missing_from_page", **data)
+                    continue
+                if context and not book_refs.contains_surface(_tokens(context), target):
+                    self.issue(wid, "surface_missing_from_excerpt", **data)
+                if usage.context_conflict(lemma, pos, page if count == 1 else context):
+                    expected = {
+                        "PRED": "PRCL" if lemma == "нет" else "ADVB",
+                        "NUMR": "ADVB",
+                        "ADVB": "NUMR",
+                    }.get(pos)
+                    sibling = any(
+                        i != wid
+                        and (i, pid, surface) in self.links
+                        and self.words[i]["pos"] == expected
+                        and not usage.context_conflict(lemma, expected, page)
+                        for i in self.groups[lemma]
+                    )
+                    if count == 1 and sibling and key not in self.protected:
+                        self.actions.append(
+                            dict(
+                                action="retire_reference",
+                                entry_id=wid,
+                                lemma=lemma,
+                                reason="reference_grammar",
+                                **data,
+                            )
+                        )
+                        continue
+                    self.issue(wid, "reference_grammar", **data)
+                if count == 1 and len(self.groups[lemma]) > 1:
+                    owners[lemma, target].add(wid)
+            for (_, target), ids in owners.items():
+                if len(ids) > 1:
+                    self.issue(
+                        min(ids),
+                        "shared_single_occurrence",
+                        entries=sorted(ids),
+                        page_id=pid,
+                        book_id=bid,
+                        printed_page=number,
+                        surface=" ".join(target),
+                    )
+
+    def scan(self):
+        self.components()
+        self.references()
+        self.senses()
+        self.forms()
+        return self
+
+    def summary(self, details):
+        result = dict(
+            scanned=dict(self.scanned),
+            not_from_book_before=len(self.unlinked),
+            repairs=dict(Counter(x["action"] for x in self.actions)),
+            held=dict(Counter(x["reason"] for x in self.held)),
+            live_mutation="none",
+            ai_calls=0,
+        )
+        if details:
+            result.update(actions=self.actions, review=self.held)
+        else:
+            sample = {}
+            for a in self.actions:
+                sample.setdefault((a["action"], a.get("entry_id", a.get("source"))), a)
+            result["repair_sample"] = [
+                (
+                    f"{a['entry_id']} {a['lemma']} · {a['reason']} · book {a['book_id']} p. {a['printed_page']} · {a['surface']}"
+                    if a["action"] == "retire_reference"
+                    else f"{a['action']} · {a['source']} → {a['target']}"
+                )
+                for a in list(sample.values())[:6]
+            ]
+            result["sample"] = list(
+                dict.fromkeys(
+                    f'{r["entry_id"]} {r["lemma"]} · {r["reason"]}' for r in self.held
+                )
+            )[:8]
+        return result
+
+    def apply(self):
+        components = [a for a in self.actions if a["action"] == "component"]
+        retire = [a for a in self.actions if a["action"] == "retire_reference"]
+        moves = [a for a in self.actions if a["action"] == "sense"]
+        adverb_repair.apply_corrections(
+            self.db, components, retire, moves, actor="dictionary-audit"
+        )
+        expected = self.links - {
+            (r["entry_id"], r["page_id"], r["surface"]) for r in retire
+        }
+        if _links(self.db) != expected:
+            raise RuntimeError("Unexpected change to book references. Rolled back.")
+
+
+def run(live, backups, *, confirmed=False, details=False):
+    russian_text.analyzer()
+    with write_database(live) if confirmed else read_database(live) as db:
+        db.execute("BEGIN")
+        version = db.execute("PRAGMA data_version").fetchone()[0]
+        audit = Audit(db).scan()
+        result = audit.summary(details)
+        if not confirmed or not audit.actions:
+            return result
+        db.rollback()
+        backup = _backup(live, backups, "dictionary-audit")
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("PRAGMA data_version").fetchone()[0] != version:
+            raise RuntimeError("Dictionary changed during audit. Run again.")
+        audit.apply()
+        after = Audit(db).scan()
+        if after.actions:
+            raise RuntimeError("Repairs did not converge. Rolled back.")
+        _check(db)
+        return dict(
+            result,
+            live_mutation="backup_guarded_repair",
+            backup=str(backup),
+            references_after=len(after.links),
+            not_from_book_after=len(after.unlinked),
+            newly_unlinked=len(after.unlinked - audit.unlinked),
+            newly_unlinked_ids=sorted(after.unlinked - audit.unlinked)[
+                : None if details else 8
+            ],
+            verified_remaining_repairs=len(after.actions),
+            held_after=after.summary(False)["held"],
+        )

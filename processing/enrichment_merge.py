@@ -118,6 +118,9 @@ def apply_enrichment(workspace: Path) -> dict:
         seed_tags(db)
         from .context_meanings import removed_sense_ids
         removed = removed_sense_ids(db) if repair.installed(db) else set()
+        siblings = {}
+        for base, tag in db.execute("SELECT lemma,pos FROM lexemes WHERE human_status!='hidden'"):
+            siblings.setdefault(base, set()).add(tag)
         for entry_id, item in sorted(lexemes.items()):
             row = db.execute(
                 "SELECT id,lemma,pos,entry_type FROM lexemes WHERE id=?", (entry_id,)
@@ -162,10 +165,18 @@ def apply_enrichment(workspace: Path) -> dict:
             senses, indices = [], {}
             for i, sense in enumerate(item["senses"]):
                 if (row["pos"] == "ADVB" and word_usage.quantity_pattern(row["lemma"], sense["patterns"])) or any(
-                    word_usage.quantity_conflict(row["lemma"], row["pos"], example["russian"])
+                    word_usage.context_conflict(row["lemma"], row["pos"], example["russian"])
                     for example in sense["examples"]
                 ):
-                    statistics["held_quantity_senses"] = statistics.get("held_quantity_senses", 0) + 1
+                    counter = "held_quantity_senses" if row["lemma"] in word_usage.QUANTITY else "held_grammar_senses"
+                    statistics[counter] = statistics.get(counter, 0) + 1
+                    continue
+                alternatives = siblings[row["lemma"]] - {row["pos"]}
+                if alternatives and any(
+                    word_usage.sibling_evidence(row["lemma"], row["pos"], alternatives, text)
+                    for text in [*sense["patterns"], *(e["russian"] for e in sense["examples"])]
+                ):
+                    statistics["held_grammar_senses"] = statistics.get("held_grammar_senses", 0) + 1
                     continue
                 indices[i] = len(senses)
                 senses.append(sense)
@@ -183,7 +194,18 @@ def apply_enrichment(workspace: Path) -> dict:
                         continue
                     relation = dict(relation, source_sense_index=indices[index])
                 suggestions.append({"lexeme_id": entry_id, **relation})
+        from lexicon_core.book_refs import contains_surface, surface_tokens
         for (lemma, pos), expression in sorted(expressions.items()):
+            attestations = [
+                a for a in expression["attestations"]
+                if word_usage.compatible(lemma, pos, a["surface"])
+                and contains_surface(surface_tokens(pages[a["page_id"]]), surface_tokens(a["surface"]))
+            ]
+            held = len(expression["attestations"]) - len(attestations)
+            if held:
+                statistics["held_expression_passages"] = statistics.get("held_expression_passages", 0) + held
+            if not attestations:
+                continue
             row = db.execute(
                 "SELECT id,entry_type FROM lexemes WHERE lemma=? AND pos=?",
                 (lemma, pos),
@@ -213,11 +235,14 @@ def apply_enrichment(workspace: Path) -> dict:
                     (lemma, pos),
                 ).lastrowid
                 insert_senses(db, expression_id, expression["senses"], model=expression.get("actual_model", ""))
+                parts = word_usage.spelling(lemma).split()
                 for position, component in enumerate(expression["components"], start=1):
                     base = word_usage.component_lemma(
                         component["lemma"], component["pos"], component["surface"]
                     )
-                    if base is None:
+                    if base is None or (base != component["lemma"] and (
+                        position > len(parts) or parts[position - 1] != word_usage.spelling(component["surface"])
+                    )):
                         statistics["held_components"] = statistics.get("held_components", 0) + 1
                         continue
                     word_id = find_or_add_word(db, base, component["pos"], missing_words)
@@ -229,7 +254,7 @@ def apply_enrichment(workspace: Path) -> dict:
                         (expression_id, word_id, position, russian_text.checked(component["surface"])),
                     )
                 statistics["new_expressions"] += 1
-            for attestation in expression["attestations"]:
+            for attestation in attestations:
                 page_id, surface = attestation["page_id"], attestation["surface"]
                 current = db.execute(
                     "SELECT markdown FROM pages WHERE id=?", (page_id,)

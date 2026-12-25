@@ -774,6 +774,53 @@ insufficient evidence. These entries can remain visible. Run the plan with
 `--details` to inspect their IDs and reasons. No raw hit is sufficient by
 itself to credit a book.
 
+### Check the whole dictionary after an upgrade
+
+Run this on the server with the current web and processing images. It includes
+the comparative repair described below. No model, OCR import or workspace
+restart is required.
+
+```bash
+./process.sh dictionary-audit
+./process.sh dictionary-audit --confirm
+```
+
+The first command previews. The second takes a verified SQLite backup when
+there is work, applies the repairs in one transaction and scans again. It
+rolls back if another writer changed the dictionary, an unrelated reference
+changed, any automatic repair remains, or a database integrity check fails.
+The report counts distinct entry, page and surface combinations. A book
+link survives as long as it has another valid witness. Compare
+`not_from_book_before` and `not_from_book_after` to see the filter effect.
+
+The scan includes current entries across all books, even entries with
+confirmed references. It checks word forms, expression components, active
+senses, examples, patterns, and citations against the original page. It
+can retire a reference to a different dictionary word, a fragment like
+по in по-русски, or a clear grammatical conflict with a separately credited
+reading on the same page. Component repairs require one existing matching
+word and a literal match in the expression. Original imports and model
+checkpoints remain intact. Stored forms that conflict with a headword
+remain available for inspection and are excluded from inflection lookup.
+
+Shared glosses, a single occurrence claimed by competing parts of speech,
+missing evidence, and protected approvals can require judgment. The
+`held` counts are findings, and one entry can have several. These findings
+leave existing records in place. To see the individual records privately,
+including IDs, page numbers, affected forms and reasons, run
+
+```bash
+(umask 077; ./process.sh dictionary-audit --details > "$HOME/ruslex-audit.json")
+```
+
+For new books the importer checks saved and fresh proposals before accepting
+examples, components and senses. A single occurrence claimed for competing
+grammatical readings is withheld during candidate review. Promotion rechecks
+additions against the database, including older prepared workspaces, and stops
+on a conflict. Every successful `book-finish` runs the full audit read-only
+after the final reference stage. Inspect the reported exceptions. A clean
+automatic pass cannot establish every translation or resolve every homograph.
+
 ### Check comparative components and quantity senses
 
 Ruslex distinguishes an adverb modifying a verb (мы мало общаемся)

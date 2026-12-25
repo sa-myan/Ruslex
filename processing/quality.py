@@ -153,7 +153,7 @@ def validate(item, result, kind):
         word = item.get("word", {})
         if word and (
             not book_refs.compatible(word["lemma"], word["pos"], item["link"]["surface"])
-            or (result["decision"] == "keep" and book_refs.quantity_conflict(
+            or (result["decision"] == "keep" and book_refs.context_conflict(
                 word["lemma"], word["pos"], result.get("excerpt")
             ))
         ):
@@ -547,6 +547,9 @@ def proposals(source, work):
             continue
         data["result"] = validate(current[item["key"]], data["result"], manifest["kind"])
         valid.append(data)
+    if manifest["kind"] == "evidence" and manifest.get("only_candidates"):
+        from .occurrence_guard import hold_competing_claims
+        hold_competing_claims(valid, current)
     return manifest, valid, stale
 
 
@@ -692,8 +695,19 @@ def apply(source, work, backups, *, confirmed):
                     for l in result["links"]
                     for eid in l["example_ids"]
                 ]
+                from lexicon_core import word_usage
+                word = item["word"]
+                alternatives = {r[0] for r in db.execute(
+                    "SELECT pos FROM lexemes WHERE lemma=? AND pos!=? AND human_status!='hidden'",
+                    (word["lemma"], word["pos"]),
+                )}
                 for example in result["new_examples"]:
                     russian = russian_text.checked(example["russian"])
+                    if word_usage.context_conflict(word["lemma"], word["pos"], russian) or word_usage.sibling_evidence(
+                        word["lemma"], word["pos"], alternatives, russian
+                    ):
+                        changed["held_grammar_examples"] += 1
+                        continue
                     found = repair.rows(
                         db,
                         "SELECT * FROM examples WHERE sense_id=? AND russian=? AND active=1",

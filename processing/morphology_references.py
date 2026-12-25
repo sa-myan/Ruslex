@@ -57,7 +57,9 @@ def form_index(db, words, morph, *, places=()):
 
     def add(wid, form, origin):
         form = review.normalize(form)
-        if not PHRASE.fullmatch(form):
+        if not PHRASE.fullmatch(form) or not book_refs.compatible(
+            words[wid]["lemma"], words[wid]["pos"], form
+        ):
             return
         tokens = tuple(key(form).split())
         index[tokens[0]][tokens].setdefault(wid, {}).setdefault(form, origin)

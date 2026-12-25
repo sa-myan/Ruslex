@@ -280,6 +280,8 @@ def _scan(db, morph, book_id, new_entries, entry_ids):
                 continue
             hits.add(pair)
             w = eligible[wid]
+            if not book_refs.compatible(w["lemma"], w["pos"], surface):
+                continue
             if keys[search.key(review.normalize(w["lemma"]))] != 1:
                 continue
             quote = reviewed.get((wid, pid))

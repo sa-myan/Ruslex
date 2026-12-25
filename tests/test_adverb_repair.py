@@ -117,6 +117,14 @@ class AdverbTests(unittest.TestCase):
             )
         self.assertEqual(self.run_repair()["live_mutation"], "none")
 
+    @unittest.skipUnless(importlib.util.find_spec("pymorphy3"), "needs Russian morphology")
+    def test_dictionary_wide_repair_includes_legacy_quantity_case(self):
+        from processing.dictionary_audit import run
+        result = run(self.live, self.work / "backups", confirmed=True)
+        self.assertEqual(result["repairs"], {"sense": 1, "retire_reference": 1, "component": 1})
+        self.assertEqual(result["references_after"], 3)
+        self.assertEqual(self.run_repair()["live_mutation"], "none")
+
     def test_existing_numeral_sense_prevents_overwrite(self):
         with write_database(self.live) as db:
             db.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(2,'a few')")
