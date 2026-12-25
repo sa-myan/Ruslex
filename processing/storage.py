@@ -1,4 +1,5 @@
 """SQLite snapshots, stage files, and immutable source manifest."""
+from lexicon_core.disk_space import database_bytes, require_space
 from lexicon_core.book_refs import table as reference_table
 
 import hashlib
@@ -39,6 +40,7 @@ def write_database(path: Path):
 
 
 def snapshot(src: Path, dest: Path):
+    require_space("SQLite snapshot", [(dest.parent, database_bytes(src))])
     with read_database(src) as original:
         with closing(sqlite3.connect(dest)) as copy:
             original.backup(copy)

@@ -84,6 +84,76 @@ Logs can contain private dictionary results; they are outside Git and are not
 served by the public website. Permission/configuration commands do not write AI
 logs. Keep your existing manual `tee` log for runs predating this update.
 
+## Storage and retention
+
+These commands run on the host as the deployment user. They work before a
+Docker rebuild. Start with a preview. The first two commands are read-only.
+
+```bash
+./manage.sh storage
+./manage.sh storage plan
+./manage.sh storage refresh    # update the Processing page without deleting anything
+```
+
+The plan lists every candidate and its size. **Choose one** printed command
+after inspecting that list. `cleanup --confirm TOKEN` runs once.
+`enable --confirm TOKEN` performs the same cleanup and opts into future
+rotation after successful deployments, manual backups and promoter commands.
+The token covers the inventory and retention decisions. If either changes,
+preview again. `./manage.sh storage disable` turns future rotation off.
+Activation is stored outside Git under `DATA_ROOT/backups`. No cron job is
+required. Maintenance errors go to stderr and leave completed jobs successful.
+
+To protect a snapshot or deployment directory, create an empty sibling with
+`.keep` appended to its full name before previewing. For example, replace
+the example name with the actual filename on the host.
+
+```bash
+cd /srv/data/ruslex/backups
+touch -- before-stress-book-reference-review-20261224-141642-790762.db.keep
+cd /srv/apps/ruslex
+./manage.sh storage plan
+```
+
+- Retain at least the newest **five** eligible processing snapshots and
+  **three** eligible coordinated deployment pairs. For each group also keep
+  everything under one hour old, the newest per UTC day within seven days
+  and the newest per ISO week within 28 days. Ages use modification times.
+- Only specifically recognized routine processing names and newly marked
+  deployment directories are eligible. A deploy gets its marker only after
+  health checks when core and admin migrations are unchanged. Manual backups,
+  older unmarked pairs, pre-restore, pre-promotion, schema and unknown copies
+  stay protected. Manual backups accumulate, including any scheduled via
+  `./manage.sh backup`. Archive those off-server and manage them separately.
+- Cleanup checks file types, SQLite headers, sidecars, pins and the inventory
+  again. Before deleting anything, it checks the two newest retained copies
+  in every affected group with SQLite quick_check and checks expected tables.
+  Restore and retention take the same exclusive lock. The command has no
+  deletion paths into the live databases, repair-backups, OCR, workspaces,
+  logs, provider state, media or Docker. Backups with extra files or links
+  may stay protected. The estimated bytes use apparent file size.
+- The Processing page shows live dictionary filesystem space, warns below
+  2 GiB or 1,000 free inodes and shows dated totals for the backups directory.
+  It receives only counts, sizes, free bytes, timestamps and rotation state
+  through the existing read-only status mount. Refresh after external changes.
+
+Storage checks budget space by filesystem, allowing for SQLite files and WAL,
+temporary copies, backup destinations, Docker and temporary metadata. Each
+affected filesystem needs a 512 MiB reserve and at least 1,000 free inodes
+where reported. Builds budget an additional 1.5 GiB on Docker storage.
+Workers budget at least 256 MiB for work and recheck the reserve before AI
+requests. Deploy checks run before building, before stopping web and after
+backup. Run `./manage.sh doctor` to check the deploy budget ahead of time.
+Set the host environment variable `DOCKER_DATA_ROOT` for an additional
+nonstandard Docker storage location.
+
+Budgets are estimates. Simultaneous jobs, large downloads, protected backups
+and shared Docker caches can still fill a disk. If space is low, run
+`df -h / /tmp /srv/data/ruslex`, `df -i / /tmp`, `docker system df` and the
+storage preview. Review any shared Docker cleanup separately with the host
+operator. Never remove containerd files or prune volumes to recover space.
+Resume a paused job using the same workspace and model after freeing space.
+
 ## Backups
 
 `./manage.sh backup` uses SQLite's online backup API so an active WAL database

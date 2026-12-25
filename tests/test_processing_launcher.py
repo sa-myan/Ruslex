@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -17,6 +18,8 @@ class ProcessingLauncherTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.project = self.root / "project"
         self.project.mkdir()
+        for part in ("scripts", "lexicon_core"):
+            shutil.copytree(PROJECT / part, self.project / part, ignore=shutil.ignore_patterns("__pycache__"))
         (self.project / "process.sh").write_bytes((PROJECT / "process.sh").read_bytes())
         (self.project / "process.sh").chmod(0o755)
         self.data = self.root / "data"
@@ -58,6 +61,21 @@ class ProcessingLauncherTest(unittest.TestCase):
 
     def log_lines(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_space_gate_runs_before_build_promoter_or_background_worker(self):
+        checker = self.project / "scripts/storage.py"
+        checker.write_text("import sys;sys.exit('Storage refused ' + sys.argv[-1])")
+        for args, expected in (
+            (("build",), "build"),
+            (("book-reference-review", "apply", "trial", "--confirm"), "promoter"),
+            (("background","test","book-run","test"), "worker"),
+        ):
+            result = self.run_command(*args)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn("Storage refused " + expected, result.stderr)
+        self.assertFalse(any("processing.cli" in line for line in self.log_lines()))
+        result = self.run_command("book-reference-review","plan","trial")
+        self.assertEqual(result.returncode,0,result.stderr)
 
     def test_first_use_prepares_state_only_once(self):
         self.assertEqual(self.run_command("version").returncode, 0)

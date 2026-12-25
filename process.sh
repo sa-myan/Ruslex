@@ -3,8 +3,33 @@
 set -eu
 cd "$(dirname "$0")"
 
+# Inspect only the compose verb and service. Job arguments may contain arbitrary text.
+storage_action() {
+  if [ "$1" = build ]; then echo build; return; fi
+  if [ "$1" != run ]; then return; fi
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --rm|--no-deps|-d|-T) shift ;;
+      --name) shift 2 ;;
+      promoter) echo promoter; return ;;
+      worker)
+        if [ "${5:-}" != --help ]; then echo worker; fi
+        return ;;
+      *) return ;;
+    esac
+  done
+}
+
 compose() {
-  docker compose -f docker-compose.processing.yml "$@"
+  storage_check=$(storage_action "$@")
+  if [ -n "$storage_check" ]; then
+    python3 -B scripts/storage.py check "$storage_check" || return $?
+  fi
+  docker compose -f docker-compose.processing.yml "$@" || return $?
+  if [ "$storage_check" = promoter ]; then
+    python3 -B scripts/storage.py maintain >&2 || echo 'Storage maintenance failed. Check ./manage.sh storage plan.' >&2
+  fi
 }
 
 # The OpenCode home lives on a host bind mount. Docker can initially create

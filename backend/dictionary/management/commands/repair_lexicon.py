@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from lexicon_core.disk_space import database_bytes, require_space
 from lexicon_core.repair import migrate, rows, installed, VERSION
 
 
@@ -38,6 +39,9 @@ class Command(BaseCommand):
                 return
             if options["rehearse"]:
                 with TemporaryDirectory(prefix="ruslex-repair-") as root:
+                    require_space(
+                        "repair rehearsal", [(Path(root), 2 * database_bytes(source))]
+                    )
                     target = sqlite3.connect(Path(root) / "lexicon.db")
                     db.backup(target)
                     first = migrate(target)
@@ -67,6 +71,13 @@ class Command(BaseCommand):
                 self.stdout.write(json.dumps({"version": VERSION, "changed": False}))
                 return
             backup_dir = settings.DATA_DIR / "lexicon" / "repair-backups"
+            require_space(
+                "core upgrade",
+                [
+                    (backup_dir, database_bytes(source)),
+                    (source.parent, database_bytes(source)),
+                ],
+            )
             backup_dir.mkdir(exist_ok=True)
             backup = (
                 backup_dir

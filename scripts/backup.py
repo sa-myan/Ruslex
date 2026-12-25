@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import sqlite3
+import sys
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lexicon_core.disk_space import preflight
 
 
 def data_root() -> Path:
@@ -36,6 +40,7 @@ def backup(source: Path, target: Path) -> None:
 
 
 def backup_both(root: Path, *, prefix: str = "") -> Path:
+    preflight(root, "backup")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
     directory = root / "backups" / (prefix + stamp)
     directory.mkdir(parents=True, exist_ok=False)

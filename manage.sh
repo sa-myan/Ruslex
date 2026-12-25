@@ -4,7 +4,11 @@ set -eu
 cd "$(dirname "$0")"
 command=${1:-help}
 shift || true
+maintain_storage() {
+  python3 -B scripts/storage.py maintain >&2 || echo 'Storage maintenance failed. Check ./manage.sh storage plan.' >&2
+}
 case "$command" in
+  storage) python3 -B scripts/storage.py "$@" ;;
   init|install) python3 scripts/install.py "$@" ;;
   publish) python3 scripts/proxy.py publish "$@" ;;
   unpublish) python3 scripts/proxy.py unpublish "$@" ;;
@@ -13,15 +17,16 @@ case "$command" in
   migrate) echo "Use ./manage.sh deploy for the coordinated database upgrade." >&2; exit 2 ;;
   repair)
     case " $* " in *" --apply "*) echo 'Use ./manage.sh deploy for the checked maintenance upgrade.' >&2; exit 2 ;; esac
+    case " $* " in *" --rehearse "*) python3 -B scripts/storage.py check repair ;; esac
     docker compose run --rm --no-deps --entrypoint python web manage.py repair_lexicon "$@"
     ;;
-  deploy|update) python3 scripts/release.py deploy "$@" ;;
+  deploy|update) python3 scripts/release.py deploy "$@"; maintain_storage ;;
   health) python3 scripts/release.py health ;;
   lock) docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/frontend:/frontend" -w /frontend node:22-alpine npm install --package-lock-only --ignore-scripts --no-audit --no-fund ;;
   status) docker compose ps -a ;;
   logs) docker compose logs -f --tail=100 web ;;
   check) docker compose exec web python manage.py check_lexicon; docker compose exec web python manage.py check ;;
-  backup) python3 scripts/backup.py "$@" ;;
+  backup) python3 scripts/backup.py "$@"; maintain_storage ;;
   restore) python3 scripts/restore.py "$@" ;;
   stop) docker compose stop web ;;
   start) docker compose up -d --no-deps web ;;
@@ -40,6 +45,7 @@ case "$command" in
     case "$data_root" in /*) ;; *) echo 'DATA_ROOT must be an absolute path' >&2; exit 1 ;; esac
     case "$uid" in ''|*[!0-9]*) echo 'PUID must be numeric' >&2; exit 1 ;; esac
     case "$gid" in ''|*[!0-9]*) echo 'PGID must be numeric' >&2; exit 1 ;; esac
+    python3 -B scripts/storage.py check test
     docker run --rm --network none --read-only \
       --mount type=volume,destination=/tmp \
       --user "$uid:$gid" \
@@ -48,5 +54,5 @@ case "$command" in
       -e DJANGO_SECRET_KEY=isolated-smoke-test-only \
       --entrypoint python ruslex:local /app/scripts/smoke_test.py
     ;;
-  *) printf '%s\n' 'Usage: ./manage.sh {init|publish|unpublish|doctor|lock|build|migrate|repair|deploy|health|status|logs|check|backup|restore|start|stop|disable|remove-containers|admin|shell|test}';;
+  *) printf '%s\n' 'Usage: ./manage.sh {init|publish|unpublish|doctor|lock|build|migrate|repair|deploy|health|status|logs|check|storage|backup|restore|start|stop|disable|remove-containers|admin|shell|test}';;
 esac

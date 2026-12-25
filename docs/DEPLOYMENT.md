@@ -1,5 +1,9 @@
 # Ruslex building and deployment (VPS only)
 
+Before building or deploying, run `./manage.sh doctor` to check available space.
+See [storage and retention](OPERATIONS.md#storage-and-retention) for backup
+rotation, low disk warnings and safe cleanup.
+
 ## Keep installation, release and Caddy separate
 
 | Command | Changes | Does **not** do |

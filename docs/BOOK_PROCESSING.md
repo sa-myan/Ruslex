@@ -1,5 +1,9 @@
 # Book processing reference
 
+Processing checks storage before starting jobs and writing SQLite snapshots.
+See [storage and retention](OPERATIONS.md#storage-and-retention) for backup
+rotation, low disk warnings and safe cleanup.
+
 This pipeline is **separate from the public Django/Svelte website**. All commands
 run on the VPS and use the second, *on-demand* Compose project defined in
 `docker-compose.processing.yml`.

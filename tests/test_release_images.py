@@ -22,6 +22,33 @@ SPEC.loader.exec_module(release)
 
 
 class PreviousImageTests(unittest.TestCase):
+    def setUp(self):
+        backup = patch.object(release, "backup_both")
+        self.backup = backup.start()
+        self.addCleanup(backup.stop)
+
+    def test_backup_failure_restarts_only_a_previously_running_web_service(self):
+        self.backup.side_effect = RuntimeError("disk filled")
+        for running in ("web-id", ""):
+            with tempfile.TemporaryDirectory() as directory, patch.object(
+                release, "preflight", return_value=Path(directory)
+            ), patch.object(release, "preserve_previous_image"), patch.object(
+                release, "build"
+            ), patch.object(
+                release, "compose"
+            ) as compose, patch.object(
+                release, "call", return_value=running
+            ), patch.object(
+                release, "migrate"
+            ) as migrate:
+                with self.assertRaisesRegex(RuntimeError, "disk filled"):
+                    release.deploy()
+                migrate.assert_not_called()
+                expected = [call("stop", "web")]
+                if running:
+                    expected.append(call("start", "web"))
+                self.assertEqual(compose.call_args_list, expected)
+
     def test_core_upgrade_refuses_active_processing_before_stopping_web(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             release, "preflight", return_value=Path(directory)

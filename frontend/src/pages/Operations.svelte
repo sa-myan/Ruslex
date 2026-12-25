@@ -5,6 +5,28 @@
   import { groupRuns, type ProcessingRun } from '../lib/processingRuns';
   import ProcessingRunCard from '../components/ProcessingRunCard.svelte';
 
+  type StorageReport = {
+    reserve: number;
+    disk: { free: number; total: number; low: boolean; inodes: number | null } | null;
+    backups: {
+      count: number;
+      size: number;
+      eligible: number;
+      eligible_bytes: number;
+      enabled: boolean;
+      updated_at: number;
+      free: number;
+    } | null;
+  };
+
+  function bytes(value: number) {
+    if (value === 0) return '0 B';
+    return value >= 2 ** 30
+      ? (value / 2 ** 30).toFixed(1) + ' GiB'
+      : (value / 2 ** 20).toFixed(1) + ' MiB';
+  }
+
+  let storage = $state<StorageReport>();
   let runs = $state<ProcessingRun[]>([]);
   let error = $state('');
   let loading = $state(true);
@@ -19,11 +41,15 @@
     refreshing = true;
     controller = new AbortController();
     try {
-      const response = await request<{ runs: ProcessingRun[] }>('/api/processing-status', {
-        signal: controller.signal,
-      });
+      const response = await request<{ runs: ProcessingRun[]; storage?: StorageReport }>(
+        '/api/processing-status',
+        {
+          signal: controller.signal,
+        },
+      );
       if (disposed) return;
       runs = response.runs;
+      storage = response.storage;
       lastRefresh = new Date();
       error = '';
     } catch (e) {
@@ -79,6 +105,66 @@
   <div class="alert alert-error mb-4" role="alert">
     <span>{error}{lastRefresh ? ' Showing the last successfully loaded status.' : ''}</span>
   </div>
+{/if}
+
+{#if storage}
+  {@const disk = storage.disk}
+  {@const backups = storage.backups}
+  <section class="surface p-4 mb-5" aria-label="Storage">
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div>
+        <p class="meta-label">Dictionary volume</p>
+        {#if disk}
+          <p class="font-semibold mt-1">{bytes(disk.free)} free of {bytes(disk.total)}</p>
+          <progress
+            class="progress w-full {disk.low ? 'progress-warning' : 'progress-primary'}"
+            aria-label="Disk space used"
+            value={disk.total - disk.free}
+            max={disk.total || 1}
+          ></progress>
+          <p class="text-xs opacity-70">
+            {bytes(storage.reserve)} safety reserve
+            {#if disk.inodes !== null}
+              · {disk.inodes.toLocaleString()} free inodes{/if}
+          </p>
+        {:else}
+          <p>Free space unavailable</p>
+        {/if}
+      </div>
+      <div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <p class="meta-label">Backups</p>
+          {#if backups}
+            <span class="badge badge-sm badge-outline"
+              >Auto-rotation {backups.enabled ? 'on' : 'off'}</span
+            >
+          {/if}
+        </div>
+        {#if backups}
+          <p class="font-semibold mt-1">{backups.count} backups · {bytes(backups.size)}</p>
+          <p class="text-sm">
+            {backups.eligible} eligible for cleanup · {bytes(backups.eligible_bytes)}
+          </p>
+          <p class="text-xs opacity-70 mt-1">
+            {bytes(backups.free)} free on backup volume as of {new Date(
+              backups.updated_at * 1000,
+            ).toLocaleString()}
+          </p>
+        {:else}
+          <p class="text-sm mt-1">
+            Run <code>./manage.sh storage refresh</code> on the server to load backup totals.
+          </p>
+        {/if}
+      </div>
+    </div>
+    {#if disk?.low}
+      <p class="alert alert-warning mt-3 text-sm" role="alert">
+        Low disk space or inodes. Preview cleanup on the server with <code
+          >./manage.sh storage plan</code
+        >.
+      </p>
+    {/if}
+  </section>
 {/if}
 
 {#if loading}

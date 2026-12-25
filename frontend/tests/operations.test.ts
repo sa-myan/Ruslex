@@ -46,3 +46,30 @@ it('keeps latest jobs visible after a failed refresh and groups earlier runs', a
   );
   expect(document.body.textContent).toContain('antigravity/fallback');
 });
+
+it('shows the disk warning and dated backup totals even without jobs', async () => {
+  vi.mocked(request).mockResolvedValueOnce({
+    runs: [],
+    storage: {
+      reserve: 512 * 2 ** 20,
+      disk: { free: 0, total: 38 * 2 ** 30, inodes: 3000, low: true },
+      backups: {
+        enabled: false,
+        free: 0,
+        count: 60,
+        size: 12 * 2 ** 30,
+        eligible: 18,
+        eligible_bytes: 3 * 2 ** 30,
+        updated_at: 1760000000,
+      },
+    },
+  });
+  component = mount(Operations, { target: document.body });
+  flushSync();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('0 B free of 38.0 GiB'));
+  expect(document.body.textContent).toContain('Auto-rotation off');
+  expect(document.body.textContent).toContain('18 eligible for cleanup · 3.0 GiB');
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+    './manage.sh storage plan',
+  );
+});

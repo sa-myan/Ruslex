@@ -10,6 +10,8 @@ import tempfile
 from pathlib import Path
 
 from backup import backup_both, data_root
+from scripts.storage import locked
+from lexicon_core.disk_space import database_bytes, require_space
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -50,6 +52,11 @@ def main():
     args = parser.parse_args()
     source = args.source.resolve()
     root = data_root()
+    with locked(root / "backups"):
+        restore(root, source)
+
+
+def restore(root, source):
     lex = source / "lexicon.db"
     admin = source / "admin.sqlite3"
     if not lex.is_file() or not admin.is_file():
@@ -60,6 +67,12 @@ def main():
         for suffix in ("-wal", "-shm"):
             if Path(str(target) + suffix).exists():
                 raise RuntimeError(f"Unresolved SQLite sidecar {target}{suffix}; inspect before restore")
+    require_space("restore", [
+        (root / "lexicon", database_bytes(lex)),
+        (root / "admin", database_bytes(admin)),
+        (root / "backups", database_bytes(root / "lexicon" / "lexicon.db") +
+         database_bytes(root / "admin" / "admin.sqlite3")),
+    ])
     safety = backup_both(root, prefix="before-manual-restore-")
     print("Preserved current databases in:", safety)
     restore_one(lex, root / "lexicon" / "lexicon.db")

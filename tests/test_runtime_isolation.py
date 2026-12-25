@@ -34,6 +34,8 @@ class RuntimeIsolationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             shutil.copy2(PROJECT / "manage.sh", root / "manage.sh")
+            for part in ("scripts", "lexicon_core"):
+                shutil.copytree(PROJECT / part, root / part, ignore=shutil.ignore_patterns("__pycache__"))
             (root / ".env").write_text(
                 "DATA_ROOT=/srv/test-only-ruslex\nPUID=1234\nPGID=1234\n",
                 encoding="utf-8",
@@ -98,6 +100,8 @@ class RuntimeIsolationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             shutil.copy2(PROJECT / "manage.sh", root / "manage.sh")
+            for part in ("scripts", "lexicon_core"):
+                shutil.copytree(PROJECT / part, root / part, ignore=shutil.ignore_patterns("__pycache__"))
             (root / ".env").write_text(
                 "DATA_ROOT=relative\nPUID=1234\nPGID=1234\n",
                 encoding="utf-8",

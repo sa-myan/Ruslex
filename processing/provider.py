@@ -13,6 +13,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+from lexicon_core.disk_space import require_space
 import re
 import subprocess
 import sys
@@ -637,6 +638,8 @@ def opencode(prompt: str, model: str, executable: str, timeout: int):
                 monitor.event(message)
             try:
                 with request_slot():
+                    if Path("/work").is_dir():
+                        require_space("next AI request", [(Path("/work"), 0)])
                     # A different container may establish a cooldown while
                     # this request is waiting for a shared slot.
                     observed = _deadline(scope)
