@@ -177,6 +177,9 @@ case "$command" in
     esac
     compose run --rm --no-deps "$service" python -m processing.cli "$command" "$@"
     ;;
+  book-gaps)
+    compose run --rm --no-deps rehearsal python -m processing.cli book-gaps "$@"
+    ;;
   book-references|book-reconcile|russian-cleanup)
     case " $* " in
       *" --confirm "*) service=promoter ;;

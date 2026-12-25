@@ -554,11 +554,16 @@ def _scan(
 
 
 def exclusion_report(db):
+    return exclusion_snapshot(db)[0]
+
+
+def exclusion_snapshot(db):
     """Mirror default vocabulary folding *after* excluding all confirmed books."""
     from types import SimpleNamespace
 
     names = book_refs.name_kinds(db)
-    visible = set(lexical.entries(db))
+    words = lexical.entries(db)
+    visible = set(words)
     confirmed = {r[0] for r in db.execute("SELECT DISTINCT lexeme_id FROM lexeme_book_occurrences")}
     aside = {wid for wid, kind in names.items() if kind in book_refs.ASIDE_KINDS}
     rows = [SimpleNamespace(id=wid) for wid in visible-confirmed-aside]
@@ -569,14 +574,21 @@ def exclusion_report(db):
     retired = 0
     if book_refs.has_table(db,"_rx_retired_expression_checks"):
         retired = db.execute("SELECT count(*) FROM _rx_retired_expression_checks").fetchone()[0]
-    return dict(visible_after_excluding_all_books=len(unmatched),
-        breakdown=dict(Counter(
+    entries = {}
+    for wid in sorted(unmatched):
+        category = (
             "pending_or_deferred" if wid in queued else
             "no_provenance" if wid not in origins else
             "missing_meaning" if wid not in senses else "other_unconfirmed"
-            for wid in unmatched)),
+        )
+        entries[wid] = dict(**words[wid], category=category, label=names.get(wid))
+    summary = dict(
+        visible_after_excluding_all_books=len(entries),
+        breakdown=dict(Counter(w["category"] for w in entries.values())),
         visible_labels=dict(Counter(names[wid] for wid in visible & names.keys())),
-        archived_expression_checks=retired)
+        archived_expression_checks=retired,
+    )
+    return summary, entries
 
 
 def reconcile(source, backups, *, confirmed=False, **options):

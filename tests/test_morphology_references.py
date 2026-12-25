@@ -959,6 +959,59 @@ class MorphologyTests(unittest.TestCase):
         self.assertEqual(report["proposed_references"][0]["format"], "shared_verb_pair")
         self.assertEqual(report["glossary_example_blocks_resolved"], 1)
 
+    def test_book_gaps_measures_first_and_additional_links_separately(self):
+        import contextlib
+        import io
+        import json
+        import shutil
+        from processing import book_gaps, cli
+
+        self.scan(confirmed=True)
+        with write_database(self.live) as db:
+            db.execute("INSERT INTO lexeme_pages VALUES(3,3,'книга','На том столе лежит книга.',1)")
+        backups = self.root / "backups"
+        backup = backups / "before-stress-book-reference-review-test.db"
+        shutil.copyfile(self.live, backup)
+        with write_database(self.live) as db:
+            db.execute("INSERT INTO lexeme_pages VALUES(1,1,'денег','У меня нет де́нег.',1)")
+            db.execute("INSERT INTO lexeme_pages VALUES(3,2,'книга','Книга.',1)")
+            db.execute("INSERT INTO lexemes(id,lemma,pos) VALUES(5,'чай','NOUN')")
+        with read_database(self.live) as db:
+            summary = search.exclusion_report(db)
+        output = io.StringIO()
+        with patch.multiple(cli, LIVE_DB=self.live, BACKUP_ROOT=backups), contextlib.redirect_stdout(output):
+            cli.main(["book-gaps", "--before", backup.name, "--details"])
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["breakdown"], summary["breakdown"])
+        self.assertEqual(result["breakdown"]["no_provenance"], 1)
+        self.assertEqual(result["live_mutation"], "none")
+        self.assertNotIn("На том столе", output.getvalue())
+        changes = result["comparison"]
+        self.assertEqual(changes["new_entry_book_pairs"], 2)
+        self.assertEqual(changes["lost_entry_book_pairs"], 0)
+        self.assertEqual(changes["left_filter_with_first_link"], 1)
+        self.assertEqual(changes["left_ids"], [1])
+        self.assertEqual(changes["entered_ids"], [5])
+        for invalid in ("../" + backup.name, "/tmp/before-test.db", "lexicon.db"):
+            with self.assertRaises(ValueError):
+                book_gaps.audit(self.live, backups, before=invalid)
+
+    def test_book_gaps_reports_changed_category_without_claiming_a_new_reference(self):
+        import shutil
+        from processing import book_gaps
+
+        self.scan(confirmed=True)
+        backups = self.root / "backups"
+        backup = backups / "before-test.db"
+        shutil.copyfile(self.live, backup)
+        with write_database(self.live) as db:
+            db.execute("UPDATE book_reference_review SET status='stale' WHERE lexeme_id=1")
+        report = book_gaps.audit(self.live, backups, before=backup.name)
+        self.assertEqual(report["comparison"]["changed_category"],
+                         {"pending_or_deferred -> other_unconfirmed": 1})
+        self.assertEqual(report["comparison"]["new_entry_book_pairs"], 0)
+        self.assertEqual(report["eligible_in_filter_sample"], ["3 книга"])
+
     def test_staged_sense_guard_and_legacy_checkpoints(self):
         import json
         from processing import book_membership as membership, staged_references

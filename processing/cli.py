@@ -154,6 +154,10 @@ def main(argv=None):
     )
     refs = commands.add_parser("book-references", help="Recover book provenance from promoted workspaces, without AI")
     refs.add_argument("--confirm", action="store_true")
+    gaps = commands.add_parser("book-gaps", help="Audit visible entries without a confirmed book, offline")
+    gaps.add_argument("--before", metavar="BACKUP.db", help="Compare a previous processing backup by filename")
+    gaps.add_argument("--meanings", metavar="WORKSPACE", help="Check saved context-meaning decisions")
+    gaps.add_argument("--details", action="store_true", help="Include every current gap and change by entry ID")
     reconcile = commands.add_parser("book-reconcile", help="Search for missing book references using Russian inflections, offline")
     reconcile.add_argument("--compact", action="store_true", help="Summarize coverage and show proposed witnesses only")
     reconcile.add_argument("--all-books", action="store_true", help="Include missing books for partially referenced entries")
@@ -791,6 +795,13 @@ def main(argv=None):
 
             result = clean(
                 LIVE_DB, BACKUP_ROOT, confirmed=args.confirm, details=args.details
+            )
+        elif args.command == "book-gaps":
+            from .book_gaps import audit
+            result = audit(
+                LIVE_DB, BACKUP_ROOT, before=args.before,
+                meanings=workspace_dir(args.meanings) if args.meanings is not None else None,
+                details=args.details,
             )
         elif args.command == "book-reconcile":
             from .morphology_references import reconcile

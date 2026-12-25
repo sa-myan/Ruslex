@@ -62,6 +62,12 @@ class ProcessingLauncherTest(unittest.TestCase):
     def log_lines(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
+    def test_book_gaps_is_always_an_offline_rehearsal(self):
+        result = self.run_command("book-gaps", "--meanings", "gaps_v1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.log_lines()), 1)
+        self.assertIn("rehearsal python -m processing.cli book-gaps --meanings gaps_v1", self.log_lines()[0])
+
     def test_space_gate_runs_before_build_promoter_or_background_worker(self):
         checker = self.project / "scripts/storage.py"
         checker.write_text("import sys;sys.exit('Storage refused ' + sys.argv[-1])")

@@ -787,6 +787,34 @@ the no-hit label until the next full scan. With excluded books selected,
 you can also exclude pending and deferred matches in those books. This option
 only covers staged candidates, so it cannot certify that a word is absent.
 
+### Audit the entries left after excluding all books
+
+Run `./process.sh book-gaps` to reproduce the visible **Not from a book**
+selection. It runs offline in the rehearsal container. For a comparison,
+pass the filename from a recent processing backup in the backup directory.
+Use the original context-meanings workspace to check saved decisions.
+
+```sh
+./process.sh book-gaps --meanings gaps_v1 --before before-stress-book-reference-review-YYYYMMDD-HHMMSS-ffffff.db
+```
+
+Both options are independent. The comparison counts changed entry/book pairs
+across the dictionary separately from entries leaving or entering the filter.
+A second book for an already linked entry cannot directly remove it from the
+filter. The report includes category changes for entries still in the filter.
+Changes since the backup can include other edits. Add `--details` for all
+current entries, changed IDs and pairs. Only uncompressed processing backups
+with the reference review schema are supported.
+
+The staged counts compare eligible pairs across all books with the subset
+whose entries are still in the filter. Eligibility does not guarantee
+confirmation or imply a new AI call. The optional meaning review only checks
+the missing-meaning group, using the existing checkpoint validation. An
+out-of-scope entry may have editorial protections or an inactive sense.
+A matching meaning proposal is still subject to identity review.
+Historical checks in `other_unconfirmed_history` can overlap and may concern
+older versions of a page. No entry is hidden or modified by this report.
+
 ### Optional Astra review of staged references
 
 After confirming the offline scan, check only the remaining eligible pairs.

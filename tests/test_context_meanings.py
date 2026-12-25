@@ -80,6 +80,27 @@ class ContextMeaningTests(unittest.TestCase):
                 book_refs.prior_row((1, 2, "кошек"), "fp", "remove", reason, actor),
             )
 
+    def test_book_gaps_uses_current_checkpoints_without_quoting_or_calling_provider(self):
+        from processing import book_gaps
+
+        self.command("run")
+        before = self.live.read_bytes()
+        files = {f: f.read_bytes() for f in self.work.glob("*.json")}
+        result = book_gaps.audit(self.live, self.backups, meanings=self.work.parent, details=True)
+        self.assertEqual(result["breakdown"], {"missing_meaning": 1})
+        review = result["missing_meaning_review"]
+        self.assertEqual(review["states"], {"supported": 1})
+        self.assertEqual(review["proposed_references"], 1)
+        self.assertNotIn("private note", str(result))
+        self.assertNotIn("кормим", str(result))
+        self.assertEqual(self.live.read_bytes(), before)
+        self.assertEqual(files, {f: f.read_bytes() for f in self.work.glob("*.json")})
+        with write_database(self.live) as db:
+            db.execute("UPDATE pages SET markdown=markdown||' Новое.' WHERE id=2")
+        result = book_gaps.audit(self.live, self.backups, meanings=self.work.parent)
+        self.assertEqual(result["missing_meaning_review"]["states"], {"awaiting_astra": 1})
+        self.assertEqual(result["ai_calls"], 0)
+
     def test_recover_inflection_in_another_book_and_resume(self):
         before = self.live.read_bytes()
         self.assertEqual(self.command()["remaining_ai_entries"], 1)
