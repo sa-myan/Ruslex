@@ -194,6 +194,32 @@ def ocr_stress(text):
     return ocr_reading(text, preserve_stress=False)
 
 
+# Textbook pronunciation groups and inline superscript footnote indices.
+# Keep offsets into the unmodified OCR, including the repeated consonant
+# notation in e.g. вас_{з}зовут. Ordinary digits and identifiers stay intact.
+_MARKUP = re.compile(
+    r"(?<=[а-яёáéíóý\u0300\u0301])(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?!\w)|_\{([а-яё])\}(?=\1))",
+    re.I,
+)
+_STRESS_GROUP = re.compile(
+    r"(?<!\w)[а-яёáéíóý\u0300\u0301]+(?:_[а-яёáéíóý\u0300\u0301]+)+(?!\w)", re.I
+)
+
+
+def citation_text(text):
+    # Footnotes must be separated before OCR repair, otherwise the mixed
+    # token словáрь¹ cannot be recognized. Ignore unstressed identifiers.
+    text = _MARKUP.sub(lambda m: " " * len(m[0]), text)
+    if "_" in text:
+        text = _STRESS_GROUP.sub(
+            lambda m: m[0].replace("_", " ")
+            if any(c in ACCENTED or c in "\u0300\u0301" for c in m[0])
+            else m[0],
+            text,
+        )
+    return ocr_stress(text)
+
+
 def mixed_tokens(text):
     return [s for s in TOKEN.findall(text) if CYR.search(s) and LATIN.search(s)]
 

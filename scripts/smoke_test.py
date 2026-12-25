@@ -882,6 +882,12 @@ def check_dictionary_inflections(anonymous, connections) -> None:
         ("давать", "VERB", ["давай", "ДАВА́Й"]),
         ("кошка", "NOUN", ["кошек", "кóшек"]),
     ]
+    check(
+        ("много", "NUMR") not in known_lemmas("многу")
+        and ("мало", "NUMR") not in known_lemmas("малу")
+        and ("книга", "NOUN") in known_lemmas("книг"),
+        "Live morphology respects the same form exclusions as saved paradigms",
+    )
     check(("дать", "VERB") not in known_lemmas("давай"), "No aspect expansion")
     check(not known_lemmas("даваи"), "No guessed paradigm for a misspelling")
     with transaction.atomic(using="lexicon"):

@@ -10,7 +10,13 @@ from lexicon_core import (
     book_refs,
     word_usage as usage,
 )
-from . import adverb_repair, paradigms
+from . import (
+    adverb_repair,
+    book_attribution,
+    citation_repair,
+    paradigms,
+    quantity_repair,
+)
 from .occurrence_guard import tokens as _tokens
 from .pronunciations import _backup, _check
 from .storage import read_database, write_database
@@ -89,6 +95,8 @@ class Audit:
         self.links = _links(db)
         self.unlinked = set(book_gaps.exclusion_snapshot(db)[1])
         self.protected = _protected(db)
+        self.destinations = citation_repair.Destinations(db, self.words, self.links)
+        self.excluded_forms = []
         self.actions = []
         self.held = []
         self.scanned = Counter(
@@ -141,6 +149,11 @@ class Audit:
 
     def senses(self):
         moves = set()
+        retired = {
+            (r["entry_id"], r["page_id"], r["surface"])
+            for r in self.actions
+            if r["action"] == "retire_reference"
+        }
         for lemma in sorted(usage.QUANTITY):
             for wid in self.groups.get(lemma, []):
                 if (
@@ -148,13 +161,8 @@ class Audit:
                     or self.words[wid]["entry_type"] != "word"
                 ):
                     continue
-                plan = adverb_repair._plan(self.db, lemma)
+                plan = adverb_repair._plan(self.db, lemma, retiring=retired)
                 move = plan["move_sense"]
-                retired = {
-                    (r["entry_id"], r["page_id"], r["surface"])
-                    for r in self.actions
-                    if r["action"] == "retire_reference"
-                }
                 if move and all(
                     (r["entry_id"], r["page_id"], r["surface"]) in retired
                     for r in plan["retire_references"]
@@ -208,10 +216,23 @@ class Audit:
                 others = [
                     self.words[i]["pos"] for i in self.groups[w["lemma"]] if i != wid
                 ]
-                if usage.sibling_evidence(w["lemma"], w["pos"], others, text) or (
-                    table == "examples"
-                    and usage.context_conflict(w["lemma"], w["pos"], text)
+                conflict = table == "examples" and usage.context_conflict(
+                    w["lemma"], w["pos"], text
+                )
+                if conflict or usage.sibling_evidence(
+                    w["lemma"], w["pos"], others, text
                 ):
+                    if (
+                        conflict
+                        and w["lemma"] == "сколько"
+                        and w["pos"] in {"NUMR", "ADVB"}
+                    ):
+                        action = quantity_repair.question_example(
+                            self.db, sid, rid, w["pos"]
+                        )
+                        if action:
+                            self.actions.append(action)
+                            continue
                     self.issue(
                         wid,
                         "sense_grammar",
@@ -232,7 +253,31 @@ class Audit:
             if wid in self.words:
                 self.scanned["forms"] += 1
                 if not usage.compatible(lemma, pos, form):
-                    self.issue(wid, "paradigm_mismatch", surface=form)
+                    if pos == "NUMR" and lemma in usage.QUANTITY:
+                        self.excluded_forms.append(
+                            dict(entry_id=wid, lemma=lemma, surface=form)
+                        )
+                    else:
+                        self.issue(wid, "paradigm_mismatch", surface=form)
+
+    def _reassign(self, key, data, page, reason, count):
+        if count != 1 or key in self.protected:
+            return False
+        wid = key[0]
+        dest = self.destinations.find(wid, data, page, reason)
+        if not dest:
+            return False
+        self.actions.append(
+            dict(
+                action="retire_reference",
+                entry_id=wid,
+                lemma=self.words[wid]["lemma"],
+                reason=reason,
+                **dest,
+                **data,
+            )
+        )
+        return True
 
     def references(self):
         by_page = defaultdict(list)
@@ -288,6 +333,10 @@ class Audit:
                 )
                 context = contexts.get(key, "")
                 if reason:
+                    if reason == "different_expression" and self._reassign(
+                        key, data, page, reason, count
+                    ):
+                        continue
                     if (
                         key not in self.protected
                         and reason == "different_word"
@@ -349,6 +398,8 @@ class Audit:
                             )
                         )
                         continue
+                    if self._reassign(key, data, page, "reference_grammar", count):
+                        continue
                     self.issue(wid, "reference_grammar", **data)
                 if count == 1 and len(self.groups[lemma]) > 1:
                     owners[lemma, target].add(wid)
@@ -375,13 +426,23 @@ class Audit:
         result = dict(
             scanned=dict(self.scanned),
             not_from_book_before=len(self.unlinked),
+            excluded_quantity_forms=len(self.excluded_forms),
             repairs=dict(Counter(x["action"] for x in self.actions)),
+            reassigned_references=sum(
+                "target" in a and "entry_id" in a for a in self.actions
+            ),
+            new_witnesses=sum("proof" in a for a in self.actions),
+            consolidated_senses=sum("destination_sense" in a for a in self.actions),
             held=dict(Counter(x["reason"] for x in self.held)),
             live_mutation="none",
             ai_calls=0,
         )
         if details:
-            result.update(actions=self.actions, review=self.held)
+            result.update(
+                actions=self.actions,
+                review=self.held,
+                excluded_forms=self.excluded_forms,
+            )
         else:
             sample = {}
             for a in self.actions:
@@ -389,10 +450,16 @@ class Audit:
             result["repair_sample"] = [
                 (
                     f"{a['entry_id']} {a['lemma']} · {a['reason']} · book {a['book_id']} p. {a['printed_page']} · {a['surface']}"
+                    + (f" → entry {a['target']}" if "target" in a else "")
                     if a["action"] == "retire_reference"
                     else f"{a['action']} · {a['source']} → {a['target']}"
                 )
                 for a in list(sample.values())[:6]
+            ]
+            result["quantity_holds"] = [
+                f'{h["entry_id"]} {h["lemma"]} · {h["detail"]}'
+                for h in self.held
+                if h["reason"] == "quantity_sense"
             ]
             result["sample"] = list(
                 dict.fromkeys(
@@ -411,6 +478,18 @@ class Audit:
         expected = self.links - {
             (r["entry_id"], r["page_id"], r["surface"]) for r in retire
         }
+        proofs = [r["proof"] for r in retire if "proof" in r]
+        if proofs:
+            book_attribution.store_proofs(self.db, proofs)
+            expected.update(
+                (r["lexeme_id"], r["page_id"], r["surface"]) for r in proofs
+            )
+        for a in self.actions:
+            if a["action"] == "example":
+                self.db.execute(
+                    "UPDATE examples SET sense_id=? WHERE id=? AND sense_id=?",
+                    (a["target"], a["example_id"], a["source"]),
+                )
         if _links(self.db) != expected:
             raise RuntimeError("Unexpected change to book references. Rolled back.")
 

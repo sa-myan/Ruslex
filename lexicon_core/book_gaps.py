@@ -66,7 +66,7 @@ TOKEN = re.compile(
 
 
 def _matches(page, forms):
-    tokens = list(TOKEN.finditer(book_refs.ocr_stress(page)))
+    tokens = list(TOKEN.finditer(book_refs.citation_text(page)))
     keys = [review.normalize(t[0]) for t in tokens]
     targets = defaultdict(list)
     for form in sorted(forms):

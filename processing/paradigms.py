@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from lexicon_core.russian_text import analyzer
+from lexicon_core.word_usage import QUANTITY
 from .pronunciations import _backup, _check
 from .abbreviations import INFLECTING_ABBREVIATIONS
 from .storage import read_database, snapshot, write_database
@@ -113,6 +114,8 @@ def generate(lemma: str, pos: str, morph) -> tuple[list[tuple[str, str]], str]:
     Multiple distinct same-POS morphological paradigms are not combined:
     select the correct paradigm later instead of silently mixing homographs.
     """
+    if pos == "NUMR" and lemma in QUANTITY:
+        return [], "invariable"
     if pos not in ALLOWED_POS:
         return [], "unsupported_pos"
     if not WORD.fullmatch(lemma):

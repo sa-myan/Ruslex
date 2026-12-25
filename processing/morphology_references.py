@@ -98,7 +98,7 @@ def passage(text, start, end):
 
 def matches(markdown, index, local, phrases=None):
     """All token offsets, including overlapping expressions. No substring hits."""
-    reading = book_refs.ocr_stress(markdown)
+    reading = book_refs.citation_text(markdown)
     tokens = list(TOKEN.finditer(reading))
     keys = [key(review.normalize(m.group())) for m in tokens]
     hits = defaultdict(dict)

@@ -1,6 +1,7 @@
 """Repair comparative components and misplaced quantity senses without reanalysis."""
 
 from lexicon_core import book_refs, repair, word_usage
+from . import quantity_repair
 from .pronunciations import _backup, _check
 from .storage import read_database, write_database
 
@@ -44,19 +45,13 @@ def _quantity_sense(db, lemma, source, target, held):
             candidates.append(row)
     if not candidates:
         return
-    if (
-        len(candidates) != 1
-        or not target
-        or db.execute("SELECT 1 FROM senses WHERE lexeme_id=?", (target,)).fetchone()
-    ):
-        held.append("Quantity sense needs a unique empty NUMR target")
+    if len(candidates) != 1 or not target:
+        held.append("Quantity sense needs a unique NUMR target")
         return
     row = candidates[0]
     sid = row["id"]
-    origin = repair.origin(db, "senses", row)
     if (
-        origin["reviewed"]
-        or origin["origin"] == "human"
+        not quantity_repair.editable(db, "senses", row)
         or db.execute(
             """SELECT 1 FROM lexeme_relations WHERE
         (source_sense_id=? AND (target_lexeme_id=? OR source_lexeme_id!=?)) OR
@@ -66,10 +61,17 @@ def _quantity_sense(db, lemma, source, target, held):
     ):
         held.append("Curated sense or conflicting relation")
         return
-    return dict(sense_id=sid, meaning=row["meaning"], source=source, target=target)
+    move = dict(sense_id=sid, meaning=row["meaning"], source=source, target=target)
+    if db.execute("SELECT 1 FROM senses WHERE lexeme_id=?", (target,)).fetchone():
+        merge = quantity_repair.consolidation(db, lemma, row, target)
+        if not merge:
+            held.append("Existing numeral meaning or dependencies need review")
+            return
+        move.update(merge)
+    return move
 
 
-def _plan(db, lemma):
+def _plan(db, lemma, *, retiring=()):
     ids = _entries(db, lemma)
     if (lemma, "ADVB") not in ids:
         raise ValueError(f"No visible adverb entry for {lemma}")
@@ -104,11 +106,13 @@ def _plan(db, lemma):
     # Changing active senses invalidates sense-bound proofs. Do not lose an
     # unrelated membership as a side effect of correcting a sense.
     if sense:
-        for wid in (source, sense["target"]):
+        for wid in (
+            [source] if "destination_sense" in sense else [source, sense["target"]]
+        ):
             checked = db.execute(
-                """SELECT DISTINCT c.surface FROM lexeme_book_checks c
+                """SELECT DISTINCT c.page_id,c.surface FROM lexeme_book_checks c
                 JOIN lexeme_book_occurrences o USING(lexeme_id,page_id,surface)
-                WHERE c.lexeme_id=? AND c.decision='present' AND NOT EXISTS (
+                WHERE c.lexeme_id=? AND c.decision='present' AND o.kind='import' AND NOT EXISTS (
                   SELECT 1 FROM lexeme_pages e WHERE e.lexeme_id=c.lexeme_id
                   AND e.page_id=c.page_id AND e.surface=c.surface)""",
                 (wid,),
@@ -116,7 +120,8 @@ def _plan(db, lemma):
             if any(
                 wid != source
                 or word_usage.spelling(s) not in {comparative, "не " + comparative}
-                for (s,) in checked
+                for pid, s in checked
+                if (wid, pid, s) not in retiring
             ):
                 held.append("A separate sense-bound reference needs review")
                 sense = None
@@ -182,6 +187,9 @@ def apply_corrections(db, components, retire, moves, *, actor):
             (actor, repair.now(), *key),
         )
     for sense in moves:
+        if "destination_sense" in sense:
+            quantity_repair.consolidate(db, sense)
+            continue
         # Stable sense IDs keep examples, patterns, tags, links and origins intact.
         args = (sense["target"], sense["sense_id"])
         db.execute("UPDATE senses SET lexeme_id=? WHERE id=?", args)

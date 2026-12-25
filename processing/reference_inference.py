@@ -4,7 +4,7 @@ from collections import defaultdict
 from functools import lru_cache
 import re
 
-from lexicon_core import reference_review as review, repair
+from lexicon_core import reference_review as review, repair, word_usage
 
 
 class Phrases:
@@ -34,7 +34,7 @@ class Phrases:
                     continue
                 for f in parsed.lexeme:
                     if f.tag.POS == parsed.tag.POS or (
-                        parsed.tag.POS == "INFN" and f.tag.POS == "VERB"
+                        parsed.tag.POS == "INFN" and f.tag.POS in {"VERB", "PRTF", "PRTS"}
                     ):
                         values.add(f.word)
             return frozenset(v.replace("ё", "е") for v in values)
@@ -45,6 +45,9 @@ class Phrases:
                 slots = tuple(forms(part) for part in parts)
                 for first in slots[0]:
                     self.starts[first].append((wid, slots))
+                if word_usage.reversible_pair(parts) and slots[0].isdisjoint(slots[1]):
+                    for first in slots[1]:
+                        self.starts[first].append((wid, slots[::-1]))
 
     def find(self, keys, n):
         for wid, slots in self.starts.get(keys[n], ()):

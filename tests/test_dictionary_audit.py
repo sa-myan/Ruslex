@@ -180,3 +180,184 @@ class DictionaryAuditTests(unittest.TestCase):
                 "manual",
             )
             self.assertEqual(len(dictionary_audit._links(db)), 10)
+
+    def test_real_phrase_variants_and_conflicts(self):
+        from processing.citation_repair import expression_owner
+        from processing.reference_inference import Phrases
+        from processing.morphology_references import matches
+
+        for lemma, surface in [
+            ("речь идёт", "идёт речь"),
+            ("чувствовать себя", "себя́ чу́вствовала"),
+            ("произвести впечатление", "впечатлéние произвелá"),
+            ("принимать меры", "меры принимают"),
+            ("принять решение", "решéние прíнял"),
+            ("закрыть на ремонт", "закры́то на ремо́нт"),
+            ("ввести в действие", "введена в действие"),
+            ("выйти из строя", "вышедшие из строя"),
+            ("принимать меры", "принимаемых мерах"),
+            ("подходить по смыслу", "подходящими по смыслу"),
+            ("и так далее", "и т.д."),
+            ("как вас зовут", "Как вас_{з}зову́т?"),
+        ]:
+            with self.subTest(surface=surface):
+                self.assertTrue(word_usage.compatible(lemma, "VERB", surface))
+        for lemma, surface, owner in [
+            ("дать возможность", "даёт возможность", "давать возможность"),
+            ("как вы думаете", "Как ты ду́маешь", "как ты думаешь"),
+            ("как тебя зовут", "как его зовут", "как его зовут"),
+            ("как его зовут", "Как её зовут?", "как ее зовут"),
+            ("задавать вопрос", "Задайте вопросы", "задать вопрос"),
+            ("принять решение", "принимает решение", "принимать решение"),
+            ("представить себе", "представлял себе", "представлять себе"),
+            ("менять деньги", "поменять деньги", "поменять деньги"),
+            ("принимать решение", "принимаются решения", None),
+        ]:
+            with self.subTest(surface=surface):
+                self.assertFalse(word_usage.compatible(lemma, "VERB", surface))
+                self.assertEqual(expression_owner(lemma, surface), owner)
+        self.assertFalse(word_usage.compatible("если бы", "OTHER", "бы если"))
+        phrases = Phrases({1: dict(lemma="принимать меры")}, paradigms.analyzer())
+        found = matches("Меры принимают. О принимаемых мерах.", {}, {}, phrases)
+        self.assertEqual(set(found), {(1, "меры принимают"), (1, "принимаемых мерах")})
+
+    def test_citation_text_preserves_offsets_and_whole_tokens(self):
+        page = "Мо́й_друг видел радиоактивные изотопы⁴. Как вас_{з}зову́т?"
+        self.assertEqual(len(book_refs.citation_text(page)), len(page))
+        self.assertEqual(
+            book_refs.surface_tokens(page),
+            "мой друг видел радиоактивные изотопы как вас зовут".split(),
+        )
+        self.assertEqual(
+            book_refs.exact_proof(page, "радиоактивные изотопы", page), page
+        )
+        self.assertNotIn("дом", book_refs.surface_tokens("дом2 x_дом дом⁴ик"))
+        self.assertEqual(
+            book_refs.surface_tokens("словáрь¹ и слóво¹²"), ["словарь", "и", "слово"]
+        )
+        self.assertEqual(book_refs.surface_tokens("ток_макс"), [])
+        for lemma in ("много", "мало"):
+            self.assertEqual(
+                paradigms.generate(lemma, "NUMR", paradigms.analyzer()),
+                ([], "invariable"),
+            )
+
+    def test_reassign_only_unique_unprotected_destination(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+            INSERT INTO lexemes(id,lemma,pos,entry_type) VALUES
+                (31,'как его зовут','OTHER','expression'),(32,'как тебя зовут','OTHER','expression'),
+                (33,'принимать решение','VERB','expression'),(34,'принять решение','VERB','expression'),
+                (35,'много','ADVB','word'),(36,'много','NUMR','word');
+            INSERT INTO pages VALUES
+                (20,1,20,20,'— Как его зовут? — Иван.','fixture'),
+                (21,1,21,21,'Он принимает решение.','fixture'),
+                (22,1,22,22,'Как его зовут?','fixture'),
+                (23,1,23,23,'У меня много друзей.','fixture'),
+                (24,1,24,24,'Как его зовут? Как его зовут?','fixture');
+            INSERT INTO lexeme_pages VALUES
+                (32,20,'как его зовут','Как его зовут?',1),
+                (34,21,'принимает решение','Он принимает решение.',1),
+                (32,22,'как его зовут','Как его зовут?',1),
+                (35,23,'много','У меня много друзей.',1),
+                (32,24,'как его зовут','Как его зовут?',2);
+            INSERT INTO _rx_evidence VALUES(32,22,'как его зовут','abc','human_keep','','human');
+            """)
+        plan = self.run_audit()
+        self.assertEqual(plan["new_witnesses"], 3)
+        self.assertEqual(self.run_audit(True)["reassigned_references"], 3)
+        with read_database(self.live) as db:
+            self.assertEqual(
+                {(w, p) for w, p, _ in dictionary_audit._links(db) if p >= 20},
+                {(31, 20), (33, 21), (32, 22), (36, 23), (32, 24)},
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT original FROM _rx_book_attestations WHERE lexeme_id=31"
+                ).fetchone()[0],
+                "Как его зовут",
+            )
+        self.assertEqual(self.run_audit(True)["repairs"], {})
+
+    def test_quantity_consolidation_and_price_usage(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+            INSERT INTO lexemes(id,lemma,pos) VALUES
+              (31,'много','ADVB'),(32,'много','NUMR'),(33,'мало','NUMR'),
+              (34,'сколько','ADVB'),(35,'сколько','NUMR');
+            INSERT INTO senses(id,lexeme_id,meaning) VALUES
+              (41,31,'many or much'),(42,32,'many, much, a lot of'),(43,33,'few or little'),
+              (44,34,'how much, how many'),(45,35,'how many; how much');
+            INSERT INTO patterns VALUES(51,41,'много кого/чего? (род.)',1),
+              (52,42,'много кого/чего? (род.)',1),(53,43,'мало кого/чего? (род.)',1),
+              (54,45,'сколько кого/чего? (род.)',1);
+            INSERT INTO examples VALUES(61,41,'У меня много друзей.','I have many friends.',1),
+              (62,44,'Сколько стоит эта сумка?','How much is this bag?',1),
+              (63,45,'Вы не знаете, сколько стоит эта сумка?','Do you know how much this bag costs?',1),
+              (64,44,'Сколько книг ты взял?','How many books did you take?',1);
+            INSERT INTO example_patterns VALUES(61,51,'e','p','model');
+            INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type,source_sense_id)
+             VALUES(31,33,'antonym',41);
+            """)
+            repair.set_origin(db, "senses", 42, "ai")
+        self.assertEqual(self.run_audit()["consolidated_senses"], 1)
+        result = self.run_audit(True)
+        self.assertEqual(result["repairs"]["example"], 2)
+        with read_database(self.live) as db:
+            self.assertEqual(
+                dict(db.execute("SELECT id,sense_id FROM examples WHERE id>=61")),
+                {61: 42, 62: 44, 63: 44, 64: 45},
+            )
+            self.assertEqual(
+                dict(db.execute("SELECT id,active FROM senses WHERE id IN (41,42)")),
+                {41: 0, 42: 1},
+            )
+            self.assertEqual(
+                tuple(db.execute("SELECT * FROM example_patterns").fetchone()),
+                (61, 52, "e", "p", "model"),
+            )
+            self.assertEqual(
+                tuple(
+                    db.execute(
+                        "SELECT source_lexeme_id,target_lexeme_id,source_sense_id,target_sense_id FROM lexeme_relations"
+                    ).fetchone()
+                ),
+                (32, 33, 42, 43),
+            )
+        self.assertEqual(self.run_audit(True)["repairs"], {})
+
+    def test_edited_quantity_example_and_sense_bound_proof_stay_intact(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+            INSERT INTO lexemes(id,lemma,pos) VALUES(31,'много','ADVB'),(32,'много','NUMR');
+            INSERT INTO senses(id,lexeme_id,meaning) VALUES(41,31,'many or much'),(42,32,'many, much, a lot of');
+            INSERT INTO patterns VALUES (51,41,'много чего?',1),(52,42,'много чего?',1);
+            INSERT INTO examples VALUES(61,41,'У меня много друзей.','I have many friends.',1);
+            """)
+            repair.set_origin(db, "examples", 61, "human")
+        self.assertEqual(self.run_audit()["consolidated_senses"], 0)
+        with write_database(self.live) as db:
+            repair.set_origin(db, "examples", 61, "ai")
+            db.executescript("""
+            INSERT INTO pages VALUES(21,1,21,21,'Я много читаю.','fixture');
+            INSERT INTO lexeme_book_checks SELECT 31,21,'много','old','present','много','ADVB','word',
+                '[[41,"many or much",""]]',markdown,markdown,'amount','model' FROM pages WHERE id=21;
+            """)
+        result = self.run_audit(True)
+        self.assertEqual(result["consolidated_senses"], 0)
+        self.assertEqual(result["held_after"]["quantity_sense"], 1)
+        with read_database(self.live) as db:
+            self.assertIn((31, 21, "много"), dictionary_audit._links(db))
+
+    def test_import_rules_separate_questions_and_keep_ambiguous_uses(self):
+        conflict = word_usage.context_conflict
+        self.assertTrue(conflict("сколько", "ADVB", "Сколько книг он купил?"))
+        self.assertFalse(conflict("сколько", "NUMR", "Сколько книг он купил?"))
+        self.assertTrue(conflict("сколько", "NUMR", "Сколько стоит эта книга?"))
+        self.assertFalse(conflict("сколько", "ADVB", "Сколько лет тебе?"))
+        self.assertFalse(
+            conflict("сколько", "ADVB", "Сколько книг и сколько стоит каждая?")
+        )
+        self.assertTrue(
+            word_usage.quantity_pattern("сколько", ["сколько кого/чего? (род.)"])
+        )

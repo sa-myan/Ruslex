@@ -4,7 +4,7 @@ from functools import lru_cache
 import re
 import unicodedata
 
-from .russian_text import analyzer, ocr_stress
+from .russian_text import analyzer, citation_text, ocr_stress
 
 QUANTITY = {"мало", "много"}
 # These are independent dictionary headwords in Ruslex. A degree relationship
@@ -79,6 +79,28 @@ def _different(base, pos, form):
     return pos in INFLECTED and (base, pos) in left
 
 
+def _slot_matches(base, form):
+    if base == form:
+        return True
+    left, right = readings(base), readings(form)
+    return bool(left & right) or any(
+        (verb, "VERB") in left and tag in {"PRTF", "PRTS"} for verb, tag in right
+    )
+
+
+def reversible_pair(parts):
+    """One verbal head and one noun or the reflexive object себя."""
+    return len(parts) == 2 and any(
+        any(pos == "VERB" for _, pos in readings(head))
+        and (obj == "себя" or any(pos == "NOUN" for _, pos in readings(obj)))
+        for head, obj in (parts, parts[::-1])
+    )
+
+
+def expression_parts(text):
+    return key(citation_text(text)).strip(" .?!,;:«»").split()
+
+
 def conflict(lemma, pos, surface):
     """A veto, never proof of membership. Preserve unknown and ambiguous forms."""
     base, form = key(lemma), key(surface)
@@ -86,11 +108,19 @@ def conflict(lemma, pos, surface):
         return None
     parts, tokens = base.split(), form.split()
     if len(parts) > 1:
+        tokens = expression_parts(surface)
+        if base == "и так далее" and re.fullmatch(r"и\s+т\.\s*д\.?[!?]?", form):
+            return None
         if len(tokens) < len(parts):
             return "partial_expression"
         if len(parts) == len(tokens) and any(
-            _different(a, None, b) for a, b in zip(parts, tokens)
+            not _slot_matches(a, b) and _different(a, None, b)
+            for a, b in zip(parts, tokens)
         ):
+            if reversible_pair(parts) and all(
+                _slot_matches(a, b) for a, b in zip(parts, reversed(tokens))
+            ):
+                return None
             return "different_expression"
         return None
     pos = POS.get(pos, pos)
@@ -140,7 +170,7 @@ def sibling_evidence(lemma, pos, alternatives, text):
 
 
 def quantity_pattern(lemma, patterns):
-    if lemma not in QUANTITY:
+    if lemma not in QUANTITY and lemma != "сколько":
         return False
     return any(
         re.match(rf"^{lemma}\s+(?:кого/чего|чего/кого|чего|кого)\s*\?", spelling(p))
@@ -182,6 +212,28 @@ def quantity_conflict(lemma, pos, quote):
     ) and all(t.POS == "VERB" for t in known)
 
 
+def _plural_count(after):
+    """A number of countable things, excluding idiomatic questions of time."""
+    noun = re.match(r"[ \t]+([а-яё]+)(?![\w-])", after)
+    if not noun or noun[1] in {
+        "лет",
+        "часов",
+        "минут",
+        "дней",
+        "месяцев",
+        "недель",
+        "секунд",
+    }:
+        return False
+    try:
+        tags = [p.tag for p in analyzer().parse(noun[1]) if p.is_known]
+    except ImportError:
+        return False
+    return bool(tags) and all(
+        t.POS == "NOUN" and t.number == "plur" and t.case == "gent" for t in tags
+    )
+
+
 def context_conflict(lemma, pos, quote):
     """Only single-use contexts. Never disqualify other uses on the same page."""
     if quantity_conflict(lemma, pos, quote):
@@ -201,6 +253,8 @@ def context_conflict(lemma, pos, quote):
             re.search(r"(?:^|[?!:.\n])\s*(?:-\s+)?[—–-][ \t]*$", before)
             and re.match(r"[,!.?]", after)
         )
+    if base == "сколько" and pos == "ADVB":
+        return _plural_count(after)
     if base == "сколько" and pos == "NUMR":
         return bool(re.match(r"[ \t]+стои(?:т|ли|ла|ло|л)\b|[ \t]+стоят\b", after))
     if pos == "PRED" and re.search(r"\b(?:я|ты|он|она|мы|вы|они)\s+$", before):

@@ -5,7 +5,7 @@ membership uses accepted contextual evidence or a separately validated witness.
 """
 
 import json
-from .russian_text import ocr_stress
+from .russian_text import ocr_stress, citation_text
 from .word_usage import compatible, context_conflict
 
 TABLE = "lexeme_book_refs"
@@ -408,7 +408,7 @@ def surface_tokens(text):
     import re
     import unicodedata
     return re.findall(r"(?<!\w)[а-яё0-9]+(?:[-‑][а-яё0-9]+)*(?!\w)",
-        unicodedata.normalize("NFC", ocr_stress(text)).replace("\u0301","").replace("\u0300","").replace("‑","-").lower())
+        unicodedata.normalize("NFC", citation_text(text)).replace("\u0301","").replace("\u0300","").replace("‑","-").lower())
 
 
 def contains_surface(found, target):

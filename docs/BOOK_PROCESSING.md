@@ -803,6 +803,21 @@ word and a literal match in the expression. Original imports and model
 checkpoints remain intact. Stored forms that conflict with a headword
 remain available for inspection and are excluded from inflection lookup.
 
+The audit recognizes direct participles and two-word verbal expressions
+with an inverted noun or себя, such as идёт речь and себя чувствовала.
+Pronoun and aspect substitutions still count as different expressions.
+When a single passage supports a unique existing destination, the audit
+can retire the old reference and record an exact witness on that entry.
+It skips protected sources and disputed destinations. The report includes
+these transfers in both `retire_reference` and `reassigned_references`.
+Only transfers that add a witness count toward `new_witnesses`.
+
+Citation matching reads superscript footnotes and pronunciation joins
+without rewriting the original text or shifting offsets. The
+`excluded_quantity_forms` count covers historical forms of мало and много
+that remain stored but are excluded from search, citations and new stress
+work. Use `--details` to see the spellings in `excluded_forms`.
+
 Shared glosses, a single occurrence claimed by competing parts of speech,
 missing evidence, and protected approvals can require judgment. The
 `held` counts are findings, and one entry can have several. These findings
@@ -841,7 +856,15 @@ adverb and retires its incorrect references. It keeps raw provenance,
 checkpoints and the independent references of the expression and its
 actual component. A single unreviewed genitive quantity sense can move
 to an empty NUMR entry with its original IDs, examples, patterns and
-sense-specific relationships. Check `held` for unresolved conflicts.
+sense-specific relationships. When the numeral already has the equivalent
+gloss and identical pattern, the repair can consolidate unreviewed content.
+It keeps the source sense and pattern inactive, preserves example IDs and
+updates matching pattern links. Conflicting dependencies or separate
+sense-bound citations can block a move. Check `held` for unresolved conflicts.
+
+The full audit also checks сколько. Ruslex uses ADVB for price questions
+and NUMR for counts. Moving an example requires a supporting English cue,
+a single established destination and no existing example-pattern link.
 The operation requires no provider and repeats safely.
 
 Future imports normalize the comparative components during enrichment,

@@ -68,7 +68,7 @@ def _source(page, p, quote):
     if page.count(proof) != 1:
         return
     start = page.index(proof)
-    tokens = list(search.TOKEN.finditer(book_refs.ocr_stress(page)))
+    tokens = list(search.TOKEN.finditer(book_refs.citation_text(page)))
     n = len(p["surface"].split())
     material = reference_material.Material(page)
     spans = []

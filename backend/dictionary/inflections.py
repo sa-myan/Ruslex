@@ -108,5 +108,8 @@ def known_lemmas(surface: str) -> frozenset[tuple[str, str]]:
             canonical = (pos,)
         else:
             continue
-        matches.update((folded(parse.normal_form), tag) for tag in canonical)
+        matches.update(
+            (folded(parse.normal_form), tag)
+            for tag in canonical if compatible(parse.normal_form, tag, surface)
+        )
     return frozenset(matches)
