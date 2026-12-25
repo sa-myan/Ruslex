@@ -101,6 +101,21 @@ class ContextMeaningTests(unittest.TestCase):
         self.assertEqual(result["missing_meaning_review"]["states"], {"awaiting_astra": 1})
         self.assertEqual(result["ai_calls"], 0)
 
+    @unittest.skipUnless(importlib.util.find_spec("pymorphy3"), "needs morphology")
+    def test_attestation_keeps_paid_checkpoint_and_does_not_double_count(self):
+        from processing import book_attribution
+
+        self.morph.stop()
+        self.assertEqual(self.command("run")["new_checks"], 1)
+        result = book_attribution.associate(self.live, self.backups, confirmed=True)
+        self.assertEqual(result["applied_pairs"], 1)
+        self.assertEqual(self.command("run", provider=None)["new_checks"], 0)
+        self.assertEqual(self.command()["references_ready"], 0)
+        self.assertEqual(self.command("apply", confirmed=True)["applied"],
+                         {"senses": 1, "references": 0})
+        with read_database(self.live) as db:
+            self.assertEqual(db.execute("SELECT kind FROM lexeme_book_occurrences").fetchone()[0], "attestation")
+
     def test_recover_inflection_in_another_book_and_resume(self):
         before = self.live.read_bytes()
         self.assertEqual(self.command()["remaining_ai_entries"], 1)

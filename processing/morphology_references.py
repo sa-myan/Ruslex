@@ -166,13 +166,25 @@ def _scan(
         map(
             tuple,
             db.execute("""SELECT DISTINCT lexeme_id,p.book_id
-        FROM lexeme_book_occurrences o JOIN pages p ON p.id=o.page_id"""),
+        FROM lexeme_book_occurrences o JOIN pages p ON p.id=o.page_id
+        WHERE ? OR o.kind!='attestation'""", (collect_context is None,)),
         )
     )
     associated = {wid for wid, _ in confirmed}
     recorded = {
         r[0] for r in db.execute("SELECT DISTINCT lexeme_id FROM lexeme_book_refs")
     }
+    additional = []
+    if collect_context is not None:
+        # Do not change the original candidate inputs for existing checkpoints.
+        # New entries without provenance can use the actual matched surface.
+        additional = [
+            tuple(row) for row in db.execute("""
+                SELECT lexeme_id,page_id,surface,kind FROM lexeme_book_occurrences
+                WHERE kind='attestation' ORDER BY lexeme_id,page_id""")
+            if row[0] not in recorded
+        ]
+        recorded.update(row[0] for row in additional)
     books = {
         r[0]
         for r in db.execute("SELECT id FROM books")
@@ -260,6 +272,9 @@ def _scan(
             FROM lexeme_book_refs ORDER BY lexeme_id,page_id,surface,kind"""):
         if wid in words:
             links[pid].append((wid, review.normalize(surface), kind))
+    for wid, pid, surface, kind in additional:
+        if wid in words:
+            links[pid].append((wid, surface, kind))
     accepted = {(p["entry_id"], p["book_id"]) for p in glossary["proposed_references"]}
     staged = {}
     no_hit_records = {}
@@ -701,7 +716,7 @@ def reconcile(source, backups, *, confirmed=False, **options):
     }
 
 
-def finish(live, workspace, backups):
+def finish(live, workspace, backups, *, associate_only=False):
     from . import book_stress, book_finish
     from .storage import atomic_json
 
@@ -733,9 +748,43 @@ def finish(live, workspace, backups):
                 and wid in imported
                 and lexical.key(w) == lexical.key(imported[wid])
             }
+    from .book_attribution import associate
+
+    # Commit clear memberships first so the remaining review queue sees only
+    # unresolved pairs. Each stage is independently safe to resume.
+    attribution = book_finish.receipt(workspace, book_finish.ATTRIBUTION, book)
+    resumed = bool(attribution)
+    if not attribution:
+        attribution = dict(
+            associate(live, backups, confirmed=True, book_id=bid, new_entries=new_entries),
+            book=book, completed=True,
+        )
+        atomic_json(workspace / book_finish.ATTRIBUTION, attribution)
+    elif associate_only:
+        return {"book": book, "already_completed": True, "live_mutation": "none"}
+    if associate_only:
+        return attribution
+    # A name check may have just identified a geographical witness that
+    # was ambiguous before. Revisit only those identities, without a worker.
+    with read_database(live) as db:
+        places = {row[0] for row in db.execute("""
+            SELECT lexeme_id FROM _rx_usage_labels
+            WHERE kind='geography' AND run_id=?""", (workspace.name,))}
+    places_result = None
+    if places:
+        places_result = associate(
+            live, backups, confirmed=True, book_id=bid, new_entries=new_entries,
+            entry_ids=places,
+        )
     result = reconcile(
         live, backups, confirmed=True, book_id=bid, new_entries=new_entries
     )
+    result["attribution"] = attribution
+    if places_result:
+        result["reviewed_places"] = places_result
+    for change in (None if resumed else attribution, places_result):
+        if change and change.get("applied_pairs") and result.get("live_mutation") == "none":
+            result["live_mutation"] = change["live_mutation"]
     result["new_entries_checked_across_books"] = len(new_entries)
     record = {
         "book": book,
@@ -755,7 +804,7 @@ def finish(live, workspace, backups):
     }
     gaps = result["lexical_enrichment"]
     record["missing_meanings"] = gaps["entries_without_usable_meaning"]
-    if record["missing_meanings"]:
+    if record["missing_meanings"] or attribution.get("linked_without_meanings"):
         record["meaning_review"] = "Preview missing meanings with ./process.sh context-meanings plan gaps_v1"
     atomic_json(workspace / book_finish.REFERENCES, record)
     return {k: v for k, v in record.items() if k != "review_pairs"}

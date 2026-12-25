@@ -41,6 +41,21 @@ Rehearsal and smoke testing operate on disposable database copies. Deploy stops 
 
 In Django admin, explicitly grant **Processing observer** to accounts that should see the Processing page. **Query user** remains a separate explicit grant. Editor, Reviewer and staff status alone do not confer database-query or processing access.
 
+## Independent book occurrences (core version 10)
+
+The schema upgrade installs the private source table and updates the shared
+occurrence view. It leaves the corpus and completed reviews in place. After
+the deployment checks above, run the offline backfill once.
+
+```bash
+./process.sh book-associate --confirm
+./process.sh book-gaps
+```
+
+Use [the association guide](BOOK_PROCESSING.md#associate-words-and-expressions-before-reviewing-meanings)
+for a preview or a scoped run. New book finishes include the pass. Historic
+finish receipts stay closed.
+
 ## Reference and name review (core version 9)
 
 The coordinated deployment archives only positive checks produced by

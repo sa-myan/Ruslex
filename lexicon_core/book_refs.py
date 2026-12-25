@@ -80,6 +80,9 @@ def name_kinds(db):
                   AND u.coverage={USAGE_COVERAGE}))
         """))
     labels.update(db.execute(REVIEWED_PLACES))
+    if has_table(db, ATTESTATIONS):
+        labels.update(db.execute("""SELECT DISTINCT lexeme_id,'geography'
+            FROM _rx_current_attestations WHERE method='geography'"""))
     return labels
 
 
@@ -287,6 +290,43 @@ MEMBERSHIP_SCHEMA = (
                       AND a.surface=c.surface AND a.revision=c.revision AND (a.decision='rejected'
                         OR (a.decision='uncertain' AND c.model!='human:book-reference')))""",
 )
+
+
+ATTESTATIONS = "_rx_book_attestations"
+
+
+def install_attestations(db):
+    # Owned by the offline scanner, like _rx_usage_labels. Never copied out of
+    # an import workspace. Retain the exact text for context-sensitive proofs.
+    db.execute("""CREATE TABLE IF NOT EXISTS _rx_book_attestations(
+        lexeme_id INTEGER NOT NULL REFERENCES lexemes(id) ON DELETE CASCADE,
+        page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+        book_id INTEGER NOT NULL, lemma TEXT NOT NULL, pos TEXT NOT NULL,
+        entry_type TEXT NOT NULL, surface TEXT NOT NULL, page_text TEXT NOT NULL,
+        start INTEGER NOT NULL, original TEXT NOT NULL, method TEXT NOT NULL,
+        PRIMARY KEY(lexeme_id,page_id),
+        CHECK(start>=0 AND length(original)>0 AND length(surface)>0
+              AND substr(page_text,start+1,length(original))=original))""")
+    db.execute("""CREATE INDEX IF NOT EXISTS attestation_page
+                  ON _rx_book_attestations(page_id,lexeme_id)""")
+    db.execute("""CREATE VIEW IF NOT EXISTS _rx_current_attestations AS
+        SELECT a.lexeme_id,a.page_id,a.surface,a.method
+        FROM _rx_book_attestations a
+        JOIN lexemes l ON l.id=a.lexeme_id JOIN pages p ON p.id=a.page_id
+        WHERE (l.lemma,l.pos,l.entry_type)=(a.lemma,a.pos,a.entry_type)
+          AND l.human_status!='hidden' AND p.book_id=a.book_id
+          AND p.markdown=a.page_text""")
+    refresh_occurrences(db)
+
+
+def refresh_occurrences(db):
+    db.execute("DROP VIEW IF EXISTS lexeme_book_occurrences")
+    sql = MEMBERSHIP_SCHEMA[-1]
+    if has_table(db, ATTESTATIONS):
+        sql += """ UNION ALL
+            SELECT lexeme_id,page_id,surface,'attestation'
+            FROM _rx_current_attestations"""
+    db.execute(sql)
 
 
 def occurrence_table(db):

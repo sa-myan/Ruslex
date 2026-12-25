@@ -81,7 +81,7 @@ class MorphologyTests(unittest.TestCase):
     def test_v9_archives_only_unverified_expression_inferences(self):
         with write_database(self.live) as db:
             db.executescript("""
-            DELETE FROM _rx_versions WHERE version=9;
+            DELETE FROM _rx_versions WHERE version>=9;
             INSERT INTO lexemes(id,lemma,pos,entry_type) VALUES(4,'настоящее время','OTHER','expression');
             INSERT INTO senses(id,lexeme_id,meaning) VALUES(4,4,'present tense');
             INSERT INTO pages VALUES(5,2,8,6,'Что происходит в настоящее время?','test'),

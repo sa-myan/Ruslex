@@ -158,6 +158,10 @@ def main(argv=None):
     gaps.add_argument("--before", metavar="BACKUP.db", help="Compare a previous processing backup by filename")
     gaps.add_argument("--meanings", metavar="WORKSPACE", help="Check saved context-meaning decisions")
     gaps.add_argument("--details", action="store_true", help="Include every current gap and change by entry ID")
+    associate = commands.add_parser("book-associate", help="Link clear word and expression occurrences across books offline")
+    associate.add_argument("--entry-id", action="append", type=int, default=[])
+    associate.add_argument("--details", action="store_true", help="Include each proposed page and surface")
+    associate.add_argument("--confirm", action="store_true", help="Save independent lexical witnesses after a backup")
     reconcile = commands.add_parser("book-reconcile", help="Search for missing book references using Russian inflections, offline")
     reconcile.add_argument("--compact", action="store_true", help="Summarize coverage and show proposed witnesses only")
     reconcile.add_argument("--all-books", action="store_true", help="Include missing books for partially referenced entries")
@@ -175,6 +179,7 @@ def main(argv=None):
     reconcile.add_argument("--confirm", action="store_true", help="Apply validated references and stage unresolved passages for review")
     finish_refs = commands.add_parser("book-reconcile-new", help="Reconcile a newly promoted book")
     add_workspace(finish_refs)
+    finish_refs.add_argument("--associate-only", action="store_true")
     finish_refs.add_argument("--confirm", action="store_true", required=True)
     refs.add_argument("--scan", action="store_true",
                       help="Find explicit bilingual glossary references in saved OCR")
@@ -803,6 +808,10 @@ def main(argv=None):
                 meanings=workspace_dir(args.meanings) if args.meanings is not None else None,
                 details=args.details,
             )
+        elif args.command == "book-associate":
+            from .book_attribution import associate
+            result = associate(LIVE_DB, BACKUP_ROOT, confirmed=args.confirm,
+                               entry_ids=args.entry_id, details=args.details)
         elif args.command == "book-reconcile":
             from .morphology_references import reconcile
             result = reconcile(
@@ -819,7 +828,7 @@ def main(argv=None):
                     result.pop(field, None)
         elif args.command == "book-reconcile-new":
             from .morphology_references import finish
-            result = finish(LIVE_DB, workspace_dir(args.name), BACKUP_ROOT)
+            result = finish(LIVE_DB, workspace_dir(args.name), BACKUP_ROOT, associate_only=args.associate_only)
         elif args.command == "book-references":
             if args.scan:
                 from .book_reference_scan import scan

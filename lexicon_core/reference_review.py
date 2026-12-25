@@ -29,8 +29,7 @@ def install(db):
         page_count INTEGER NOT NULL)""")
     # A human can resolve an uncertain membership check. Explicit negative
     # decisions and all other publication guards still take precedence.
-    db.execute("DROP VIEW IF EXISTS lexeme_book_occurrences")
-    db.execute(book_refs.MEMBERSHIP_SCHEMA[-1])
+    book_refs.refresh_occurrences(db)
 
 
 def normalize(value):

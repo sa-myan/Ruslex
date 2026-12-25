@@ -116,6 +116,10 @@ The optional `--workers 3` affects only its AI analysis stages.
 
 1. Promote the book with a backup, preserve its recorded page associations independently of curated evidence, generate inflections and link attested
    participles. Stage relationship and construction proposals for review.
+   The offline [lexical association pass](BOOK_PROCESSING.md#associate-words-and-expressions-before-reviewing-meanings)
+   runs immediately after promotion and aftercare. It checks the new book
+   against eligible entries and new entries against older books. It saves
+   one page per newly established pair and its own completion receipt.
 2. Analyze unresolved headword stress and ё for words attested in the book.
    Stage saved unresolved stress suggestions in the pronunciation editor
    (no additional AI calls), then apply eligible source-backed readings and
@@ -138,9 +142,11 @@ The optional `--workers 3` affects only its AI analysis stages.
 6. To have Astra check unresolved passages during future imports, set
    `RUSLEX_REFERENCE_MODEL=openai/gpt-6.3-astra` in the server's `.env` or
    export it before running the usual `book-finish` command. Leave it unset
-   for offline reconciliation alone. Before the offline scan the configured
+   for offline reconciliation alone. After lexical association the configured
    worker checks possible names and titles with hits in the new book against
    existing contexts. The promoter applies guarded usage labels separately.
+   The final scan reuses newly reviewed place passages before building the
+   unresolved reference queue.
    This extra pass uses the same model and worker limit. A completed offline
    reference receipt prevents reopening name checks on a finished book.
    For unresolved membership the worker checks up to two pages per

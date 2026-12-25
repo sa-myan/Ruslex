@@ -667,9 +667,57 @@ model checkpoints and lexical processing scopes remain unchanged; neither
 the recovery nor the targeted review reruns enrichment, stress, families,
 examples or relationships.
 
+### Associate words and expressions before reviewing meanings
+
+On core version 10, run the offline pass once for the existing dictionary
+after upgrading both images and the database. The preview is optional.
+
+```sh
+./process.sh book-associate
+./process.sh book-associate --entry-id 1341 --details
+./process.sh book-associate --confirm
+./process.sh book-gaps
+```
+
+The default scope covers every missing entry and book combination, including
+words without a translation, new manual entries and entries already linked
+to a different book. `--entry-id` is repeatable. The detailed preview includes
+the original spelling, page ID and character offset. Treat it as private.
+The promoter checks for concurrent edits, makes a backup before writing and
+checks that the resulting set contains every old pair and exactly the planned
+additions. A repeat with no new proofs makes no backup and writes nothing.
+
+Each added pair needs a representative occurrence in the original OCR.
+For a single word, known dictionary readings must agree on the lemma and
+part of speech. For an expression, the entire phrase must match, including
+its function words. The scan also checks capitalization, geographical
+context, competing entries, titles, phonetic drills and prior objections.
+For example, a sorting list containing боти́нки can establish ботинок.
+A personal use of Владимир cannot prove the city. An old rejection of an
+example, even a manual one, can coexist with the new occurrence. Uncertain
+checks, identity conflicts and archived expression inferences stay separate.
+Entries set aside as names, hidden entries and grouped aliases stay out of
+the pass. The scan uses no model and leaves prior decisions and saved
+checkpoints in place.
+
+`first_links_in_filter` counts previously visible entries that gain their
+first link. `filter_after` measures the result after grouping. `proposed_pairs`
+also includes additional books for already sourced entries. The count of
+`unresolved_pairs_with_hits` covers possible matches across all scanned books.
+It does not measure missing entries or how many model calls to make.
+
+The standard book filter, reference pages and **Not from a book** all use
+these occurrences. The verified-example filter still requires a contextual
+example. An edit to a translation leaves a lexical occurrence intact.
+Changing the entry identity, moving the page to a different book or editing
+the page text invalidates the occurrence. Run `book-associate --confirm`
+again after such corrections. Use the original `context-meanings` audit
+name for unfinished definitions. A newly linked entry can still use its
+saved proposal without rechecking or counting its book twice.
+
 ### Reconcile book references by Russian inflection
 
-Run this before considering another AI audit. The first pass is read-only and
+Use this for the remaining gaps after association. The first pass is read-only and
 works on core version 5 or later with the updated processing image.
 
 ```sh

@@ -7,6 +7,7 @@ from .storage import atomic_json
 REQUIREMENTS = "book_finish_requirements.json"
 STRESS_SUGGESTIONS = "stress_suggestions_completion.json"
 REFERENCES = "book_references_completion.json"
+ATTRIBUTION = "book_attribution_completion.json"
 PARONYMS = "book_paronyms_completion.json"
 
 

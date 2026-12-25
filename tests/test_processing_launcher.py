@@ -165,21 +165,28 @@ class ProcessingLauncherTest(unittest.TestCase):
         result = self.run_command("book-finish", "test_book", "--confirm")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.log_lines()
-        self.assertEqual(len(calls), 10)
+        self.assertEqual(len(calls), 11)
         self.assertTrue(calls[0].endswith("media-init"))
         self.assertIn("promoter python -m processing.cli book-promote test_book --confirm",
                       calls[1])
         self.assertIn("state-init", calls[2])
+        self.assertIn("promoter python -m processing.cli book-reconcile-new test_book --associate-only --confirm", calls[3])
         self.assertIn("worker python -m processing.cli book-stress-run test_book",
-                      calls[3])
-        self.assertIn("promoter python -m processing.cli book-stress-apply test_book --confirm",
                       calls[4])
-        self.assertIn("worker python -m processing.cli book-families-run test_book", calls[5])
-        self.assertIn("promoter python -m processing.cli book-families-apply test_book --confirm", calls[6])
-        self.assertIn("worker python -m processing.cli book-paronyms-run test_book", calls[7])
-        self.assertIn("promoter python -m processing.cli book-paronyms-apply test_book --confirm", calls[8])
+        self.assertIn("promoter python -m processing.cli book-stress-apply test_book --confirm",
+                      calls[5])
+        self.assertIn("worker python -m processing.cli book-families-run test_book", calls[6])
+        self.assertIn("promoter python -m processing.cli book-families-apply test_book --confirm", calls[7])
+        self.assertIn("worker python -m processing.cli book-paronyms-run test_book", calls[8])
+        self.assertIn("promoter python -m processing.cli book-paronyms-apply test_book --confirm", calls[9])
 
-        self.assertIn("promoter python -m processing.cli book-reconcile-new test_book --confirm", calls[9])
+        self.assertIn("promoter python -m processing.cli book-reconcile-new test_book --confirm", calls[10])
+
+    def test_book_association_has_no_worker(self):
+        self.assertEqual(self.run_command("book-associate").returncode, 0)
+        self.assertIn("rehearsal python -m processing.cli book-associate", self.log_lines()[-1])
+        self.assertEqual(self.run_command("book-associate", "--confirm").returncode, 0)
+        self.assertIn("promoter python -m processing.cli book-associate --confirm", self.log_lines()[-1])
 
     def test_book_finish_worker_limit_only_passes_to_ai_stages(self):
         result = self.run_command("book-finish", "test_book", "--confirm", "--workers", "4")

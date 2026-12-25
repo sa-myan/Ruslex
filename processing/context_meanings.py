@@ -96,13 +96,15 @@ def _candidates(db, entry_ids, *, review_lists=False, exclusions=None):
         db,
         """SELECT id,lemma,pos,entry_type,human_status,aspect,animacy,notes
         FROM lexemes l WHERE human_status IN ('unreviewed','followup')
-        AND EXISTS(SELECT 1 FROM lexeme_book_refs WHERE lexeme_id=l.id)
+        AND (EXISTS(SELECT 1 FROM lexeme_book_refs WHERE lexeme_id=l.id)
+             OR EXISTS(SELECT 1 FROM lexeme_book_occurrences
+                       WHERE lexeme_id=l.id AND kind='attestation'))
         AND NOT EXISTS(SELECT 1 FROM senses WHERE lexeme_id=l.id)
         ORDER BY id""",
     )
     associated = {
         r[0]
-        for r in db.execute("SELECT DISTINCT lexeme_id FROM lexeme_book_occurrences")
+        for r in db.execute("SELECT DISTINCT lexeme_id FROM lexeme_book_occurrences WHERE kind!='attestation'")
     }
     associated.update(book_refs.set_aside(db))
     associated.update(removed_sense_ids(db))
@@ -487,7 +489,13 @@ def _run(work, items, model, workers, max_items, provider):
     return completed
 
 
-def _plan(work, items, details):
+def _linked(db):
+    return set(map(tuple, db.execute("""
+        SELECT DISTINCT o.lexeme_id,p.book_id FROM lexeme_book_occurrences o
+        JOIN pages p ON p.id=o.page_id WHERE o.kind='attestation'""")))
+
+
+def _plan(work, items, details, linked=()):
     manifest = work / "manifest.json"
     model = None
     if manifest.exists():
@@ -529,6 +537,8 @@ def _plan(work, items, details):
                 row["senses"] = []
                 for sense in value["senses"]:
                     p = item["passages"][sense["passage"]]
+                    if (wid, p["book_id"]) in linked:
+                        sense = {**sense, "membership": "already_linked"}
                     row["senses"].append(
                         {
                             **sense,
@@ -563,6 +573,7 @@ def _plan(work, items, details):
                     item["passages"][sense["passage"]]["book_id"]
                     for sense in value["senses"]
                     if sense["membership"] == "present"
+                    and (item["entry"]["id"], item["passages"][sense["passage"]]["book_id"]) not in linked
                 }
             )
             for item, value, _ in accepted
@@ -597,7 +608,9 @@ def _insert(db, accepted, audit):
             )
             records.append({"id": sid, **record})
             added += 1
-        witnessed = set()
+        witnessed = {r[0] for r in db.execute("""
+            SELECT DISTINCT p.book_id FROM lexeme_book_occurrences o
+            JOIN pages p ON p.id=o.page_id WHERE o.lexeme_id=?""", (wid,))}
         for sense in value["senses"]:
             p = item["passages"][sense["passage"]]
             if (
@@ -675,8 +688,9 @@ def execute(
             with read_database(live) as db:
                 db.execute("BEGIN")
                 items = _candidates(db, entry_ids, review_lists=review_lists)
+                linked = _linked(db)
             completed = _run(work, items, model, workers, max_items, provider)
-            summary, _ = _plan(work, items, False)
+            summary, _ = _plan(work, items, False, linked)
             # Keep private passages and proposals out of persistent processing logs.
             summary.pop("proposals")
             return {**summary, "new_checks": completed}
@@ -687,14 +701,15 @@ def execute(
             items = _candidates(
                 db, entry_ids, review_lists=review_lists, exclusions=exclusions
             )
-        report = _plan(work, items, details or compact)[0]
+            linked = _linked(db)
+        report = _plan(work, items, details or compact, linked)[0]
         if compact:
             return vocabulary_lists.compact(report, exclusions, entry_ids)
         return report
     with quality.lock(work), write_database(live) as db:
         version = db.execute("PRAGMA data_version").fetchone()[0]
         items = _candidates(db, entry_ids, review_lists=review_lists)
-        summary, accepted = _plan(work, items, False)
+        summary, accepted = _plan(work, items, False, _linked(db))
         if not accepted:
             return {**summary, "backup": None, "applied": {}}
         backup = _backup(live, backups, "context-meanings")

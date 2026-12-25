@@ -180,7 +180,7 @@ case "$command" in
   book-gaps)
     compose run --rm --no-deps rehearsal python -m processing.cli book-gaps "$@"
     ;;
-  book-references|book-reconcile|russian-cleanup)
+  book-references|book-associate|book-reconcile|russian-cleanup)
     case " $* " in
       *" --confirm "*) service=promoter ;;
       *) service=rehearsal ;;
@@ -352,6 +352,7 @@ case "$command" in
     setup_media
     compose run --rm --no-deps promoter python -m processing.cli book-promote "$name" --confirm
     ensure_state
+    compose run --rm --no-deps promoter python -m processing.cli book-reconcile-new "$name" --associate-only --confirm
     compose run --rm --no-deps worker python -m processing.cli book-stress-run "$name" "$@"
     compose run --rm --no-deps promoter python -m processing.cli book-stress-apply "$name" --confirm
     compose run --rm --no-deps worker python -m processing.cli book-families-run "$name" "$@"

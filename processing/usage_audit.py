@@ -92,6 +92,15 @@ def _collect(db, root, imported, selected):
         raise ValueError("Deploy the core lexicon upgrade before reviewing usage")
     labels = book_refs.name_kinds(db)
     grouped = lexical.active(db)
+    ordinary = set()
+    if imported and not selected and book_refs.has_table(db, book_refs.ATTESTATIONS):
+        # The import just established an ordinary use. It cannot be an
+        # exclusive person, organization or title in this corpus.
+        ordinary = {row[0] for row in db.execute("""
+            SELECT DISTINCT a.lexeme_id FROM _rx_current_attestations a
+            JOIN pages p ON p.id=a.page_id
+            WHERE p.book_id=? AND a.method!='geography'""", (imported,))}
+
     occurrences = {}
     for wid, pid in db.execute("SELECT lexeme_id,page_id FROM lexeme_book_occurrences"):
         occurrences.setdefault(wid, set()).add(pid)
@@ -114,6 +123,9 @@ def _collect(db, root, imported, selected):
             counts["manually_cleared"] += 1
             continue
         if wid in labels or wid in grouped or c["lemma"].casefold() in lexical.PLANETS:
+            continue
+        if wid in ordinary and "Geox" not in c["hints"]:
+            counts["ordinary_attested"] += 1
             continue
         if imported and not any(p["book_id"] == imported for p in hits):
             continue

@@ -646,6 +646,26 @@ def check_book_filters(anonymous, connections) -> None:
         detail = anonymous.get(f"/api/lexemes/{only_a}").json()
         check(detail["source_page_count"] == 0 and detail["reference_page_count"] == 0,
               "Entry detail does not expose unconfirmed provenance")
+        # Exercise the same public endpoints with a lexical occurrence only.
+        with connections["lexicon"].cursor() as cur:
+            cur.execute("UPDATE pages SET markdown=(SELECT lemma FROM lexemes WHERE id=%s) WHERE id=%s",
+                        [only_a,pages[(a,10)]])
+            cur.execute("""INSERT INTO _rx_book_attestations
+                SELECT l.id,p.id,p.book_id,l.lemma,l.pos,l.entry_type,l.lemma,p.markdown,0,l.lemma,'headword'
+                FROM lexemes l JOIN pages p ON p.id=%s WHERE l.id=%s""",[pages[(a,10)],only_a])
+        check_matches("Independent occurrence counts before meaning review",
+                      {only_a, ab}, include_book_id=a)
+        check_matches("Independent occurrence is not a verified example",
+                      {ab}, include_book_id=a, book_basis="verified")
+        check_matches("Independent occurrence leaves the all-books exclusion",
+                      {unlinked}, exclude_book_id=books)
+        check_matches("Not from a book agrees with the all-books exclusion",
+                      {unlinked}, not_from_book="include")
+        check_matches("Independent occurrence supersedes a stale no-hit flag",
+                      set(), reference_status="no_hits")
+        pages_data = anonymous.get(f"/api/lexemes/{only_a}/reference-pages").json()
+        check(pages_data["total"] == 1 and pages_data["items"][0]["occurrence_count"] == 0,
+              "Independent occurrence is browsable without a published example")
         # Independently establish a valid source witness without inventing a
         # contextual example, using a synthetic glossary entry.
         from lexicon_core import book_refs

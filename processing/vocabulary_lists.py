@@ -102,7 +102,8 @@ def compact(report, exclusions, selected):
         if row.get("senses"):
             for s in row["senses"]:
                 disposition = (
-                    "with reference" if s["membership"] == "present" else "meaning only"
+                    "already linked" if s["membership"] == "already_linked"
+                    else "with reference" if s["membership"] == "present" else "meaning only"
                 )
                 quote = " ".join(s["quote"].split())
                 suggestions.append(

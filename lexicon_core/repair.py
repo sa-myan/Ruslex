@@ -9,7 +9,16 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 
-VERSION = 9
+VERSION = 10
+
+
+def upgrade_attribution(db):
+    from . import book_refs
+
+    if not db.execute("SELECT 1 FROM _rx_versions WHERE version=9").fetchone():
+        upgrade_usage(db)
+        db.execute("INSERT INTO _rx_versions VALUES(9,?)", (now(),))
+    book_refs.install_attestations(db)
 
 
 def upgrade_usage(db):
@@ -192,7 +201,7 @@ def dependency_snapshot(db, table, where, params):
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
         )
         if not r["name"].startswith(PRIVATE_PREFIX)
-        or r["name"] == "_rx_evidence_candidates"
+        or r["name"] in {"_rx_evidence_candidates", "_rx_book_attestations"}
     ]
     links = []
     for child in tables:
@@ -385,7 +394,7 @@ def undo(db, event_id, actor, *, editor=False, quarantine=False):
     if quarantine and event["subject"] != "lexemes":
         raise ValueError("Quarantine requires an entire word snapshot")
     for table in ordered:
-        if quarantine and table in {"lexeme_pages", "lexeme_book_checks", "_rx_evidence", "_rx_evidence_candidates"}:
+        if quarantine and table in {"_rx_book_attestations", "lexeme_pages", "lexeme_book_checks", "_rx_evidence", "_rx_evidence_candidates"}:
             continue
         records = snapshot[table]
         for item in records:
@@ -504,7 +513,7 @@ def migrate(db):
             install_names(db)
             db.execute("INSERT OR IGNORE INTO _rx_versions VALUES(7,?)", (now(),))
             install_lexical(db)
-            upgrade_usage(db)
+            upgrade_attribution(db)
             db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
             if db.execute("PRAGMA foreign_key_check").fetchall():
                 raise ValueError("Migration introduced foreign key violations")
@@ -678,7 +687,7 @@ def migrate(db):
         install_names(db)
         db.execute("INSERT OR IGNORE INTO _rx_versions VALUES(7,?)", (now(),))
         install_lexical(db)
-        upgrade_usage(db)
+        upgrade_attribution(db)
         db.execute("INSERT INTO _rx_versions VALUES(?,?)", (VERSION, now()))
         if db.execute("PRAGMA foreign_key_check").fetchall():
             raise ValueError("Migration introduced foreign key violations")
