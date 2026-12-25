@@ -93,6 +93,7 @@ case "$command" in
   build)
     compose build worker
     ensure_state
+    python3 -B scripts/reclaim.py maintain --build worker >&2 || echo 'Extended storage maintenance failed. See ./manage.sh storage reclaim plan.' >&2
     ;;
   repair-media)
     setup_media

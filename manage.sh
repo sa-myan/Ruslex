@@ -7,20 +7,30 @@ shift || true
 maintain_storage() {
   python3 -B scripts/storage.py maintain >&2 || echo 'Storage maintenance failed. Check ./manage.sh storage plan.' >&2
 }
+maintain_web_images() {
+  python3 -B scripts/reclaim.py maintain --build web >&2 || echo 'Extended storage maintenance failed. See ./manage.sh storage reclaim plan.' >&2
+}
 case "$command" in
-  storage) python3 -B scripts/storage.py "$@" ;;
+  storage)
+    if [ "${1:-}" = reclaim ]; then
+      shift
+      python3 -B scripts/reclaim.py "$@"
+    else
+      python3 -B scripts/storage.py "$@"
+    fi
+    ;;
   init|install) python3 scripts/install.py "$@" ;;
   publish) python3 scripts/proxy.py publish "$@" ;;
   unpublish) python3 scripts/proxy.py unpublish "$@" ;;
   doctor|preflight) python3 scripts/release.py preflight --allow-dirty "$@" ;;
-  build) python3 scripts/release.py build "$@" ;;
+  build) python3 scripts/release.py build "$@"; maintain_web_images ;;
   migrate) echo "Use ./manage.sh deploy for the coordinated database upgrade." >&2; exit 2 ;;
   repair)
     case " $* " in *" --apply "*) echo 'Use ./manage.sh deploy for the checked maintenance upgrade.' >&2; exit 2 ;; esac
     case " $* " in *" --rehearse "*) python3 -B scripts/storage.py check repair ;; esac
     docker compose run --rm --no-deps --entrypoint python web manage.py repair_lexicon "$@"
     ;;
-  deploy|update) python3 scripts/release.py deploy "$@"; maintain_storage ;;
+  deploy|update) python3 scripts/release.py deploy "$@"; maintain_storage; maintain_web_images ;;
   health) python3 scripts/release.py health ;;
   lock) docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/frontend:/frontend" -w /frontend node:22-alpine npm install --package-lock-only --ignore-scripts --no-audit --no-fund ;;
   status) docker compose ps -a ;;

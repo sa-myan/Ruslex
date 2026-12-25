@@ -154,6 +154,60 @@ storage preview. Review any shared Docker cleanup separately with the host
 operator. Never remove containerd files or prune volumes to recover space.
 Resume a paused job using the same workspace and model after freeing space.
 
+### Older backups and obsolete local images
+
+Extended maintenance requires a separate opt-in, even when routine rotation is
+already on. Start with a read-only preview on the local Docker host. The
+optional `--retired` list takes local image ID prefixes of at least 12 hex
+digits, separated by spaces, for one-time retirement of old check builds.
+Inspect their names and IDs first.
+
+```bash
+docker image ls
+./manage.sh storage reclaim plan
+# For known obsolete checks, append --retired followed by their image IDs.
+```
+
+Read the proposed paths and image IDs. Run the printed `enable` command
+to process that exact inventory and enable automatic maintenance. To run
+once, replace `enable` with `apply`. Preview again if the inventory changed.
+Do not retag or rebuild images during a cleanup. Operations take the backup
+lock, recheck candidates and stop on errors. If interrupted, completed archives
+and removals persist. Preview again to resume. Check the actual free space
+afterwards with `./manage.sh storage`. Docker image sizes share layers.
+
+- **Historical pairs.** Manual and deployment backups originally used the
+  same dated directory names. Only an explicit preview and confirmation can
+  compress these older unmarked copies. Keep at least three recent pairs
+  unpacked. Only the dictionary becomes `lexicon.db.zip`. The matching
+  `admin.sqlite3` remains in place. New manual snapshots include a
+  `.ruslex-manual-v1` marker and are excluded.
+- **Repair copies.** In `lexicon/repair-backups`, keep at least two recent
+  `before-core-*.db` snapshots unpacked and compress older ones. To recover
+  one, unpack the ZIP into an empty private directory separate from live data
+  and follow the [core recovery guide](CORE_REPAIR_RELEASE.md).
+- Both groups skip files younger than one hour, links, pins, unexpected
+  layouts and unrecognized schemas. Add a sibling `.keep` as described
+  above to leave an original untouched. Each archive is checked byte for
+  byte and synced to disk before removing the redundant uncompressed copy.
+  No unique recovery point expires through this policy. If interrupted with
+  both formats present, the raw copy takes precedence. Keep using the updated
+  restore script or unpack the archive before using older code.
+- **Old images.** Only specifically selected IDs with an exact retired
+  Ruslex check or rebuild tag from `scripts/retired_images.py` qualify.
+  Ambiguous IDs abort the pass. Other tags, extra tags, running and stopped
+  containers, current images, rollback and the configured worker are protected.
+- **Automatic maintenance.** Successful web builds, deployments and worker
+  builds check repair copies and older untagged images. Only local builds
+  recorded under `releases/managed-images` with a matching Ruslex role label
+  and a tagged replacement qualify. Keep builds younger than 24 hours and
+  one additional untagged build per role. Removal uses full IDs without
+  force or parent pruning. No Docker system, volume, container or builder
+  cleanup is performed. The retired ID list is never scheduled for reuse.
+
+Run `./manage.sh storage reclaim disable` to stop only extended maintenance.
+`./manage.sh storage disable` stops both policies. Keep off-server copies.
+
 ## Backups
 
 `./manage.sh backup` uses SQLite's online backup API so an active WAL database
@@ -177,6 +231,10 @@ Test recovery periodically using disposable database copies, not the live
 files. Do not `cp` a live SQLite database while the site is running.
 
 ## Safe restore (destructive; only if explicitly required)
+
+The restore command also accepts a dated directory with `lexicon.db.zip`
+and `admin.sqlite3`. It checks and unpacks the dictionary into private
+temporary storage before restoring. Allow space for one extra database copy.
 
 First decide whether you need a code rollback (Git/image) or a data restore.
 A code rollback **must not** overwrite the dictionary. To restore **both**

@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lexicon_core.disk_space import MIB, preflight, volume
 from scripts.backup import data_root
 
+RECLAIM = ".ruslex-reclaim-v1"
 ENABLED = ".ruslex-retention-v1"
 DEPLOY = ".ruslex-deployment-v1"
 PAIR = {DEPLOY, "lexicon.db", "admin.sqlite3"}
@@ -209,6 +210,16 @@ def publish(root, info):
         Path(file.name).unlink(missing_ok=True)
 
 
+def reclaim_enabled(folder):
+    marker = folder / RECLAIM
+    return (
+        exists(marker)
+        and regular(marker)
+        and marker.stat().st_size == 0
+        and marker.stat().st_uid == os.geteuid()
+    )
+
+
 def enabled(folder):
     marker = folder / ENABLED
     return exists(marker) and regular(marker) and marker.stat().st_size == 0
@@ -242,6 +253,8 @@ def operate(root, action, confirm=None):
                 digest(rows),
             )
         elif action == "disable":
+            if reclaim_enabled(folder):
+                (folder / RECLAIM).unlink()
             if enabled(folder):
                 (folder / ENABLED).unlink()
         elif action in {"cleanup", "enable"} or (
@@ -261,6 +274,16 @@ def operate(root, action, confirm=None):
         if action != "maintain":
             print(
                 f"Backups: {info['count']} ({info['size']/MIB:.1f} MiB). Eligible: {info['eligible']} ({info['eligible_bytes']/MIB:.1f} MiB)."
+            )
+            repairs = root / "lexicon" / "repair-backups"
+            if not repairs.is_symlink() and repairs.is_dir():
+                sizes = [f.stat().st_size for f in repairs.iterdir() if regular(f)]
+                print(
+                    f"Repair backups (separate): {len(sizes)} files, {sum(sizes)/MIB:.1f} MiB"
+                )
+            print(
+                "Automatic repair compression and image cleanup:",
+                reclaim_enabled(folder),
             )
             for name, path in (
                 ("Host", Path("/")),

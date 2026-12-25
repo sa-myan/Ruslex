@@ -23,4 +23,5 @@ WORKDIR /app
 COPY processing/ /app/processing/
 COPY lexicon_core/ /app/lexicon_core/
 COPY backend/dictionary/paronym_data.py /app/backend/dictionary/paronym_data.py
+LABEL io.ruslex.storage.role="worker"
 CMD ["python", "-m", "processing.cli", "--help"]

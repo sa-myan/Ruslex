@@ -26,5 +26,6 @@ RUN mkdir -p /app/backend/collected_static \
     && DJANGO_SECRET_KEY=build-only-do-not-use-in-production python /app/backend/manage.py collectstatic --noinput --clear \
     && su -s /bin/sh app -c 'cd /app/backend && DJANGO_SECRET_KEY=build-only-do-not-use-in-production DJANGO_SETTINGS_MODULE=siteconf.settings python -c "import siteconf.settings; import django; django.setup(); import dictionary.models; print(\"Settings and model imports passed as nonroot user\")"'
 WORKDIR /app/backend
+LABEL io.ruslex.storage.role="web"
 EXPOSE 8000
 ENTRYPOINT ["/bin/sh", "/app/scripts/entrypoint.sh"]

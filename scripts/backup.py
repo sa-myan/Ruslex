@@ -53,4 +53,6 @@ def backup_both(root: Path, *, prefix: str = "") -> Path:
 
 
 if __name__ == "__main__":
-    backup_both(data_root())
+    # Historically, manual and deployment snapshots had identical names.
+    directory = backup_both(data_root())
+    (directory / ".ruslex-manual-v1").touch(mode=0o600,exist_ok=False)
