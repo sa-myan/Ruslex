@@ -7,6 +7,7 @@ and result ordering intentionally remain compatible with the v3 fixtures.
 from collections import defaultdict
 import re
 
+from django.db.models import Q
 from django.db.models.expressions import RawSQL
 
 from .catalog import PARTS_OF_SPEECH, STATUSES
@@ -59,6 +60,18 @@ def summaries(words: list, matching: dict | None = None) -> list[dict]:
 
     tags_by_sense = tags_for_senses(sense_ids)
     counts = _page_counts(word_ids)
+    # Show only the source category, never private passages or decisions.
+    unlinked = [key for key in word_ids if not counts.get(key)]
+    history = set()
+    if unlinked:
+        history = {
+            row["lexeme_id"]
+            for row in legacy_rows(
+                f"SELECT DISTINCT lexeme_id FROM {book_provenance_table()} "
+                f"WHERE lexeme_id IN ({_sql_placeholders(len(unlinked))})",
+                unlinked,
+            )
+        }
     readings = pronunciations_for(word_ids)
     names = name_kinds()
     results = []
@@ -93,6 +106,10 @@ def summaries(words: list, matching: dict | None = None) -> list[dict]:
                 "animacy": entry.animacy,
                 "human_status": entry.human_status,
                 "page_count": counts.get(entry.id, 0),
+                "reference_status": (
+                    "confirmed" if counts.get(entry.id) else
+                    "unconfirmed" if entry.id in history else "none"
+                ),
                 "gloss_preview": " · ".join(item.meaning for item in senses[:2])
                 or None,
                 "tags": [
@@ -238,25 +255,28 @@ def _filter_sources(queryset, params):
     if included & excluded:
         raise ValueError("A book cannot be both included and excluded")
 
+    unlinked = params.get("not_from_book", "")
+    if unlinked not in {"", "include", "exclude"}:
+        raise ValueError("Invalid Not from a book filter")
     reference_status = params.get("reference_status", "")
     from lexicon_core import reference_review
     if reference_status not in {"", "confirmed", "unconfirmed", "none", "pending", "no_hits"}:
         raise ValueError("Invalid book reference status")
+    # Global membership is independent of the stricter contextual evidence
+    # option for real books. This is also the all-books exclusion metric.
+    if unlinked or reference_status in {"confirmed", "unconfirmed", "none"}:
+        confirmed = Q(id__in=RawSQL(_occurrence_select("recorded"), []))
     if reference_status == "pending":
         queryset = queryset.filter(id__in=RawSQL(reference_review.OPEN + "SELECT lexeme_id FROM groups", []))
     elif reference_status == "no_hits":
         queryset = queryset.filter(id__in=RawSQL(reference_review.NO_HITS, []))
-    elif reference_status:
-        confirmed = RawSQL(f"SELECT lexeme_id FROM {book_reference_table()}", [])
-        if reference_status == "confirmed":
-            queryset = queryset.filter(id__in=confirmed)
-        else:
-            queryset = queryset.exclude(id__in=confirmed)
-            provenance = RawSQL(f"SELECT lexeme_id FROM {book_provenance_table()}", [])
-            if reference_status == "unconfirmed":
-                queryset = queryset.filter(id__in=provenance)
-            else:
-                queryset = queryset.exclude(id__in=provenance)
+    elif reference_status == "confirmed":
+        queryset = queryset.filter(confirmed)
+    elif reference_status in {"unconfirmed", "none"}:
+        provenance = Q(id__in=RawSQL(f"SELECT lexeme_id FROM {book_provenance_table()}", []))
+        queryset = queryset.exclude(confirmed).filter(
+            provenance if reference_status == "unconfirmed" else ~provenance
+        )
 
     basis = params.get("book_basis", "recorded")
     if basis not in {"recorded", "verified"}:
@@ -264,9 +284,18 @@ def _filter_sources(queryset, params):
     mode = params.get("book_match", "any")
     if mode not in {"any", "all", "one"}:
         raise ValueError("Invalid book matching mode")
+    if unlinked == "exclude":
+        queryset = queryset.filter(confirmed)
     if included:
         count = {"any": None, "all": len(included), "one": 1}[mode]
-        queryset = queryset.filter(id__in=_book_matches(included, count, basis=basis))
+        matches = Q(id__in=_book_matches(included, count, basis=basis))
+        if unlinked == "include":
+            # The virtual set is disjoint from every real book, so it adds
+            # one match to a union or exactly-one selection, never to All.
+            matches = Q(pk__in=[]) if mode == "all" else matches | ~confirmed
+        queryset = queryset.filter(matches)
+    elif unlinked == "include":
+        queryset = queryset.exclude(confirmed)
     if excluded:
         queryset = queryset.exclude(id__in=_book_matches(excluded, basis=basis))
         if params.get("exclude_pending") == "1":

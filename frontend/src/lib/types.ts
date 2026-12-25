@@ -66,6 +66,7 @@ export interface Page<T> {
 export interface Summary {
   id: number;
   lemma: string;
+  reference_status?: 'confirmed' | 'unconfirmed' | 'none';
   identity_kind?: 'person' | 'organization' | 'title' | 'geography' | null;
   stressed_lemma?: string;
   pos: string;

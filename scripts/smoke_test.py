@@ -601,6 +601,28 @@ def check_book_filters(anonymous, connections) -> None:
             cur.execute("DELETE FROM lexeme_pages WHERE lexeme_id=%s", [only_a])
         check_matches("Exclusion retains entries without confirmed occurrences",
                       {only_a, unlinked}, exclude_book_id=books)
+        check_matches("Not from a book includes both unconfirmed history and absent history",
+                      {only_a, unlinked}, not_from_book="include")
+        rows = search(not_from_book="include")["items"]
+        check({r["id"]: r["reference_status"] for r in rows}
+              == {only_a: "unconfirmed", unlinked: "none"},
+              "Search distinguishes source history without exposing private evidence")
+        check_matches("Virtual book exclusion keeps entries with any confirmed reference",
+                      {only_b, ab, bc, only_c}, not_from_book="exclude")
+        check_matches("Virtual book combines with global status",
+                      {only_a}, not_from_book="include", reference_status="unconfirmed")
+        check_matches("Virtual union and subtraction use separate real books",
+                      {only_a, unlinked, only_b, bc}, not_from_book="include",
+                      include_book_id=b, exclude_book_id=a)
+        check_matches("Virtual set cannot intersect a real book", set(),
+                      include_book_id=b, not_from_book="include", book_match="all")
+        check_matches("Virtual set counts as one for exactly-one matching",
+                      {only_a, unlinked, only_b, ab, only_c}, include_book_id=[b,c],
+                      not_from_book="include", book_match="one")
+        check_matches("The virtual set cannot satisfy a page range", set(),
+                      not_from_book="include", pdf_page=10)
+        check_matches("Virtual union leaves the page range scoped to its real book",
+                      {only_b, ab}, not_from_book="include", include_book_id=b, pdf_page=20)
         check_matches("Raw provenance is not a confirmed book occurrence",
                       {ab}, include_book_id=a)
         check_matches("No recorded book source excludes raw provenance",
@@ -642,6 +664,12 @@ def check_book_filters(anonymous, connections) -> None:
                       {only_a, ab}, include_book_id=a)
         check_matches("Contextual-only filtering excludes a glossary witness",
                       {ab}, include_book_id=a, book_basis="verified")
+        check_matches("A new glossary confirmation leaves the virtual set immediately",
+                      {unlinked}, not_from_book="include")
+        check_matches("The virtual set does not misclassify confirmed glossary references",
+                      {unlinked}, not_from_book="include", book_basis="verified")
+        check_matches("Contextual exclusion still permits confirmed glossary references",
+                      {only_a}, exclude_book_id=books, book_basis="verified", not_from_book="exclude")
         check_matches("A glossary witness counts as a confirmed book reference",
                       {only_a, only_b, ab, bc, only_c}, reference_status="confirmed")
         check_matches("Confirmed glossary entry leaves the unconfirmed source category",
@@ -684,6 +712,7 @@ def check_book_filters(anonymous, connections) -> None:
                       {unlinked},identity="title",exclude_book_id=books)
         check_matches("The set-aside filter includes titles", {unlinked},identity="aside")
         for filters in (
+            {"not_from_book": "invalid"},
             {"book_basis": "invalid"},
             {"reference_status": "invalid"},
             {"include_book_id": [a, b], "pdf_page": 10},

@@ -132,3 +132,47 @@ it('explains excluding every book and keeps the titles filter in the URL', async
   change('Book 1', 'ignore');
   await vi.waitFor(() => expect(document.body.textContent).not.toContain('no confirmed book reference'));
 });
+
+it('restores Not from a book without a fake book ID, combines with status and clears it', async () => {
+  history.replaceState({}, '', '/?not_from_book=include&page=2');
+  component = mount(Search, { target: document.body });
+  await vi.waitFor(() => expect(field('Not from a book').value).toBe('include'));
+  expect(document.body.textContent).toContain('Showing entries with no confirmed book reference');
+  change('Book reference status', 'unconfirmed');
+  await waitForBookFilter({
+    not_from_book: ['include'],
+    include_book_id: [],
+    reference_status: ['unconfirmed'],
+    page: ['1'],
+  });
+  change('Book reference status', '');
+  change('Not from a book', 'exclude');
+  await waitForBookFilter({ not_from_book: ['exclude'], reference_status: [] });
+  expect(document.body.textContent).toContain('Only entries with a confirmed book reference');
+  const clear = [...document.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === 'Clear books',
+  );
+  clear!.click();
+  await waitForBookFilter({ not_from_book: [] });
+});
+
+it('combines the virtual book with a real book while keeping page ranges real', async () => {
+  history.replaceState({}, '', '/?include_book_id=1&not_from_book=include&book_match=all');
+  component = mount(Search, { target: document.body });
+  await vi.waitFor(() => expect(field('Match included books').value).toBe('all'));
+  expect(document.body.textContent).toContain('No entry can belong to a book');
+  change('Match included books', 'one');
+  change('From page', '5', 'input');
+  await waitForBookFilter({
+    include_book_id: ['1'],
+    not_from_book: ['include'],
+    book_match: ['one'],
+    pdf_page_min: ['5'],
+  });
+  expect(document.body.textContent).not.toContain('Choose a book for the page range');
+  change('Book 2 · Second edition', 'include');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Choose a book for the page range'));
+  expect([...(field('Page range book') as HTMLSelectElement).options].map((o) => o.value)).toEqual([
+    '', '1', '2',
+  ]);
+});

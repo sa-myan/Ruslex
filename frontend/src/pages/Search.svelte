@@ -26,6 +26,14 @@
     none: 'No recorded book source',
   };
   type ReferenceStatus = keyof typeof referenceStatuses;
+  const statusHelp: Record<ReferenceStatus, string> = {
+    '': 'Any status is allowed. Choose a status to check the entry across all books.',
+    confirmed: 'At least one book has a confirmed link, including a verified glossary or table.',
+    unconfirmed: 'Book history exists, but no occurrence is confirmed.',
+    pending: 'A match awaits review in at least one book. Another book may already be confirmed.',
+    no_hits: 'No match in the last saved full scan and no confirmed link. OCR can miss words.',
+    none: 'No confirmed link or recorded book history. This can include manual or older entries.',
+  };
   const initialReferenceStatus = initial.get('reference_status');
 
   const initialBookIds = [...new Set(initial.getAll('include_book_id'))];
@@ -41,6 +49,12 @@
     initialBookIds.length ? initialBookIds : legacyBookId ? [legacyBookId] : [],
   );
   let excludedBooks = $state([...new Set(initial.getAll('exclude_book_id'))]);
+  const initialUnlinked = initial.get('not_from_book');
+  let notFromBook = $state(
+    initialUnlinked === 'include' || initialUnlinked === 'exclude' ? initialUnlinked : '',
+  );
+  const includeUnlinked = $derived(notFromBook === 'include');
+  const includeCount = $derived(includedBooks.length + Number(includeUnlinked));
   let excludePending = $state(initial.get('exclude_pending') === '1');
   let bookMatch = $state<BookMatch>(
     initialBookMatch === 'all' || initialBookMatch === 'one' ? initialBookMatch : 'any',
@@ -140,6 +154,7 @@
   function clearBooks(): void {
     includedBooks = [];
     excludedBooks = [];
+    notFromBook = '';
     excludePending = false;
     bookMatch = 'any';
     bookBasis = 'recorded';
@@ -160,11 +175,12 @@
     if (kind) params.set('entry_type', kind);
     for (const id of includedBooks) params.append('include_book_id', id);
     for (const id of excludedBooks) params.append('exclude_book_id', id);
+    if (notFromBook) params.set('not_from_book', notFromBook);
     if (bookBasis === 'verified') params.set('book_basis', bookBasis);
     if (excludedBooks.length && excludePending) params.set('exclude_pending', '1');
     if (identity) params.set('identity', identity);
     if (referenceStatus) params.set('reference_status', referenceStatus);
-    if (includedBooks.length > 1 && bookMatch !== 'any') params.set('book_match', bookMatch);
+    if (includeCount > 1 && bookMatch !== 'any') params.set('book_match', bookMatch);
     if (pageRangeActive && pageBookId) params.set('page_book_id', pageBookId);
     if (pageFrom) params.set(`${pageKind}_page_min`, pageFrom);
     if (pageTo) params.set(`${pageKind}_page_max`, pageTo);
@@ -296,7 +312,7 @@
     <fieldset aria-labelledby="book-filter-label" class="min-w-0 border-t border-base-300 pt-3">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
         <h3 id="book-filter-label" class="text-sm font-semibold">Books</h3>
-        {#if includedBooks.length || excludedBooks.length || referenceStatus}
+        {#if includedBooks.length || excludedBooks.length || notFromBook || referenceStatus}
           <button type="button" class="btn btn-ghost btn-xs" onclick={clearBooks}
             >Clear books</button
           >
@@ -324,31 +340,53 @@
           </label>
         {/each}
       </div>
+      <label class="flex items-center justify-between gap-3 py-2">
+        <span class="min-w-0 text-sm font-medium">Not from a book</span>
+        <select
+          class="select select-sm w-28 shrink-0"
+          aria-label="Not from a book"
+          aria-describedby="unlinked-help"
+          bind:value={notFromBook}
+          onchange={schedule}
+        >
+          <option value="">Ignore</option>
+          <option value="include">Include</option>
+          <option value="exclude">Exclude</option>
+        </select>
+      </label>
+      <p id="unlinked-help" class="text-xs opacity-70">
+        No confirmed link to any book. Includes unresolved matches and updates as books are added.
+      </p>
       <label class="field mt-3">
         <span>Book reference basis</span>
-        <select bind:value={bookBasis} onchange={schedule}>
+        <select bind:value={bookBasis} onchange={schedule} aria-describedby="basis-help">
           <option value="recorded">Confirmed book occurrences</option>
           <option value="verified">Saved contextual evidence only</option>
         </select>
       </label>
+      <p id="basis-help" class="text-xs opacity-70 mt-1">
+        {#if bookBasis === 'verified'}
+          Real books and page ranges count only saved contextual evidence. A glossary link alone will not count.
+        {:else}
+          Real books and page ranges count saved contextual evidence and other confirmed uses, such as a glossary entry.
+        {/if}
+      </p>
       <label class="field mt-3">
         <span>Book reference status</span>
-        <select bind:value={referenceStatus} onchange={schedule}>
+        <select bind:value={referenceStatus} onchange={schedule} aria-describedby="status-help">
           {#each Object.entries(referenceStatuses) as [value, label]}
             <option {value}>{label}</option>
           {/each}
         </select>
       </label>
-      {#if referenceStatus === 'unconfirmed'}
-        <p class="text-xs opacity-65 mt-2">Book history exists, but no occurrence is confirmed.</p>
-      {/if}
+      <p id="status-help" class="text-xs opacity-70 mt-1">{statusHelp[referenceStatus]}</p>
       {#if excludedBooks.length}
         <label class="flex items-center gap-2 mt-3 text-sm">
           <input type="checkbox" class="checkbox checkbox-sm" bind:checked={excludePending} onchange={schedule} />
           Also exclude pending and deferred matches in excluded books
         </label>
       {/if}
-      {#if includedBooks.length > 1}
+      {#if includeCount > 1}
         <label class="field mt-3">
           <span>Match included books</span>
           <select bind:value={bookMatch} onchange={schedule}>
@@ -436,17 +474,32 @@
   </span>
 </div>
 
-{#if includedLabels.length || excludedLabels.length || referenceStatus}
+{#if includedLabels.length || excludedLabels.length || notFromBook || referenceStatus}
   <p class="text-sm opacity-75 mb-3">
     {#if referenceStatus}{referenceStatuses[referenceStatus]}.{/if}
-    {#if includedLabels.length === 1}
+    {#if includeUnlinked}
+      {#if !includedLabels.length && referenceStatus === 'confirmed'}
+        A confirmed reference is incompatible with “Not from a book”. Choose Any status to see unlinked entries.
+      {:else if !includedLabels.length && pageRangeActive}
+        Clear the page range to see entries without a book.
+      {:else if !includedLabels.length}
+        Showing entries with no confirmed book reference.
+      {:else if bookMatch === 'all'}
+        No entry can belong to a book and have no confirmed book reference. Choose At least one or Exactly one.
+      {:else}
+        Showing entries with no confirmed book reference or
+        {bookBasis === 'verified' ? 'saved evidence in' : 'a confirmed link to'}
+        {bookModes[bookMatch].toLowerCase()} of {includedLabels.join(', ')}.
+      {/if}
+    {:else if includedLabels.length === 1}
       {bookBasis === "verified" ? "Saved evidence in" : "Associated with"} {includedLabels[0]}.
     {:else if includedLabels.length > 1}
       {bookBasis === "verified" ? "Saved evidence in" : "Associated with"} {bookModes[bookMatch].toLowerCase()} of {includedLabels.join(', ')}.
     {/if}
+    {#if notFromBook === 'exclude'}Only entries with a confirmed book reference are included.{/if}
     {#if excludedLabels.length}
       Excluding entries {bookBasis === "verified" ? "with saved evidence in" : "associated with"} {excludedLabels.join(' or ')}.{#if excludePending} Pending and deferred matches are excluded too.{/if}
-      {#if books.length && books.every((book) => excludedBooks.includes(String(book.id)))}
+      {#if books.length && books.every((book) => excludedBooks.includes(String(book.id))) && !notFromBook}
         <span class="block mt-1">{bookBasis === "verified" ? "These entries have no saved examples in the selected books. They may still have confirmed references." : "These entries have no confirmed book reference. Some may appear in the text and still need review."}</span>
       {/if}
     {/if}
@@ -495,7 +548,11 @@
         {#each word.tags.slice(0, 5) as tag}
           <span class="badge badge-sm badge-outline">{tag.name}</span>
         {/each}
-        <span class="text-xs opacity-50">{word.page_count} ref. pages</span>
+        {#if word.reference_status === 'unconfirmed' || word.reference_status === 'none'}
+          <span class="text-xs opacity-70">{referenceStatuses[word.reference_status]}</span>
+        {:else}
+          <span class="text-xs opacity-50">{word.page_count} ref. pages</span>
+        {/if}
       </div>
     </a>
   {/each}

@@ -595,11 +595,36 @@ were excluded. Add `--entry-id ID` once per entry to see its page IDs and
 saved decisions. The reason counts can overlap because an entry can have
 several candidate pages for one book. This report uses no AI and writes no data.
 
-Excluding every book returns words without a *confirmed* book occurrence,
-not necessarily manually added words. Some genuine uses cannot be proved
-from the retained OCR or were rejected before; leaving them unconfirmed is
-safer than reattaching a wrong occurrence. The review restores a witness
-per missing pair, not every possible occurrence of that word.
+To audit missing links in Dictionary search, clear other filters and set
+**Not from a book** to **Include**. This gives the same result as excluding
+every real book with **Confirmed book occurrences**, **Any** status, no page
+range, and the option to exclude pending and deferred matches turned off.
+The goal is for only manual entries and legitimate legacy exceptions to
+remain. Check unexpected results for missed evidence. A missing confirmed
+link alone cannot establish how an entry was created.
+
+**Not from a book** is a live selection without its own pages or database
+record. Its URL and API parameter is `not_from_book=include` or
+`not_from_book=exclude`. Exclude keeps entries with at least one confirmed
+link. Leave it on Ignore when excluding every real book. Including it with
+a real book under **All** gives an empty intersection.
+
+**Book reference basis** controls matches in real books and page ranges.
+The default counts saved contextual evidence and other confirmed occurrences,
+such as a validated glossary or paradigm. **Saved contextual evidence only**
+can leave a confirmed glossary entry in results when excluding its book.
+
+**Book reference status** checks the entry across all books regardless of
+basis. **Any** adds no condition. **Confirmed book reference** requires at
+least one confirmed occurrence. The two remaining source categories divide
+the unlinked results. **Unconfirmed book source** has recorded book history.
+**No recorded book source** has none. **Pending or deferred book review**
+can also match an entry already confirmed in another book. **No hits in
+last full scan** requires a saved scan with no match and no current confirmed
+link. OCR gaps can still hide a real occurrence.
+
+The review restores a witness per missing pair. Additional occurrences of
+the same entry on other pages may remain unconfirmed.
 
 For legacy stress, pronunciation and form drills, use a separate audit with
 `--review-teaching-material` on each command. This option only reconsiders
