@@ -64,7 +64,7 @@ def reference_pages(word_id: int, page: int = 1, size: int = 60) -> dict:
         f"""SELECT b.id book_id, b.title, b.edition, p.id page_id, p.pdf_page,
                   p.printed_page, (SELECT COUNT(*) FROM lexeme_pages e
                     WHERE e.lexeme_id=lp.lexeme_id AND e.page_id=p.id) occurrence_count,
-                  {derived} derived_only
+                  GROUP_CONCAT(DISTINCT lp.surface) AS matched_forms, {derived} derived_only
            FROM {table} lp
            JOIN pages p ON p.id = lp.page_id
            JOIN books b ON b.id = p.book_id

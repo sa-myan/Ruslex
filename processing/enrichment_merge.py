@@ -20,7 +20,7 @@ from .storage import (
     new_word_ids,
 )
 from .taxonomy import seed_tags
-from lexicon_core import russian_text
+from lexicon_core import russian_text, word_usage
 from .validation import validate_lexemes, validate_pages, normalized
 from .workflow import find_or_add_word, insert_senses
 
@@ -157,9 +157,31 @@ def apply_enrichment(workspace: Path) -> dict:
                     "UPDATE lexemes SET aspect=?,animacy=? WHERE id=?",
                     (item["aspect"], item["animacy"], entry_id),
                 )
-            insert_senses(db, entry_id, item["senses"], model=item.get("actual_model", ""))
+            # Apply the same checks to completed batches without asking the
+            # provider again. Keep the complete original in the checkpoint.
+            senses, indices = [], {}
+            for i, sense in enumerate(item["senses"]):
+                if (row["pos"] == "ADVB" and word_usage.quantity_pattern(row["lemma"], sense["patterns"])) or any(
+                    word_usage.quantity_conflict(row["lemma"], row["pos"], example["russian"])
+                    for example in sense["examples"]
+                ):
+                    statistics["held_quantity_senses"] = statistics.get("held_quantity_senses", 0) + 1
+                    continue
+                indices[i] = len(senses)
+                senses.append(sense)
+            if not senses:
+                statistics["held_for_review"] = statistics.get("held_for_review", 0) + 1
+                if entry_id not in original_ids:
+                    db.execute("UPDATE lexemes SET human_status='followup' WHERE id=?", (entry_id,))
+                continue
+            insert_senses(db, entry_id, senses, model=item.get("actual_model", ""))
             statistics["new_senses_on_entries"] += 1
             for relation in item.get("relations", []):
+                index = relation.get("source_sense_index")
+                if index is not None:
+                    if index not in indices:
+                        continue
+                    relation = dict(relation, source_sense_index=indices[index])
                 suggestions.append({"lexeme_id": entry_id, **relation})
         for (lemma, pos), expression in sorted(expressions.items()):
             row = db.execute(
@@ -192,9 +214,13 @@ def apply_enrichment(workspace: Path) -> dict:
                 ).lastrowid
                 insert_senses(db, expression_id, expression["senses"], model=expression.get("actual_model", ""))
                 for position, component in enumerate(expression["components"], start=1):
-                    word_id = find_or_add_word(
-                        db, component["lemma"], component["pos"], missing_words
+                    base = word_usage.component_lemma(
+                        component["lemma"], component["pos"], component["surface"]
                     )
+                    if base is None:
+                        statistics["held_components"] = statistics.get("held_components", 0) + 1
+                        continue
+                    word_id = find_or_add_word(db, base, component["pos"], missing_words)
                     if word_id is None:
                         continue
                     db.execute(

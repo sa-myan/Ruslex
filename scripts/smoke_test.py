@@ -653,6 +653,9 @@ def check_book_filters(anonymous, connections) -> None:
             cur.execute("""INSERT INTO _rx_book_attestations
                 SELECT l.id,p.id,p.book_id,l.lemma,l.pos,l.entry_type,l.lemma,p.markdown,0,l.lemma,'headword'
                 FROM lexemes l JOIN pages p ON p.id=%s WHERE l.id=%s""",[pages[(a,10)],only_a])
+        match = anonymous.get(f"/api/lexemes/{only_a}/reference-pages").json()["items"][0]
+        check(match["matched_forms"] == detail["lemma"] and not match["occurrence_count"],
+              "Membership-only references display the matched form separately from examples")
         check_matches("Independent occurrence counts before meaning review",
                       {only_a, ab}, include_book_id=a)
         check_matches("Independent occurrence is not a verified example",
@@ -1620,6 +1623,11 @@ def check_abbreviations(anonymous, editor, connections) -> None:
         "Create temporary expression for abbreviation link",
     )
     expr_id = expression.json()["id"]
+    adverb = json_request(editor, "post", "/api/lexemes",
+                          {"lemma":"тестовонаречно", "pos":"ADVB", "entry_type":"word"})
+    mismatch = json_request(editor, "post", f"/api/lexemes/{expr_id}/components",
+                            {"word_id":adverb.json()["id"], "position":2, "surface":"менее"})
+    check(mismatch.status_code == 400, "Editor cannot attach a different adverb as a form")
     constituent = json_request(
         editor,
         "post",

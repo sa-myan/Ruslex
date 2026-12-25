@@ -340,7 +340,9 @@ def _scan(
                 local[parts[0]][parts].setdefault(wid, {})[form] = kind + " surface"
         for (wid, surface), offsets in matches(text, index, local, phrases).items():
             pair = (wid, bid)
-            if pair in confirmed:
+            if pair in confirmed or not book_refs.compatible(
+                words[wid]["lemma"], words[wid]["pos"], surface
+            ):
                 continue
             found.add(wid)
             pairs.add(pair)

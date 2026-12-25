@@ -21,6 +21,10 @@ Use short English meanings using only English words (no Cyrillic).
 Explain paired comparatives as a construction (the …, the …), never gloss a
 conjunction as a standalone article. Distinguish plural-only senses, grammatical
 function, ordinary uses and names. Preserve the supplied lexical identity.
+For мало and много, assign quantity with a genitive noun to NUMR and
+modification of a verb to ADVB. Never give their ADVB entries a genitive
+quantity pattern. Treat менее and более as independent adverbs, including
+in не менее and не более. Preserve the actual component headword.
 Do not assign a whole phrase's sense to its individual components. Distinguish
 an independent adjective from a verb form. Avoid duplicate expressions under
 different labels and prefer an established matching identity.

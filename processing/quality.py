@@ -150,6 +150,15 @@ def validate(item, result, kind):
             "confidence"
         ) not in {"high", "medium", "low"}:
             raise ValueError("Invalid evidence decision")
+        word = item.get("word", {})
+        if word and (
+            not book_refs.compatible(word["lemma"], word["pos"], item["link"]["surface"])
+            or (result["decision"] == "keep" and book_refs.quantity_conflict(
+                word["lemma"], word["pos"], result.get("excerpt")
+            ))
+        ):
+            return dict(decision="uncertain", confidence="high", excerpt="",
+                        reason="Surface conflicts with this headword.")
         # Legacy checkpoints lack usage. Keep their original contract.
         membership = result.get("membership")
         contradicted = (isinstance(membership, dict) and membership.get("decision")=="rejected"

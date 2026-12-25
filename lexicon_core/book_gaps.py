@@ -161,6 +161,7 @@ def _passages(db, word, all_books):
             can_link = (
                 not occupied
                 and same_length
+                and book_refs.compatible(word["lemma"], word["pos"], form)
                 and not (
                     word["lemma"] == "деньга"
                     and form in lexical.MONEY

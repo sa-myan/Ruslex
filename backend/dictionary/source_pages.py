@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from lexicon_core.russian_text import ocr_spellings
-from .query_helpers import legacy_rows
+from .query_helpers import book_reference_table, legacy_rows
 
 
 def excerpt(markdown: str, surface: str) -> str:
@@ -58,6 +58,18 @@ def highlight(page_id: int, params) -> dict | None:
                AND (%s='' OR lp.surface=%s) ORDER BY lp.surface LIMIT 1""",
             [page_id, record_id, surface, surface],
         )
+        if not matches and book_reference_table() == "lexeme_book_occurrences":
+            # A membership proof is not a published example. Resolve the
+            # matched form only for a reader already allowed to see this page.
+            matches = legacy_rows(
+                """SELECT o.surface,p.markdown FROM lexeme_book_occurrences o
+                   JOIN lexemes l ON l.id=o.lexeme_id JOIN pages p ON p.id=o.page_id
+                   WHERE o.page_id=%s AND l.id=%s AND l.human_status!='hidden'
+                   AND (%s='' OR o.surface=%s) ORDER BY o.surface LIMIT 1""",
+                [page_id, record_id, surface, surface],
+            )
+            if matches:
+                matches[0]["context"] = excerpt(matches[0].pop("markdown"),matches[0]["surface"])
     elif kind == "ocr_review":
         matches = legacy_rows(
             """SELECT sp.surface,sp.context FROM reviews r

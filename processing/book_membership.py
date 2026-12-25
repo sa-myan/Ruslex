@@ -111,7 +111,9 @@ def candidates(db, *, record=None, teaching=False, fresh=False, staged=False, sc
             outside_drills[pid] = reference_material.non_drill_tokens(page["markdown"])
         history = prior.get(key, [])
         decisions = []
-        if not book_refs.contains_surface(page_tokens[pid], book_refs.surface_tokens(surface)):
+        if not book_refs.compatible(words[wid]["lemma"], words[wid]["pos"], surface):
+            outcome = "different_headword"
+        elif not book_refs.contains_surface(page_tokens[pid], book_refs.surface_tokens(surface)):
             outcome = "surface_missing_from_ocr"
         elif not book_refs.contains_surface(
             outside_drills[pid], book_refs.surface_tokens(surface)

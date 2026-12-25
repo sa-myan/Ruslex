@@ -251,6 +251,7 @@ export interface RefPage {
   pdf_page: number;
   printed_page: number;
   occurrence_count: number;
+  matched_forms?: string;
   derived_only: number;
 }
 

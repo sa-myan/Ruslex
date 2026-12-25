@@ -112,6 +112,9 @@
         <strong class="block">{page.title}</strong>
         <small>PDF {page.pdf_page} · printed {page.printed_page}</small>
 
+        {#if page.matched_forms}
+          <small class="block">Matched <span lang="ru">{page.matched_forms.split(',').join(' · ')}</span></small>
+        {/if}
         <small class="block opacity-50">{page.occurrence_count ? `${page.occurrence_count} evidence excerpts` : "Confirmed occurrence · no saved contextual excerpt"}</small>
       </button>
     {/each}
@@ -141,7 +144,7 @@
     {#if selected}
       <div class="mb-4">
         <strong>{selected.title} · printed {selected.printed_page}</strong>
-        <a class="link link-primary text-sm ml-2" href={`/textbook-page/${selected.page_id}`} target="_blank" rel="noopener noreferrer">Full page ↗</a>
+        <a class="link link-primary text-sm ml-2" href={evidenceHref(selected.page_id, wordId, selected.matched_forms?.split(',')[0] ?? '')} target="_blank" rel="noopener noreferrer">Full page ↗</a>
       </div>
     {/if}
     <h3 class="font-bold mb-3">Evidence excerpts ({sources?.total ?? 0})</h3>

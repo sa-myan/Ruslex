@@ -5,7 +5,7 @@ Every complete AI batch is validated before changing its review decisions.
 """
 
 from __future__ import annotations
-from lexicon_core import repair, lexical
+from lexicon_core import repair, lexical, word_usage
 
 import json
 import re
@@ -228,6 +228,8 @@ def validate_decisions(batch: list[dict], response: dict) -> list:
                         or (lemma == "деньга" and requested[key].get("surface") in lexical.MONEY)
                         or (entry_type == "word" and (lemma in lexical.SPELLINGS
                             or (pos == "OTHER" and lemma in lexical.OPTIONS)))
+                        or (entry_type == "word" and not word_usage.compatible(
+                            lemma, pos, requested[key].get("surface", lemma)))
                         or LATIN.search(lemma)
                         or pair not in allowed
                         or pair in entries

@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from . import models
 from .catalog import RELATIONS, STATUSES, SYMMETRIC, TAG_CATEGORIES
-from lexicon_core import repair
+from lexicon_core import repair, word_usage
 from .validation import (
     BadRequest,
     external_url,
@@ -475,6 +475,8 @@ def save_component(word_id: int, data: dict, component_id: int | None = None) ->
         ),
         "notes": string(data, "notes", required=False, maxlen=3000) or "",
     }
+    if values["surface"] and not word_usage.compatible(target.lemma, target.pos, values["surface"]):
+        fail("Choose the headword for this actual component form")
     records = models.ExpressionComponent.objects.using(LEXICON)
     if component_id is None:
         component = records.create(**values)

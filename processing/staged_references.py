@@ -112,6 +112,8 @@ def groups(db, *, entry_ids=(), record=None, scope=None):
         item, _, prior, snapshot = review.source(db, r)
         if snapshot != r["snapshot"] or review.conflicts(prior):
             continue
+        if not book_refs.compatible(item["word"]["lemma"], item["word"]["pos"], surface):
+            continue
         if item["word"]["lemma"] in duplicates:
             held.add(pair)
             continue

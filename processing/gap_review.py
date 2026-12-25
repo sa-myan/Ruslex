@@ -84,6 +84,10 @@ def _source(page, p, quote):
 def _proof(db, case, result, location):
     p = case["passages"][result["passage"]]
     kind = result["decision"]
+    if not book_refs.compatible(case["lemma"], case["pos"], p["surface"]) or book_refs.quantity_conflict(
+        case["lemma"], case["pos"], result.get("quote")
+    ):
+        return
     if location and kind != "geography":
         return
     if case["lemma"] == "деньга" and p["surface"] in lexical.MONEY:

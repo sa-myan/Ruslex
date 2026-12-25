@@ -6,6 +6,7 @@ membership uses accepted contextual evidence or a separately validated witness.
 
 import json
 from .russian_text import ocr_stress
+from .word_usage import compatible, quantity_conflict
 
 TABLE = "lexeme_book_refs"
 SCHEMA = (
@@ -451,6 +452,14 @@ def check_row(item, result, model):
     key = tuple(item["link"][field] for field in ("lexeme_id", "page_id", "surface"))
     word = item["word"]
     state = result["decision"] if result["confidence"] == "high" else "uncertain"
+    if state == "present" and (
+        not compatible(word["lemma"], word["pos"], key[2])
+        or (model != "human:book-reference" and quantity_conflict(word["lemma"], word["pos"], result.get("excerpt")))
+    ):
+        if model == "human:book-reference":
+            raise ValueError("This surface belongs to a different headword")
+        state = "uncertain"
+        result = dict(result, reason="Surface conflicts with this headword. " + result["reason"][:950])
     proof = exact_proof(item["page"], key[2], result["excerpt"]) if state == "present" else ""
     return (*key, revision(item), state, word["lemma"], word["pos"], word["entry_type"],
             meanings_key(item["meanings"]), item["page"] if state == "present" else "",

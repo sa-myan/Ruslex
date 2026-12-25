@@ -774,6 +774,35 @@ insufficient evidence. These entries can remain visible. Run the plan with
 `--details` to inspect their IDs and reasons. No raw hit is sufficient by
 itself to credit a book.
 
+### Check comparative components and quantity senses
+
+Ruslex distinguishes an adverb modifying a verb (мы мало общаемся)
+from a quantifier governing a genitive noun (мало денег). The latter
+uses the NUMR entry. In не менее the second word is менее. A comparative
+relationship alone cannot give мало a book reference.
+
+For an existing dictionary, preview one headword and apply the repair
+with a verified backup. The command also accepts `--lemma много`.
+
+```bash
+./process.sh adverb-repair --lemma мало
+./process.sh adverb-repair --lemma мало --confirm
+```
+
+This reconnects a mismatched comparative component to an existing
+adverb and retires its incorrect references. It keeps raw provenance,
+checkpoints and the independent references of the expression and its
+actual component. A single unreviewed genitive quantity sense can move
+to an empty NUMR entry with its original IDs, examples, patterns and
+sense-specific relationships. Check `held` for unresolved conflicts.
+The operation requires no provider and repeats safely.
+
+Future imports normalize the comparative components during enrichment,
+including when replaying saved batches. Incompatible headwords cannot
+prove membership. Conflicting quantity senses stay in their checkpoint
+for review. On the entry's References page, **Matched** shows the form
+even when there is no published example.
+
 ### Review the full exclusion list
 
 Open **Review inbox → Book references → Not from a book** as an editor. This

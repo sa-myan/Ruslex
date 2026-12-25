@@ -180,7 +180,7 @@ case "$command" in
   book-gaps)
     compose run --rm --no-deps rehearsal python -m processing.cli book-gaps "$@"
     ;;
-  book-references|book-associate|book-reconcile|russian-cleanup)
+  book-references|book-associate|book-reconcile|russian-cleanup|adverb-repair)
     case " $* " in
       *" --confirm "*) service=promoter ;;
       *) service=rehearsal ;;
