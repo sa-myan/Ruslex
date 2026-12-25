@@ -5,6 +5,7 @@ import json
 import re
 
 from lexicon_core import book_refs, lexical, repair, reference_review as review, russian_text
+from lexicon_core.book_gaps import exclusion_snapshot
 from . import paradigms, book_reference_scan, reference_material, reference_inference
 from .pronunciations import _backup, _check
 from .storage import read_database, write_database
@@ -583,40 +584,6 @@ def _scan(
 
 def exclusion_report(db):
     return exclusion_snapshot(db)[0]
-
-
-def exclusion_snapshot(db):
-    """Mirror default vocabulary folding *after* excluding all confirmed books."""
-    from types import SimpleNamespace
-
-    names = book_refs.name_kinds(db)
-    words = lexical.entries(db)
-    visible = set(words)
-    confirmed = {r[0] for r in db.execute("SELECT DISTINCT lexeme_id FROM lexeme_book_occurrences")}
-    aside = {wid for wid, kind in names.items() if kind in book_refs.ASIDE_KINDS}
-    rows = [SimpleNamespace(id=wid) for wid in visible-confirmed-aside]
-    unmatched = {w.id for w in lexical.fold(db,rows)}
-    queued = {r[0] for r in db.execute(review.OPEN+"SELECT DISTINCT lexeme_id FROM groups")}
-    origins = {r[0] for r in db.execute("SELECT DISTINCT lexeme_id FROM lexeme_book_refs")}
-    senses = {r[0] for r in db.execute("SELECT DISTINCT lexeme_id FROM senses WHERE active=1 AND trim(meaning)!=''")}
-    retired = 0
-    if book_refs.has_table(db,"_rx_retired_expression_checks"):
-        retired = db.execute("SELECT count(*) FROM _rx_retired_expression_checks").fetchone()[0]
-    entries = {}
-    for wid in sorted(unmatched):
-        category = (
-            "pending_or_deferred" if wid in queued else
-            "no_provenance" if wid not in origins else
-            "missing_meaning" if wid not in senses else "other_unconfirmed"
-        )
-        entries[wid] = dict(**words[wid], category=category, label=names.get(wid))
-    summary = dict(
-        visible_after_excluding_all_books=len(entries),
-        breakdown=dict(Counter(w["category"] for w in entries.values())),
-        visible_labels=dict(Counter(names[wid] for wid in visible & names.keys())),
-        archived_expression_checks=retired,
-    )
-    return summary, entries
 
 
 def reconcile(source, backups, *, confirmed=False, **options):

@@ -3,7 +3,7 @@
 from django.db import connections, transaction
 from django.views.decorators.http import require_http_methods
 
-from lexicon_core import reference_review as review
+from lexicon_core import book_gaps, reference_review as review
 from lexicon_core.russian_text import ocr_spellings
 from .api import api_errors, data, require, respond
 from .query_helpers import LEXICON
@@ -46,3 +46,27 @@ def decide(request, review_id):
         raise ValueError("Unknown reference decision fields")
     with transaction.atomic(using=LEXICON):
         return respond(review.decide(db(), review_id, payload, request.user.username))
+
+
+@api_errors
+@require_http_methods(["GET"])
+def gaps(request):
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    return respond({"entries": book_gaps.overview(db())})
+
+
+@api_errors
+@require_http_methods(["GET", "PATCH"])
+def gap(request, word_id):
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    all_books = request.GET.get("all_books") == "1"
+    with transaction.atomic(using=LEXICON):
+        if request.method == "GET":
+            return respond(book_gaps.detail(db(), word_id, all_books=all_books))
+        return respond(book_gaps.decide(
+            db(), word_id, data(request), request.user.username, all_books=all_books
+        ))

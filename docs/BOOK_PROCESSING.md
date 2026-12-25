@@ -774,6 +774,35 @@ insufficient evidence. These entries can remain visible. Run the plan with
 `--details` to inspect their IDs and reasons. No raw hit is sufficient by
 itself to credit a book.
 
+### Review the full exclusion list
+
+Open **Review inbox → Book references → Not from a book** as an editor. This
+uses the same list as `./process.sh book-gaps`, including entries without
+a pending review. An unlinked entry may still come from a book. Search
+by entry ID or lemma, choose a recorded passage and check the full page.
+Use **Search all books** to include pages missing from the saved sources.
+It checks the headword and saved inflections against OCR, including stress
+variants. It never follows related words or sends text to AI.
+
+- **Link to book** confirms the selected use even when the definition is
+  missing. **Link as place** also marks a geographical noun. Confirm only a
+  genuine place use, for example Владимир as a city. A personal name in a
+  different passage gives no evidence for the city.
+- A previous objection requires a separate override for that link. The
+  earlier decision remains recorded. Linking does not publish an example.
+- Use **Person only**, **Organization only** or **Title or brand only**
+  after checking all uses. This sets the entire entry aside in the names
+  filter without creating a book link. Keep mixed uses open. Entries with
+  notes, labels, a cleared label, kept status or active lexical links cannot be
+  set aside here.
+- Planet names are outside this review. Without a matching recorded
+  passage there is no approval action. A partial phrase, incorrect lemma
+  or different grammatical reading needs a separate correction.
+
+The **Passage queue** still handles individual book decisions and deferrals.
+After the first confirmed link, an entry leaves the exclusion list. Any
+open questions about other books remain in the passage queue.
+
 ### Reconcile book references by Russian inflection
 
 Use this for the remaining gaps after association. The first pass is read-only and

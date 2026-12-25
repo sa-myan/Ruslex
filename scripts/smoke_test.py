@@ -2048,6 +2048,26 @@ def check_reference_review(anonymous, reviewer, editor, connections) -> None:
         item = editor.get(endpoint,{"after":rid-1}).json()["item"]
         check(item["passages"] == [text] and item["printed_page"] == 4 and not item["stale"],
               "Editor sees exact OCR and printed page")
+        gaps_url = "/api/reference-review/gaps"
+        gap_url = f"{gaps_url}/{word}"
+        check(anonymous.get(gaps_url).status_code == reviewer.get(gaps_url).status_code == 403
+              and reviewer.get(gap_url).status_code == json_request(reviewer,"patch",gap_url,{}).status_code == 403,
+              "Only editors can inspect or decide book gaps")
+        gaps = editor.get(gaps_url).json()["entries"]
+        detail = editor.get(gap_url).json()
+        check(any(g["id"] == word for g in gaps) and detail["passages"][0]["original"] == row["surface"],
+              "Book gaps show a pending entry and its recorded inflection")
+        check(json_request(editor,"patch",gap_url,{"action":"approve","index":0,"override":False,
+              "snapshot":detail["snapshot"],"excerpt":"invented"}).status_code == 400,
+              "Gap approvals cannot supply a fabricated witness")
+        with transaction.atomic(using="lexicon"):
+            search_url = gap_url + "?all_books=1"
+            search = editor.get(search_url).json()
+            decision = {"action":"approve","index":0,"override":False,"snapshot":search["snapshot"]}
+            check(search["all_books"] and json_request(editor,"patch",search_url,decision).status_code == 200
+                  and all(g["id"] != word for g in editor.get(gaps_url).json()["entries"]),
+                  "Confirming a first link removes the entry from the exclusion list")
+            transaction.set_rollback(True, using="lexicon")
         page_data = editor.get(f"/api/textbook-pages/{page}").json()
         check(page_data["markdown"] == text and
               item["ocr_spellings"] == page_data["ocr_spellings"] ==

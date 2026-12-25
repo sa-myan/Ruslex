@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import GapReview from './GapReview.svelte';
   import ReviewActions from '../components/ReviewActions.svelte';
   import { errorMessage } from '../lib/errors';
   import { evidenceSegments, russianReading } from '../lib/evidence';
@@ -30,6 +31,7 @@
   };
   type Result = { item: Item | null; counts: Record<string, number> };
   let result = $state<Result | null>(null);
+  let gaps = $state(readState('reference-gaps', false));
   let queue = $state(readState('reference-queue', 'pending'));
   let after = $state(readState('reference-cursor', 0));
   let offset = $state(0);
@@ -62,7 +64,7 @@
     }
   }
   onMount(() => {
-    void load();
+    if (!gaps) void load();
     return () => controller.abort();
   });
 
@@ -95,6 +97,21 @@
   }
 </script>
 
+<div role="group" aria-label="Reference review scope" class="join mb-4">
+  {#each ['Passage queue', 'Not from a book'] as label, i}
+    <button class="btn btn-sm join-item" class:btn-primary={gaps === (i === 1)}
+      aria-pressed={gaps === (i === 1)} disabled={busy}
+      onclick={() => {
+        gaps = i === 1;
+        writeState('reference-gaps', gaps);
+        saved = '';
+        if (!gaps) void load();
+      }}>{label}</button>
+  {/each}
+</div>
+{#if gaps}
+  <GapReview />
+{:else}
 <div class="flex flex-wrap gap-3 items-center">
   <h2 class="text-2xl font-bold">Book references</h2>
   <select
@@ -237,4 +254,5 @@
   </section>
 {:else if result && !busy}
   <p class="surface p-5 mt-3">No {queue} book references remain.</p>
+{/if}
 {/if}

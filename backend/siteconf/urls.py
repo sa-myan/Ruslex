@@ -22,6 +22,8 @@ urlpatterns = [
     path("api/families/<int:family_id>/members", family_api.member),
     path("api/families/<int:family_id>/members/<int:member_id>", family_api.member),
     path("api/reference-review/next", reference_review_api.next_item),
+    path("api/reference-review/gaps", reference_review_api.gaps),
+    path("api/reference-review/gaps/<int:word_id>", reference_review_api.gap),
     path("api/reference-review/<int:review_id>/decision", reference_review_api.decide),
     path("api/family-review/next", family_api.review_next),
     path("api/family-review/<int:review_id>/decision", family_api.review_decide),
