@@ -59,28 +59,32 @@ def references():
 
 
 def inspect_image(image):
-    # Never collect image environments, commands, or unrelated labels.
-    fmt = "\t".join(
-        (
-            "{{json .Id}}",
-            "{{json .RepoTags}}",
-            "{{json .RepoDigests}}",
-            "{{json .Created}}",
-            '{{if .Config.Labels}}{{json (index .Config.Labels "'
-            + LABEL
-            + '")}}{{else}}null{{end}}',
-        )
-    )
-    (line,) = docker("image", "inspect", "--format", fmt, image)
-    image_id, tags, digests, created, role = [
-        json.loads(part) for part in line.split("\t")
-    ]
+    # Docker omits empty fields on some versions. Parse its native JSON so a
+    # missing optional field cannot abort a preview during template evaluation.
+    # Keep the raw metadata local to this call and never log it.
+    records = json.loads("\n".join(docker("image", "inspect", image)))
+    if (
+        not isinstance(records, list)
+        or len(records) != 1
+        or not isinstance(records[0], dict)
+    ):
+        raise ValueError("Expected exactly one Docker image")
+    info = records[0]
+    image_id = info.get("Id")
+    if not isinstance(image_id, str) or not FULL_ID.fullmatch(full_id(image_id)):
+        raise ValueError("Invalid Docker image ID")
+    config = info.get("Config") or {}
+    if not isinstance(config, dict):
+        raise ValueError("Invalid Docker image configuration")
+    labels = config.get("Labels") or {}
+    if not isinstance(labels, dict):
+        raise ValueError("Invalid Docker image labels")
     return (
         full_id(image_id),
-        [normalize(tag) for tag in tags or []],
-        [normalize(d) for d in digests or []],
-        created,
-        role,
+        [normalize(tag) for tag in info.get("RepoTags") or []],
+        [normalize(d) for d in info.get("RepoDigests") or []],
+        info.get("Created"),
+        labels.get(LABEL),
     )
 
 
@@ -162,6 +166,10 @@ def plan(root, retired):
     for image in sorted(legacy | {full_id(i) for i in dangling}):
         if not FULL_ID.fullmatch(image) or image in protected:
             continue
+        if image not in legacy and not any(
+            recorded(root, role, image) for role in CURRENT
+        ):
+            continue
         actual, tags, digests, created, role = inspect_image(image)
         if (
             actual != image
@@ -179,6 +187,8 @@ def plan(root, retired):
         elif (
             not tags
             and not digests
+            and tagged.get(image, set()) <= {"<none>:<none>"}
+            and isinstance(created, str)
             and role in CURRENT
             and recorded(root, role, image)
             and any(CURRENT[role] in t for t in tagged.values())

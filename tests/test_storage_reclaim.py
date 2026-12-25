@@ -155,6 +155,7 @@ class ImageTest(unittest.TestCase):
             image_id("d"): ["ruslex:local"],
             image_id("e"): ["ruslex-processing:local"],
         }
+        self.roles = {}
         self.dangling = []
         self.refs = []
         self.removed = []
@@ -183,19 +184,52 @@ class ImageTest(unittest.TestCase):
                 f"{image} {tag}" for image, tags in self.tags.items() for tag in tags
             ]
         if args[:2] == ("image", "inspect"):
+            self.assertEqual(len(args), 3)
             image = args[-1]
-            tags = self.tags.get(image, [])
-            return [
-                "\t".join(
-                    json.dumps(x)
-                    for x in (image, tags, [], "2025-01-01T00:00:00Z", "web")
-                )
-            ]
+            info = {
+                "Id": image,
+                "RepoTags": self.tags.get(image, []),
+                "RepoDigests": [],
+                "Created": "2025-01-01T00:00:00Z",
+                "Config": {},
+            }
+            if image in self.roles:
+                info["Config"]["Labels"] = {images.LABEL: self.roles[image]}
+            return json.dumps([info], indent=2).splitlines()
         if args[:3] == ("image", "rm", "--no-prune"):
             self.assertEqual(len(args), 4)
             self.removed.append(args[-1])
             return []
         raise AssertionError(args)
+
+    def test_inspect_handles_omitted_and_empty_metadata(self):
+        image = image_id("a")
+        for extra in (
+            {},
+            {"Config": None},
+            {"Config": {}},
+            {"Config": {"Labels": None}},
+            {"Config": {"Labels": {}}},
+            {"Config": {"Labels": {"other": "web"}}, "RepoTags": None},
+        ):
+            with self.subTest(extra=extra), patch.object(
+                images, "docker", return_value=[json.dumps([{"Id": image, **extra}])]
+            ):
+                self.assertEqual(
+                    images.inspect_image(image), (image, [], [], None, None)
+                )
+
+    def test_inspect_rejects_ambiguous_or_invalid_results(self):
+        for payload in (
+            [],
+            [{}],
+            [{}, {}],
+            [{"Id": image_id("a"), "Config": {"Labels": "web"}}],
+        ):
+            with self.subTest(payload=payload), patch.object(
+                images, "docker", return_value=[json.dumps(payload)]
+            ), self.assertRaises(ValueError):
+                images.inspect_image(image_id("a"))
 
     def test_ignore_already_removed_ids_and_unrelated_tags(self):
         self.assertEqual(images.plan(self.root, ["f" * 12, "c" * 12]), [])
@@ -234,6 +268,10 @@ class ImageTest(unittest.TestCase):
         directory.mkdir(parents=True)
         for c in "123":
             (directory / ("web-" + c * 64)).touch()
+        # Unlabeled historical checks can be explicitly retired, but a build
+        # marker alone cannot authorize automatic deletion.
+        self.assertEqual(images.plan(self.root, []), [])
+        self.roles.update({image: "web" for image in self.dangling})
         rows = images.plan(self.root, [])
         self.assertEqual(len(rows), 2)
         self.assertNotIn(image_id("4"), [r["id"] for r in rows])
