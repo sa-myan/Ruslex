@@ -148,7 +148,7 @@ def _path(work, item):
     return work / f"{item['key']}-{repair.fingerprint(item)}.json"
 
 
-def _saved(work, item):
+def _saved(work, item, policy=staged_references.ReviewPolicy(), *, details=None):
     path = _path(work, item)
     if not path.is_file():
         return None
@@ -164,6 +164,23 @@ def _saved(work, item):
             # Keep the old checkpoint. An ambiguous legacy verdict needs an editor.
             row = book_refs.check_row(item, {"decision":"uncertain","confidence":"low",
                 "reason":"Saved witness does not identify a current sense"},record["model"])
+        else:
+            sid = record["result"].get("sense_id")
+            sense = next(s for s in item["meanings"]
+                         if s["meaning"].strip() and (sid is None or s["id"] == sid))
+            hold = policy.hold_reason(row, record)
+            if details is not None:
+                details.update(pos=row[6], sense_id=sense["id"], meaning=sense["meaning"],
+                               description=sense["description"], reviewed_place=row[0] in policy.places)
+                if hold:
+                    details.update(hold=hold, witness=row[10], reason=row[11])
+            if hold:
+                # Preserve the original file. An uncertain check keeps the card
+                # editable and prevents a later run from publishing it silently.
+                row = book_refs.check_row(item, {
+                    "decision": "uncertain", "confidence": "low",
+                    "reason": f"{hold}. Original explanation: {row[11]}"[:1000],
+                }, record["model"])
     return row
 
 
@@ -240,6 +257,7 @@ def run(source, work, *, model, workers=1, max_items=None, provider=opencode,
             raise ValueError("Review settings changed; use a new review name")
         atomic_json(manifest, settings)
         with read_database(source) as db:
+            policy = staged_references.ReviewPolicy.current(db, staged)
             groups, blocked, _ = candidates(db, teaching=teaching, fresh=fresh, staged=staged, scope=scope, entry_ids=entry_ids)
         done = 0
         resolved = 0
@@ -256,14 +274,19 @@ def run(source, work, *, model, workers=1, max_items=None, provider=opencode,
             if (fresh or staged) and actual != model:
                 raise RuntimeError("Reference review received a result from a different model")
             atomic_json(_path(work,item), {"fingerprint":repair.fingerprint(item),
-                       "result":value,"model":actual,**({"sense_review":1} if staged else {})})
+                       "result":value,"model":actual,**({"sense_review":2} if staged else {})})
 
         def batch(items):
-            payload = {"page":items[0]["page"],
-                       "entries":[{k:v for k,v in item.items() if k!="page"} for item in items]}
+            # Attach current labels only to the prompt. Existing source
+            # fingerprints remain valid and the policy is rechecked at apply.
+            entries = [{k:v for k,v in item.items() if k!="page"} for item in items]
+            if staged:
+                for entry in entries:
+                    entry["reviewed_place"] = entry["word"]["id"] in policy.places
+            payload = {"page":items[0]["page"], "entries":entries}
             guidance = TEACHING_PROMPT if teaching else staged_references.PROMPT if staged else ""
             schema = PROMPT.replace('"decision":"present|rejected|uncertain"',
-                '"sense_id":123,"decision":"present|rejected|uncertain"') if staged else PROMPT
+                '"sense_id":123,"usage":"lexical|place|person|organization|title|component|unclear","decision":"present|rejected|uncertain"') if staged else PROMPT
             prompt = guidance + schema + json.dumps(payload, ensure_ascii=False)
             for attempt in range(2):
                 try:
@@ -291,7 +314,7 @@ def run(source, work, *, model, workers=1, max_items=None, provider=opencode,
         # ambiguous word should not rescan thousands of unrelated files.
         pending = {}
         for pair, items in groups.items():
-            saved = [_saved(work, i) for i in items]
+            saved = [_saved(work, i, policy) for i in items]
             if any(r and r[4] == "present" for r in saved):
                 resolved += 1
             else:
@@ -310,7 +333,7 @@ def run(source, work, *, model, workers=1, max_items=None, provider=opencode,
             print(f"[AI book-reference-review] checking {len(tasks)} missing pairs in {len(batches)} batches; {resolved} already confirmed in checkpoints", flush=True)
             checkpointed_batches(batches, workers=workers, run=batch)
             for pair, item in zip(pairs, tasks):
-                row = _saved(work, item)
+                row = _saved(work, item, policy)
                 if not row:
                     raise RuntimeError("Missing reference checkpoint after review")
                 if row[4] == "present":
@@ -319,45 +342,57 @@ def run(source, work, *, model, workers=1, max_items=None, provider=opencode,
                 elif not pending[pair]:
                     del pending[pair]
             done += len(tasks)
-        return {**_report(groups, blocked, work, report_proofs=fresh or staged), "new_checks":done, "live_mutation":"none"}
+        return {**_report(groups, blocked, work, policy, report_proofs=fresh or staged), "new_checks":done, "live_mutation":"none"}
 
 
-def _report(groups, blocked, work, *, report_proofs=False):
+def _report(groups, blocked, work, policy, *, report_proofs=False, collect=None):
     counts = Counter()
     proofs = []
+    withheld = []
     for (_, book_id), items in groups.items():
-        saved = [_saved(work,i) for i in items]
-        if any(r and r[4]=="present" for r in saved):
+        states = set()
+        for item in items:
+            details = {}
+            row = _saved(work, item, policy, details=details)
+            if not row:
+                states.add(None)
+                continue
+            if collect is not None:
+                collect.append((item, row))
+            states.add(row[4])
+            counts["checks_"+row[4]] += 1
+            if report_proofs and (row[4] == "present" or "hold" in details):
+                target = withheld if "hold" in details else proofs
+                target.append({
+                    "entry_id": row[0], "lemma": item["word"]["lemma"],
+                    "book_id": book_id, "page_id": row[1], "witness": row[10],
+                    "reason": row[11], "model": row[12], **details,
+                })
+        if "present" in states:
             counts["confirmed_pairs"] += 1
-        elif any(r is None for r in saved):
+        elif None in states:
             counts["remaining_pairs"] += 1
         else:
             counts["reviewed_without_confirmation"] += 1
-        for row in saved:
-            if row:
-                counts["checks_"+row[4]] += 1
-        if report_proofs:
-            for item, row in zip(items, saved):
-                if row and row[4] == "present":
-                    proofs.append({
-                        "entry_id": row[0], "lemma": item["word"]["lemma"],
-                        "book_id": book_id, "page_id": row[1], "witness": row[10],
-                        "reason": row[11], "model": row[12],
-                    })
+    missing = policy.holds - {(p["entry_id"], p["page_id"]) for p in withheld}
+    if missing:
+        raise ValueError(f"No current staged positive for requested hold(s): {sorted(missing)}")
     for name in ("confirmed_pairs","remaining_pairs","reviewed_without_confirmation",
                  "checks_present","checks_rejected","checks_uncertain"):
         counts.setdefault(name, 0)
     return {"eligible_missing_pairs":len(groups), "pairs_with_only_blocked_or_already_reviewed_candidates":blocked,
             **dict(counts), "live_mutation":"none",
+            **({"withheld_proposals": withheld} if withheld else {}),
             **({"positive_proposals": proofs} if report_proofs else {})}
 
 
-def plan(source, work, *, explain=False, teaching=False, fresh=False, staged=False, scope=None, entry_ids=()):
+def plan(source, work, *, holds=(), explain=False, teaching=False, fresh=False, staged=False, scope=None, entry_ids=()):
     if explain or entry_ids:
         return explain_plan(source, work, teaching=teaching, fresh=fresh, staged=staged, scope=scope, entry_ids=entry_ids)
     with read_database(source) as db:
+        policy = staged_references.ReviewPolicy.current(db, staged, holds)
         groups, blocked, _ = candidates(db, teaching=teaching, fresh=fresh, staged=staged, scope=scope)
-    return _report(groups, blocked, work, report_proofs=fresh or staged)
+    return _report(groups, blocked, work, policy, report_proofs=fresh or staged)
 
 
 def explain_plan(source, work, *, teaching=False, fresh=False, staged=False, scope=None, entry_ids=()):
@@ -388,6 +423,7 @@ def explain_plan(source, work, *, teaching=False, fresh=False, staged=False, sco
             })
 
     with read_database(source) as db:
+        policy = staged_references.ReviewPolicy.current(db, staged)
         groups, blocked, _ = candidates(
             db, record=record, teaching=teaching, fresh=fresh, staged=staged, scope=scope,
             entry_ids=entry_ids if teaching or fresh or staged else (),
@@ -418,7 +454,7 @@ def explain_plan(source, work, *, teaching=False, fresh=False, staged=False, sco
             continue
         by_candidate = {(p["page_id"], p["surface"]): p for p in entries[wid]}
         for item in items:
-            row = _saved(work, item)
+            row = _saved(work, item, policy)
             if row:
                 by_candidate[row[1], row[2]]["saved_proposal"] = {
                     "decision": row[4], "witness": row[10], "reason": row[11],
@@ -428,7 +464,7 @@ def explain_plan(source, work, *, teaching=False, fresh=False, staged=False, sco
         for outcome in statuses
     )
     return {
-        **_report(groups, blocked, work, report_proofs=fresh or staged),
+        **_report(groups, blocked, work, policy, report_proofs=fresh or staged),
         "unconfirmed_pairs_by_reason": dict(sorted(pair_counts.items())),
         "reason_counts_can_overlap": True,
         "entries": [
@@ -439,7 +475,7 @@ def explain_plan(source, work, *, teaching=False, fresh=False, staged=False, sco
     }
 
 
-def apply(source, work, backups, *, confirmed, teaching=False, fresh=False, staged=False, scope=None):
+def apply(source, work, backups, *, confirmed, holds=(), teaching=False, fresh=False, staged=False, scope=None):
     if not confirmed:
         raise ValueError("Explicit --confirm required")
     with quality.lock(work):
@@ -455,44 +491,51 @@ def apply(source, work, backups, *, confirmed, teaching=False, fresh=False, stag
         entry_ids = settings.get("entry_ids", ()) if teaching or fresh or staged else ()
         with read_database(source) as db:
             groups, blocked, _ = candidates(db, teaching=teaching, fresh=fresh, staged=staged, scope=scope, entry_ids=entry_ids)
-        preview = _report(groups, blocked, work, report_proofs=fresh or staged)
+            policy = staged_references.ReviewPolicy.current(db, staged, holds)
+        preview = _report(groups, blocked, work, policy, report_proofs=fresh or staged)
         if not any(v for k,v in preview.items() if k.startswith("checks_")):
             return {**preview, "applied":{}, "backup":None}
         backup = _backup(source, backups, "book-reference-review")
         changes = Counter()
         with write_database(source) as db:
             db.execute("BEGIN IMMEDIATE")
-            groups, _, _ = candidates(db, teaching=teaching, fresh=fresh, staged=staged, scope=scope, entry_ids=entry_ids)
-            for items in groups.values():
-                for item in items:
-                    row = _saved(work,item)
-                    if not row:
-                        continue
-                    changed = db.execute(
-                        "INSERT OR IGNORE INTO lexeme_book_checks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", row,
-                    ).rowcount
-                    changes[row[4]] += changed
-                    if staged and changed:
-                        if row[12] != settings["model"]:
-                            raise ValueError("Staged membership model changed")
-                        staged_references.apply_check(db, item, row)
-                    if teaching and row[4] == "present" and changed:
-                        # The accepted witness replaces the block on membership.
-                        # Keep the historical example decision and its reason.
-                        blockers = teaching_blockers(item["prior"])
-                        softened = db.executemany("""
-                            UPDATE lexeme_book_prior SET blocks=0
-                            WHERE lexeme_id=? AND page_id=? AND surface=? AND fingerprint=?
-                              AND decision=? AND reason=? AND model=? AND blocks=1
-                        """, [(*row[:3], *prior[:-1]) for prior in blockers]).rowcount
-                        if not blockers or softened != len(blockers):
-                            raise RuntimeError("Teaching-material decision changed during apply")
-                        accepted = db.execute("""
-                            SELECT 1 FROM lexeme_book_occurrences
-                            WHERE lexeme_id=? AND page_id=? AND surface=?
-                        """, row[:3]).fetchone()
-                        if not accepted:
-                            raise RuntimeError("Teaching witness failed publication safeguards")
-                        changes["teaching_blocks_resolved"] += softened
+            groups, blocked, _ = candidates(db, teaching=teaching, fresh=fresh, staged=staged, scope=scope, entry_ids=entry_ids)
+            policy = staged_references.ReviewPolicy.current(db, staged, holds)
+            # Verify requested holds again under the lock and apply exactly the
+            # rows used to compute the final report.
+            checks = []
+            preview = _report(groups, blocked, work, policy, report_proofs=fresh or staged, collect=checks)
+            if staged and scope is None:
+                from .morphology_references import exclusion_report
+                preview["filter_before_apply"] = exclusion_report(db)
+            for item, row in checks:
+                changed = db.execute(
+                    "INSERT OR IGNORE INTO lexeme_book_checks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", row,
+                ).rowcount
+                changes[row[4]] += changed
+                if staged and changed:
+                    if row[12] != settings["model"]:
+                        raise ValueError("Staged membership model changed")
+                    staged_references.apply_check(db, item, row)
+                if teaching and row[4] == "present" and changed:
+                    # The accepted witness replaces the block on membership.
+                    # Keep the historical example decision and its reason.
+                    blockers = teaching_blockers(item["prior"])
+                    softened = db.executemany("""
+                        UPDATE lexeme_book_prior SET blocks=0
+                        WHERE lexeme_id=? AND page_id=? AND surface=? AND fingerprint=?
+                          AND decision=? AND reason=? AND model=? AND blocks=1
+                    """, [(*row[:3], *prior[:-1]) for prior in blockers]).rowcount
+                    if not blockers or softened != len(blockers):
+                        raise RuntimeError("Teaching-material decision changed during apply")
+                    accepted = db.execute("""
+                        SELECT 1 FROM lexeme_book_occurrences
+                        WHERE lexeme_id=? AND page_id=? AND surface=?
+                    """, row[:3]).fetchone()
+                    if not accepted:
+                        raise RuntimeError("Teaching witness failed publication safeguards")
+                    changes["teaching_blocks_resolved"] += softened
+            if staged and scope is None:
+                preview["filter_after_apply"] = exclusion_report(db)
             _check(db)
         return {**preview, "applied":dict(changes),"backup":str(backup),"live_mutation":"backup_guarded_additive"}

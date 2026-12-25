@@ -986,6 +986,116 @@ class MorphologyTests(unittest.TestCase):
         path.write_text(json.dumps(record))
         self.assertEqual(membership._saved(self.root, item)[4], "present")
 
+    def test_staged_legacy_person_and_explicit_hold_keep_checkpoints_and_editor_access(self):
+        import json
+        from processing import book_membership as membership, staged_references
+
+        with write_database(self.live) as db:
+            self.add_entry(db, 10, "владимир", "NOUN", "Vladimir (city)", "Владимир пишет о себе.")
+            db.execute("INSERT INTO lexeme_names VALUES(10,'владимир','NOUN','word','geography','fixture','test')")
+            db.execute("INSERT INTO pages VALUES(11,2,11,11,'Владимир — старый город.','test')")
+        self.scan(confirmed=True)
+        work = self.root / "review" / "staged-reference-review"
+        work.mkdir(parents=True)
+        model = "openai/test-astra"
+        settings = dict(model=model, version=1, review_staged=True, entry_ids=[], scope=None)
+        (work / "manifest.json").write_text(json.dumps(settings))
+        with read_database(self.live) as db:
+            groups = staged_references.groups(db)[0]
+        for key, reason in [((10, 1), "Personal name Vladimir. He is a person."),
+                            ((10, 2), "The city is explicitly identified."),
+                            ((1, 1), "Money."), ((3, 2), "Book.")]:
+            item = groups[key][0]
+            result = dict(decision="present", confidence="high", reason=reason,
+                          sense_id=item["meanings"][0]["id"], excerpt=item["page"])
+            record = dict(fingerprint=repair.fingerprint(item), result=result,
+                          model=model, sense_review=1)
+            membership._path(work, item).write_text(json.dumps(record))
+        original = {p: p.read_bytes() for p in work.glob("[0-9]*.json")}
+        holds = {(1, 1)}
+        plan = membership.plan(self.live, work, staged=True, holds=holds)
+        self.assertEqual(plan["checks_present"], 2)
+        self.assertEqual(plan["checks_uncertain"], 2)
+        self.assertEqual({(p["entry_id"], p["page_id"]) for p in plan["withheld_proposals"]},
+                         {(1, 1), (10, 10)})
+        place = next(p for p in plan["positive_proposals"] if p["entry_id"] == 10)
+        self.assertEqual((place["meaning"], place["pos"], place["reviewed_place"]),
+                         ("Vladimir (city)", "NOUN", True))
+        import contextlib
+        import io
+        from processing import cli
+
+        args = self.live, work, self.root / "backups"
+
+        def command(action, *options):
+            output = io.StringIO()
+            with patch.multiple(cli, WORK_ROOT=self.root, LIVE_DB=self.live, BACKUP_ROOT=args[2]), \
+                    contextlib.redirect_stdout(output):
+                cli.main(["book-reference-review", action, "review", "--review-staged",
+                          "--compact", "--hold", "10:10", *options])
+            return json.loads(output.getvalue())
+
+        for invalid in ("1:999", "1", "1:x", "0:2"):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                command("apply", "--hold", invalid, "--confirm")
+            self.assertEqual(error.exception.code, 1)
+        self.assertFalse(list(args[2].glob("*book-reference-review*")))
+        compact = command("plan", "--hold", "1:1")
+        self.assertNotIn("positive_proposals", compact)
+        self.assertEqual(len(compact["withheld_proposals"]), 2)
+        self.assertNotIn("witness", compact["withheld_proposals"][0])
+        report = command("apply", "--hold", "1:1", "--confirm")
+        self.assertEqual(report["applied"], {"present": 2, "uncertain": 2})
+        self.assertEqual(report["filter_before_apply"]["visible_after_excluding_all_books"]
+                         - report["filter_after_apply"]["visible_after_excluding_all_books"], 2)
+        self.assertEqual(membership.apply(*args, confirmed=True, staged=True)["applied"], {})
+        self.assertEqual(original, {p: p.read_bytes() for p in original})
+        with read_database(self.live) as db:
+            self.assertEqual([r[0] for r in db.execute(
+                "SELECT page_id FROM lexeme_book_occurrences WHERE lexeme_id=10")], [11])
+            self.assertEqual(queue.counts(db), {"pending": 2})
+            cursor = 0
+            for _ in range(2):
+                card = queue.next_item(db, "pending", cursor)
+                self.assertFalse(card["stale"])
+                cursor = card["cursor"]
+
+    def test_new_import_requires_independent_usage_and_place_identity(self):
+        import json
+        from processing import book_membership as membership
+
+        with write_database(self.live) as db:
+            self.add_entry(db, 10, "владимир", "NOUN", "Vladimir (city)", "Владимир пишет о себе.")
+            db.execute("INSERT INTO lexeme_names VALUES(10,'владимир','NOUN','word','geography','fixture','test')")
+            db.execute("INSERT INTO pages VALUES(11,2,11,11,'Владимир — старый город.','test')")
+        self.scan(confirmed=True)
+        def provider(prompt, *args):
+            data = json.loads(prompt.split("INPUT:\n", 1)[1])
+            entry = data["entries"][0]
+            self.assertTrue(entry["reviewed_place"])
+            usage = "place" if "город" in data["page"] else "person"
+            return {"results": [dict(key=entry["key"], usage=usage, decision="present",
+                                     confidence="high", reason="Vladimir.",
+                                     sense_id=entry["meanings"][0]["id"], excerpt=data["page"])]}
+
+        work = self.root / "new"
+        scope = {(10, 1), (10, 2)}
+        opts = dict(staged=True, scope=scope, model="openai/test-astra", provider=provider)
+        report = membership.run(self.live, work, **opts)
+        self.assertEqual(report["checks_present"], 1)
+        self.assertEqual(report["withheld_proposals"][0]["page_id"], 10)
+        self.assertEqual(membership.run(self.live, work, **opts)["new_checks"], 0)
+        path = next(work.glob("10-10-*.json"))
+        record = json.loads(path.read_text())
+        for usage in ("component", "title", "organization", "lexical", None):
+            record["result"]["usage"] = usage
+            path.write_text(json.dumps(record))
+            plan = membership.plan(self.live, work, staged=True, scope=scope)
+            self.assertEqual(plan["checks_uncertain"], 1)
+        report = membership.apply(self.live, work, self.root / "backups",
+                                  confirmed=True, staged=True, scope=scope)
+        self.assertEqual(report["applied"], {"present": 1, "uncertain": 1})
+
     def test_duplicate_expressions_need_an_editor_and_third_page_is_reachable(self):
         from processing import staged_references
 
@@ -1024,6 +1134,7 @@ class MorphologyTests(unittest.TestCase):
                     dict(
                         key=entry["key"],
                         sense_id=entry["meanings"][0]["id"],
+                        usage="lexical",
                         decision="present",
                         reason="Genitive plural.",
                         excerpt=data["page"],
@@ -1086,6 +1197,7 @@ class MorphologyTests(unittest.TestCase):
                     dict(
                         key=entry["key"],
                         sense_id=entry["meanings"][0]["id"],
+                        usage="lexical",
                         decision="present",
                         reason="Money is missing.",
                         excerpt=data["page"],

@@ -814,6 +814,32 @@ A definite rejection retires the corresponding candidate. Uncertainty
 remains in **Review inbox → Book references**. For automatic review scoped
 to future imports, see [Book automation](BOOK_AUTOMATION.md).
 
+For staged positives the full plan shows the selected sense, part of speech,
+and whether the entry already has a reviewed place label. New staged and
+import reviews classify the quoted use separately. A person, title,
+organization, unexplained component or conflict with a place label stays
+in editor review. Older checkpoints keep their original fingerprints.
+Explicit personal-name explanations trigger review even for older results.
+
+To withhold an additional positive, repeat `--hold ENTRY_ID:PAGE_ID` using
+the internal page ID from the plan. For example, if entry 42 on page ID 80
+needs an editor, use the **same flags on both commands**.
+
+```sh
+./process.sh book-reference-review plan staged_refs_v1 --review-staged --hold 42:80
+./process.sh book-reference-review apply staged_refs_v1 --review-staged --hold 42:80 --confirm
+```
+
+A plan saves no settings. A misspelled or stale hold stops the apply.
+Holds count as uncertain. Applying preserves the original checkpoint and
+keeps the passage in Book references while that entry and book remain
+unconfirmed. Other books for the same entry can still be confirmed.
+An alternative page that was skipped after the original positive can now
+appear in `remaining_pairs`. Applying saved decisions needs no new AI call.
+The staged apply report compares the visible count after excluding every
+book before and after the transaction. Additional links for an entry already
+in another book do not reduce that count.
+
 ## Review how names are used
 
 After deploying core version 9, use the workspace containing your existing

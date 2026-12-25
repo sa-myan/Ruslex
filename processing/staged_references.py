@@ -1,6 +1,7 @@
 """Bounded second opinion on unresolved, current textbook passages."""
 
 from collections import Counter
+from dataclasses import dataclass
 import json
 import re
 
@@ -17,11 +18,64 @@ syntax immediately outside the excerpt. For example, в настоящее вр�
 means currently and does not illustrate the grammatical present tense.
 A proper name or title never establishes a common meaning by itself.
 For a geographical sense require an actual place, never a person or brand.
+For every present result classify the quoted use in usage. Choose lexical
+for a word or an expression that illustrates its own active meaning, place
+for an actual geographical referent (including a named street or facility),
+person, organization, title, component or unclear otherwise. Only lexical
+and place can be present. A reviewed_place must denote a place. A name
+referring to a man is never evidence for a city of the same name.
+A token inside a larger construction must illustrate the selected meaning
+and POS of the token itself. A conjunction such as потому что alone does
+not establish an independent adverb meaning "therefore". When a sense
+explicitly covers a construction, verify that exact construction.
 A paired glossary may establish a verb if the translation identifies its
 sense. A previous example-quality objection does not decide membership.
 Never reverse an identity objection. Reject only a definite mismatch across
 all occurrences on the page. Otherwise abstain if no clear positive witness.
 """
+
+
+# Older checkpoints only give a prose explanation. A conflict can stop
+# publication, but the absence of a conflict never proves a match.
+PERSON_DESCRIPTION = re.compile(
+    r"\b(?:personal name|given name|person['’]s name|first name|patronymic|surname)\b", re.I
+)
+
+
+@dataclass(frozen=True)
+class ReviewPolicy:
+    places: frozenset = frozenset()
+    holds: frozenset = frozenset()
+
+    @classmethod
+    def current(cls, db, staged, holds=()):
+        if not staged:
+            if holds:
+                raise ValueError("Holds require staged reference review")
+            return cls()
+        names = book_refs.name_kinds(db)
+        return cls(frozenset(i for i, kind in names.items() if kind == "geography"),
+                   frozenset(holds))
+
+    def hold_reason(self, row, record):
+        value = record["result"]
+        if PERSON_DESCRIPTION.search(value["reason"]):
+            return "Explanation mentions a personal name or person"
+        if row[0] in self.places and re.search(
+            r"\b(?:is|denotes|refers to) (?:a |the )?(?:person|man|woman)\b", value["reason"], re.I
+        ):
+            return "Explanation identifies a person for a geographical entry"
+        if record.get("sense_review") not in (None, 1):
+            usage = value.get("usage")
+            if usage not in ("lexical", "place"):
+                return "No independent lexical or geographical use established"
+            if row[0] in self.places and usage != "place":
+                return "Reviewed geographical entry needs a place witness"
+            if usage == "place" and row[0] not in self.places:
+                return "Place witness needs a reviewed geographical identity"
+        if row[:2] in self.holds:
+            return "Passage explicitly held for editor review"
+        return ""
 
 
 def groups(db, *, entry_ids=(), record=None, scope=None):

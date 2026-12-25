@@ -213,6 +213,8 @@ def main(argv=None):
     ref_review.add_argument("--max-items", type=int)
     ref_review.add_argument("--confirm", action="store_true")
     ref_review.add_argument("--compact", action="store_true", help="Show counts without quotations")
+    ref_review.add_argument("--hold", metavar="ENTRY_ID:PAGE_ID", action="append", default=[],
+                            help="Keep a staged positive in editor review during plan/status/apply (repeatable)")
     ref_review.add_argument("--explain", action="store_true", help="Report why candidates were excluded (plan/status)")
     ref_review.add_argument("--entry-id", type=int, action="append", default=[],
                             help="Show decisions for one ID or limit a teaching-material, fresh OCR or staged run (repeatable)")
@@ -845,6 +847,14 @@ def main(argv=None):
             from . import book_membership
             workspace = workspace_dir(args.name)
             work = workspace / "book-membership"
+            holds = set()
+            for raw in args.hold:
+                if not args.review_staged or args.action == "run" or args.entry_id or args.explain:
+                    raise ValueError("--hold requires --review-staged plan/status/apply without --entry-id or --explain")
+                entry, _, page = raw.partition(":")
+                if not entry.isdecimal() or not page.isdecimal() or min(int(entry), int(page)) <= 0:
+                    raise ValueError("Use --hold ENTRY_ID:PAGE_ID with positive IDs")
+                holds.add((int(entry), int(page)))
             staged = args.review_staged or args.review_import
             scope = None
             if args.review_import:
@@ -873,18 +883,23 @@ def main(argv=None):
                 )
             elif args.action in ("plan", "status"):
                 result = book_membership.plan(
-                    LIVE_DB, work, explain=args.explain, entry_ids=args.entry_id,
+                    LIVE_DB, work, holds=holds, explain=args.explain, entry_ids=args.entry_id,
                     teaching=args.review_teaching_material, fresh=args.review_new_ocr, staged=staged, scope=scope,
                 )
             else:
                 result = book_membership.apply(
-                    LIVE_DB, work, BACKUP_ROOT, confirmed=args.confirm,
+                    LIVE_DB, work, BACKUP_ROOT, holds=holds, confirmed=args.confirm,
                     teaching=args.review_teaching_material, fresh=args.review_new_ocr, staged=staged, scope=scope,
                 )
                 if args.review_import and not result["remaining_pairs"]:
                     atomic_json(work / "completed.json", {"completed": True, "book": book})
             if args.review_import or args.compact:
                 result.pop("positive_proposals", None)
+                if "withheld_proposals" in result:
+                    result["withheld_proposals"] = [
+                        {k: p[k] for k in ("entry_id", "lemma", "page_id", "hold")}
+                        for p in result["withheld_proposals"]
+                    ]
         elif args.command == "source-media":
             from .source_media import attach
 
