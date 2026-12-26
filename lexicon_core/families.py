@@ -273,6 +273,29 @@ def validate_proposal(source, proposal):
     return proposal
 
 
+def prefix_key(prefix):
+    """Treat a trailing hyphen as presentation, preserving spelling variants."""
+    return unicodedata.normalize("NFC", prefix.strip().casefold()).rstrip("-‐‑").strip()
+
+
+def _check_automatic_branch(db, fid, proposal):
+    prefix = prefix_key(proposal["prefix"])
+    if not prefix:
+        return
+    branch = proposal["branch"].strip()
+    if not branch:
+        raise ValueError("A prefix was suggested without a family branch")
+    existing = db.execute(
+        """
+        SELECT m.prefix FROM family_members m JOIN lexemes l ON l.id=m.lexeme_id
+        WHERE m.family_id=? AND m.branch=? AND l.human_status!='hidden'
+    """,
+        (fid, branch),
+    )
+    if any(prefix_key(p) not in ("", prefix) for (p,) in existing):
+        raise ValueError("Check the different prefixes proposed for this branch")
+
+
 def apply_proposal(db, source, proposal, model, *, reviewed=False, origin="ai"):
     validate_proposal(source, proposal)
     current = revision(db, source["word"]["id"])
@@ -290,6 +313,8 @@ def apply_proposal(db, source, proposal, model, *, reviewed=False, origin="ai"):
         "SELECT * FROM word_families WHERE family_key=?",
         (key(proposal["family_key"]),),
     )
+    if not reviewed:
+        _check_automatic_branch(db, existing[0]["id"] if existing else None, proposal)
     if existing:
         fid = existing[0]["id"]
         # Family definitions supplied to the model must still be current.

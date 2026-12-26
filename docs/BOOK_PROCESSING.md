@@ -861,6 +861,45 @@ Historical issues stay available for inspection. Dictionary finish reports
 structural findings without scheduling extra model calls. The separate baseline
 also checks the reference dump.
 
+### Compare two baselines
+
+Use the timestamped filename from the earlier run. For example, the first
+M1 baseline can be compared on the same host with
+
+```bash
+./process.sh dictionary-baseline --compare-to 20261226T125033909474Z.json
+```
+
+The command makes a fresh offline scan, reads the earlier report and saves
+a new one. The original and all processing checkpoints remain untouched.
+The `comparison` section shows changed fingerprints, any missing comparisons,
+and counts of entries entering or leaving the filter. `changed_gaps` counts
+entries that stayed in the filter but changed category or other recorded
+details. The private report lists the IDs. These checks cover the fields
+listed above. They cannot establish that every translation is correct.
+
+The terminal `focus` section shows up to 20 aspect pairs and 20 family flags,
+50 repeated gloss groups per reason and 30 entry labels per held reason.
+The private report keeps the complete findings.
+
+- Aspect arrows point from the verb declaring its partner to that partner.
+  A one-sided declaration does not qualify a new pair for automatic approval.
+- Branch examples show the entry and prefix for each spelling. Trailing hyphens
+  and case alone do not indicate conflicting prefixes. A new automatic proposal
+  with a prefix but no branch, or a conflicting prefix in the same branch, goes
+  to family review with the original suggestion. Editors can accept valid cases.
+- Repeated gloss groups contain active senses of one entry. `identical_content`
+  means all share the same gloss, description, tags, active patterns and paired
+  examples. `partial_repeat` identifies matching subsets. Other groups differ
+  in wording, tags or usage. The private `sense_comparison` lists every differing
+  field, matching subsets and sense IDs used by relationships. Inspect any
+  existing review history, pronunciations and relationships before merging.
+- During new word and expression enrichment, identical teaching records in
+  one proposal are inserted once. Tags, patterns and examples can be reordered.
+  Relationship suggestions follow the retained sense. A shared translation alone
+  leaves distinct records intact. `exact_sense_repeats_skipped` in the enrichment
+  statistics counts the extra copies avoided. Existing live senses are unchanged.
+
 ### Check the whole dictionary after an upgrade
 
 Run this on the server with the current web and processing images. It includes

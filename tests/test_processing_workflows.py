@@ -345,6 +345,18 @@ class ProcessingTest(unittest.TestCase):
         with write_database(self.live) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM books").fetchone()[0], 0)
 
+    def test_same_gloss_preserves_distinct_teaching_material(self):
+        from processing.sense_content import distinct
+
+        first = dict(meaning="write", description="compose", tags={"semantic": ["work", "art"]},
+                     patterns=["писать кому"], examples=[dict(russian="Я пишу.", english="I write.")])
+        copy = dict(first, tags={"semantic": ["art", "work"]})
+        variants = [dict(first, description="write down"), dict(first, tags={}),
+                    dict(first, patterns=["писать что"]), dict(first, examples=[])]
+        kept, owners = distinct([first, copy, *variants])
+        self.assertEqual(kept, [first, *variants])
+        self.assertEqual(owners, {0:0, 1:0, 2:1, 3:2, 4:3, 5:4})
+
     def test_one_workspace_enriches_new_words_before_single_promotion(self):
         fresh = self.root / "single_pass"
         page = self.root / "one-page.md"
@@ -375,6 +387,12 @@ class ProcessingTest(unittest.TestCase):
                 }],
             }],
         }]}
+        # The saved proposal repeats one teaching record. Its relationship
+        # still belongs to the first retained meaning after duplicate removal.
+        word = validated["entries"][0]
+        word["senses"] *= 2
+        word["relations"] = [dict(type="related", target_pos="NOUN", target_lemma="дом",
+                                  source_sense_index=1)]
         with patch("processing.workflow.opencode", return_value=validated) as model:
             stage = advance_book(self.live, fresh, book="Single Pass",
                                  model="provider/test", expressions=False)
@@ -385,6 +403,10 @@ class ProcessingTest(unittest.TestCase):
             self.assertEqual(db.execute(
                 "SELECT meaning FROM senses WHERE lexeme_id=2"
             ).fetchone()[0], "mother")
+        report = json.loads((fresh / "enrichment_review.json").read_text())
+        self.assertEqual(report["statistics"]["exact_sense_repeats_skipped"], 1)
+        self.assertEqual(report["unapplied_relationships"][0]["source_sense_index"], 0)
+        self.assertEqual(len(word["senses"]), 2)
         finalized = finalize_book(self.live, fresh, self.root / "backups",
                                   confirmed=True)
         self.assertTrue(finalized["promoted"])

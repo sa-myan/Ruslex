@@ -169,7 +169,8 @@ def main(argv=None):
     adverbs.add_argument("--confirm", action="store_true")
     refs = commands.add_parser("book-references", help="Recover book provenance from promoted workspaces, without AI")
     refs.add_argument("--confirm", action="store_true")
-    commands.add_parser("dictionary-baseline", help="Save a private offline dictionary and relationship report")
+    baseline = commands.add_parser("dictionary-baseline", help="Save a private offline dictionary and relationship report")
+    baseline.add_argument("--compare-to", metavar="TIMESTAMP.json", help="Compare a saved baseline and list short finding labels")
     gaps = commands.add_parser("book-gaps", help="Audit visible entries without a confirmed book, offline")
     gaps.add_argument("--before", metavar="BACKUP.db", help="Compare a previous processing backup by filename")
     gaps.add_argument("--meanings", metavar="WORKSPACE", help="Check saved context-meaning decisions")
@@ -850,7 +851,8 @@ def main(argv=None):
         elif args.command == "dictionary-baseline":
             from . import dictionary_baseline
             result = dictionary_baseline.run(
-                LIVE_DB, REFERENCE_DB, WORK_ROOT / "audits" / "dictionary-baseline"
+                LIVE_DB, REFERENCE_DB, WORK_ROOT / "audits" / "dictionary-baseline",
+                compare_to=args.compare_to,
             )
         elif args.command == "book-gaps":
             from .book_gaps import audit

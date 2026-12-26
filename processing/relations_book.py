@@ -164,8 +164,8 @@ def _validate(payload, batch, known) -> list[dict]:
     return result
 
 
-def _source_pairs(reference: Path) -> set[tuple[str, str]]:
-    """Only reciprocal OpenRussian verb partner declarations count as evidence."""
+def partner_declarations(reference: Path) -> set[tuple[str, str]]:
+    """Read directed partner declarations, including one-sided evidence."""
     if not reference.is_file():
         return set()
     with connect_reference(reference) as db:
@@ -184,7 +184,13 @@ def _source_pairs(reference: Path) -> set[tuple[str, str]]:
                 target = plain_spelling(raw.strip()).casefold()
                 if target:
                     links.add((start, target))
-        return {tuple(sorted((a, b))) for a, b in links if (b, a) in links}
+        return links
+
+
+def _source_pairs(reference: Path) -> set[tuple[str, str]]:
+    """Only reciprocal OpenRussian declarations qualify for automatic use."""
+    links = partner_declarations(reference)
+    return {tuple(sorted((a, b))) for a, b in links if (b, a) in links}
 
 
 def _key(row: dict) -> tuple:

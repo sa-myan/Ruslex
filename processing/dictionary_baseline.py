@@ -1,5 +1,7 @@
 """Offline release evidence. Read one live snapshot and write only a private report."""
 
+import json
+import re
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
@@ -15,7 +17,8 @@ from .audit import repeated_content_groups
 from .dictionary_audit import Audit
 from .openrussian import lookup_key, plain_spelling
 from .pronunciations import _check
-from .relations_book import _source_pairs
+from .relations_book import partner_declarations
+from .sense_content import describe_repeats
 from .storage import atomic_json, read_database
 
 
@@ -67,16 +70,28 @@ def relationship_report(db, details, reference=None):
         for rid, (a, b, kind, _, _) in graph.rows.items()
         if kind == "aspect_pair"
     }
-    evidence = _source_pairs(reference) if aspects and reference is not None else set()
+    evidence = (
+        partner_declarations(reference) if aspects and reference is not None else set()
+    )
     coverage = "unavailable" if aspects else "no_pairs"
     if reference is None:
         coverage = "not_checked"
     if evidence:
         missing = {}
+        details["aspect_evidence"] = {}
         for rid, pair in aspects.items():
-            names = [plain_spelling(words.get(wid, "")).casefold() for wid in pair]
-            if tuple(sorted(names)) not in evidence:
-                missing[rid] = names
+            a, b = [plain_spelling(words.get(wid, "")).casefold() for wid in pair]
+            if (a, b) in evidence and (b, a) in evidence:
+                continue
+            missing[rid] = [a, b]
+            direction = "neither"
+            if (a, b) in evidence:
+                direction = "left_to_right"
+            elif (b, a) in evidence:
+                direction = "right_to_left"
+            details["aspect_evidence"][rid] = dict(
+                entries=pair, names=[a, b], declared=direction
+            )
         details["without_reciprocal_evidence"] = missing
         coverage = dict(
             corroborated=len(aspects) - len(missing), uncorroborated=len(missing)
@@ -98,18 +113,28 @@ def _families(db, details):
         return None
     sizes = dict(db.execute("SELECT id,0 FROM word_families"))
     flags = []
-    prefixes = defaultdict(set)
-    for fid, wid, branch, prefix, kind in db.execute("""
-        SELECT m.family_id,m.lexeme_id,m.branch,m.prefix,l.entry_type
+    prefixes = defaultdict(dict)
+    for fid, wid, branch, prefix, kind, lemma in db.execute("""
+        SELECT m.family_id,m.lexeme_id,m.branch,m.prefix,l.entry_type,l.lemma
         FROM family_members m JOIN lexemes l ON m.lexeme_id=l.id
         WHERE l.human_status!='hidden' ORDER BY m.id"""):
         sizes[fid] += 1
         if kind != "word":
             flags.append(dict(family=fid, entry=wid, reason="non_word"))
-        if prefix and not branch:
-            flags.append(dict(family=fid, entry=wid, reason="prefix_without_branch"))
-        if prefix and branch:
-            prefixes[fid, branch].add(prefix)
+        if families.prefix_key(prefix) and not branch.strip():
+            flags.append(
+                dict(
+                    family=fid,
+                    entry=wid,
+                    lemma=lemma,
+                    prefix=prefix,
+                    reason="prefix_without_branch",
+                )
+            )
+        if families.prefix_key(prefix) and branch:
+            prefixes[fid, branch].setdefault(
+                families.prefix_key(prefix), dict(entry=wid, lemma=lemma, prefix=prefix)
+            )
     for (fid, branch), values in prefixes.items():
         if len(values) > 1:
             flags.append(
@@ -117,6 +142,7 @@ def _families(db, details):
                     family=fid,
                     branch=branch,
                     prefixes=sorted(values),
+                    examples=list(values.values()),
                     reason="multiple_prefixes",
                 )
             )
@@ -172,7 +198,73 @@ def _queues(db):
     return counts
 
 
-def run(live, reference, directory):
+def _previous(directory, name):
+    if not re.fullmatch(r"[0-9]{8}T[0-9]{12}Z[.]json", name):
+        raise ValueError("Use only the timestamped baseline filename")
+    path = directory / name
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Saved baseline is missing or is a link")
+    previous = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(previous, dict)
+        or previous.get("version") != 1
+        or previous.get("created_utc") != path.stem
+        or not isinstance(previous.get("gaps"), dict)
+        or not isinstance(previous.get("fingerprints"), dict)
+        or not previous["fingerprints"]
+    ):
+        raise ValueError("Incompatible baseline report")
+    return previous
+
+
+def _compare(previous, current):
+    old = {int(i): w for i, w in previous["gaps"].items()}
+    new = current["gaps"]
+    before, after = previous["fingerprints"], current["fingerprints"]
+    return dict(
+        previous=previous["created_utc"],
+        changed=[
+            k for k in sorted(before.keys() & after.keys()) if before[k] != after[k]
+        ],
+        unavailable=sorted(before.keys() ^ after.keys()),
+        entered_filter=sorted(new.keys() - old.keys()),
+        left_filter=sorted(old.keys() - new.keys()),
+        changed_gaps=sorted(i for i in new.keys() & old.keys() if new[i] != old[i]),
+    )
+
+
+def _focus(details):
+    """Only short labels leave the report. Omit saved quotes, notes and examples."""
+    aspects = []
+    symbols = dict(neither="· no declaration ·", left_to_right="→", right_to_left="←")
+    for rid, row in details.get("aspect_evidence", {}).items():
+        a, b = row["names"]
+        aspects.append(f'{rid} {a} {symbols[row["declared"]]} {b}')
+    branches = []
+    for flag in details.get("family_findings", []):
+        if flag["reason"] == "prefix_without_branch":
+            branches.append(f'{flag["family"]} {flag["lemma"]} ({flag["prefix"]})')
+        elif flag["reason"] == "multiple_prefixes":
+            examples = ", ".join(
+                f'{row["lemma"]} ({row["prefix"]})' for row in flag["examples"]
+            )
+            branches.append(f'{flag["family"]} {flag["branch"]} — {examples}')
+    repeated = defaultdict(list)
+    for group in details["sense_comparison"]:
+        repeated[group["reason"]].append(f'{group["entry_id"]} {group["lemma"]}')
+    held = defaultdict(set)
+    for finding in details["dictionary"]["review"]:
+        held[finding["reason"]].add(f'{finding["entry_id"]} {finding["lemma"]}')
+    return dict(
+        aspects=aspects[:20],
+        branches=branches[:20],
+        repeated={k: " | ".join(v[:50]) for k, v in repeated.items()},
+        held={k: " | ".join(sorted(v)[:30]) for k, v in held.items()},
+    )
+
+
+def run(live, reference, directory, *, compare_to=None):
+    previous = _previous(directory, compare_to) if compare_to is not None else None
     russian_text.analyzer()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     path = directory / f"{stamp}.json"
@@ -206,7 +298,10 @@ def run(live, reference, directory):
         details["fingerprints"] = fingerprints
         repeats = repeated_content_groups(db)
         details["repeated_content"] = repeats
+        comparison = describe_repeats(db, repeats["sense"])
+        details["sense_comparison"] = comparison
         summary.update(
+            repeated_glosses=Counter(g["reason"] for g in comparison),
             repeated_content_groups={kind: len(rows) for kind, rows in repeats.items()},
             relationships=relationship_report(db, details, reference),
             families=_families(db, details),
@@ -217,5 +312,17 @@ def run(live, reference, directory):
             live_mutation="none",
             report=str(path),
         )
+        if previous:
+            changes = _compare(previous, details)
+            details["comparison"] = changes
+            summary["comparison"] = {
+                k: (
+                    len(v)
+                    if k in ("entered_filter", "left_filter", "changed_gaps")
+                    else v
+                )
+                for k, v in changes.items()
+            }
+            summary["focus"] = _focus(details)
     atomic_json(path, dict(version=1, created_utc=stamp, summary=summary, **details))
     return summary

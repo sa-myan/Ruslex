@@ -305,6 +305,31 @@ class FamilyTests(unittest.TestCase):
                     db, 1, {"lexeme_id": 2, "revision": m["revision"]}, m["id"]
                 )
 
+    def test_ambiguous_prefixes_wait_for_review_without_discarding_checks(self):
+        def provider(prompt, *args):
+            result = self.provider(prompt, *args)
+            if not prompt.startswith(families.CRITIC):
+                wid = json.loads(prompt.split("INPUT:\n")[1])["word"]["id"]
+                if wid == 1:
+                    result["prefix"] = "при-"
+                if wid == 4:
+                    result["prefix"] = "под-"
+            return result
+
+        families.run(self.source, self.work, model="fixture-model", provider=provider, batch_size=1)
+        result = families.apply(self.source, self.work, self.root / "backups", confirmed=True)
+        self.assertEqual(result["decisions"], {"auto_applied": 2, "pending": 2})
+        with sqlite3.connect(self.source) as db:
+            rows = repair.rows(db, "SELECT * FROM family_review_items WHERE status='pending' ORDER BY lexeme_id")
+            self.assertIn("without a family branch", rows[0]["reason"])
+            self.assertIn("different prefixes", rows[1]["reason"])
+            self.assertEqual(db.execute("SELECT count(*) FROM family_members").fetchone()[0], 2)
+            self.assertEqual(core.prefix_key("за-"), core.prefix_key("За"))
+            first = rows[0]
+            core.apply_proposal(db, json.loads(first["source_snapshot"]), json.loads(first["payload"]),
+                                first["model"], reviewed=True)
+        self.assertEqual(len(self.calls), 8)
+
     def test_uncertain_or_critic_rejected_suggestions_wait_for_review(self):
         provider = self.provider
 

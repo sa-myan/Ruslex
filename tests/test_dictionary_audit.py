@@ -148,7 +148,13 @@ class DictionaryAuditTests(unittest.TestCase):
         before = self.live.read_bytes()
         args = (self.live, self.root / 'absent.db', self.root / 'audits')
         first = dictionary_baseline.run(*args)
-        second = dictionary_baseline.run(*args)
+        second = dictionary_baseline.run(*args, compare_to=Path(first["report"]).name)
+        self.assertEqual(second["comparison"]["changed"], [])
+        self.assertEqual(second["comparison"]["entered_filter"], 0)
+        self.assertEqual(second["comparison"]["left_filter"], 0)
+        self.assertNotIn("private note", json.dumps(second))
+        with self.assertRaises(ValueError):
+            dictionary_baseline.run(*args, compare_to="../" + Path(first["report"]).name)
         self.assertEqual(self.live.read_bytes(), before)
         self.assertEqual(first["live_mutation"], "none")
         self.assertEqual(first["ai_calls"], 0)
@@ -234,6 +240,44 @@ class DictionaryAuditTests(unittest.TestCase):
         self.assertNotIn("dictionary", summary)
         self.assertEqual(summary["relationships"]["reciprocal_aspects"], {"corroborated": 1, "uncorroborated": 0})
         self.assertTrue(Path(summary["report"]).is_file())
+
+    def test_saved_baseline_compares_one_sided_evidence_and_content(self):
+        import json
+        from processing import dictionary_baseline
+        from lexicon_core import families
+
+        reference = self.root / "reference.db"
+        with sqlite3.connect(reference) as db:
+            db.executescript("""
+                CREATE TABLE words(id, bare, accented, type, rank, level);
+                CREATE TABLE verbs(word_id, aspect, partner);
+                INSERT INTO words(id, bare) VALUES(1,'дать'),(2,'давать');
+                INSERT INTO verbs(word_id, partner) VALUES(1,'давать');
+            """)
+        args = self.live, reference, self.root / "audits"
+        first = dictionary_baseline.run(*args)
+        with sqlite3.connect(self.live) as db:
+            families.install(db)
+            db.executescript("""
+                UPDATE lexemes SET notes='private' WHERE id=1;
+                INSERT INTO word_families(family_key,label) VALUES('a','A');
+                INSERT INTO family_members(family_id,lexeme_id,branch,prefix) VALUES
+                    (1,1,'дать','за-'),(1,2,'дать','по-'),(1,3,'','на-');
+                INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type)
+                    VALUES(1,2,'aspect_pair');
+                INSERT INTO senses(id,lexeme_id,meaning,description) VALUES
+                    (50,8,'bake',''),(51,8,'bake','second description'),
+                    (52,9,'oven',''), (53,10,'well','');
+            """)
+        result = dictionary_baseline.run(*args, compare_to=Path(first["report"]).name)
+        self.assertIn("notes", result["comparison"]["changed"])
+        self.assertIn("relationships", result["comparison"]["changed"])
+        self.assertEqual(len(result["focus"]["branches"]), 2)
+        self.assertIn("дать → давать", result["focus"]["aspects"][0])
+        self.assertEqual(result["repeated_glosses"], dict(partial_repeat=1,usage_differs=1,identical_content=1))
+        report = json.loads(Path(result["report"]).read_text())
+        self.assertEqual(next(x for x in report["sense_comparison"] if x["entry_id"]==8)["identical_sets"], [[20,50]])
+        self.assertEqual(len(report["comparison"]["entered_filter"]),result["comparison"]["entered_filter"])
 
     def test_relationship_scope_matches_csv_and_import_guards(self):
         from processing import audit

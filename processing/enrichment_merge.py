@@ -7,7 +7,7 @@ Newly discovered relationships are reported as suggestions for manual review.
 from __future__ import annotations
 
 from lexicon_core import lexical, repair
-from . import expression_identity
+from . import expression_identity, sense_content
 
 import json
 from pathlib import Path
@@ -113,6 +113,15 @@ def apply_enrichment(workspace: Path) -> dict:
         "relationship_suggestions": 0,
         "followup_component_words": 0,
     }
+
+    def distinct_senses(senses):
+        unique, owners = sense_content.distinct(senses)
+        if len(unique) < len(senses):
+            count = len(senses) - len(unique)
+            key = "exact_sense_repeats_skipped"
+            statistics[key] = statistics.get(key, 0) + count
+        return unique, owners
+
     missing_words = set()
     with write_database(candidate) as db:
         db.execute("BEGIN IMMEDIATE")
@@ -186,6 +195,7 @@ def apply_enrichment(workspace: Path) -> dict:
                 if entry_id not in original_ids:
                     db.execute("UPDATE lexemes SET human_status='followup' WHERE id=?", (entry_id,))
                 continue
+            senses, owners = distinct_senses(senses)
             insert_senses(db, entry_id, senses, model=item.get("actual_model", ""))
             statistics["new_senses_on_entries"] += 1
             for relation in item.get("relations", []):
@@ -193,7 +203,7 @@ def apply_enrichment(workspace: Path) -> dict:
                 if index is not None:
                     if index not in indices:
                         continue
-                    relation = dict(relation, source_sense_index=indices[index])
+                    relation = dict(relation, source_sense_index=owners[indices[index]])
                 suggestions.append({"lexeme_id": entry_id, **relation})
         from lexicon_core.book_refs import contains_surface, surface_tokens
         aliases = expression_identity.aliases(db, lexical.entries(db))
@@ -233,7 +243,8 @@ def apply_enrichment(workspace: Path) -> dict:
                     (lemma,pos,entry_type,human_status) VALUES(?,?,'expression','followup')""",
                     (lemma, pos),
                 ).lastrowid
-                insert_senses(db, expression_id, expression["senses"], model=expression.get("actual_model", ""))
+                senses, _ = distinct_senses(expression["senses"])
+                insert_senses(db, expression_id, senses, model=expression.get("actual_model", ""))
                 parts = word_usage.spelling(lemma).split()
                 for position, component in enumerate(expression["components"], start=1):
                     base = word_usage.component_lemma(

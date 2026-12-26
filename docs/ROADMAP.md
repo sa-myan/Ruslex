@@ -49,9 +49,23 @@ navigation link. Preserve existing review history in every case.
 
 - [x] Add a [read-only baseline](BOOK_PROCESSING.md#capture-a-release-baseline)
   and fixture tests for meaning scope, conflicting links and circular derivations.
-- [ ] Run `./process.sh dictionary-baseline` on the VPS and record its private
-  report identifier. Reconcile entry IDs, senses, forms, examples,
-  patterns, expression components and references against the source pages.
+- [x] Capture the VPS baseline. On 26 December 2026 the owner ran
+  `./process.sh dictionary-baseline` at `714ccfb9087900d2951ddcceb8dc87aa4f78db20`.
+  Private report `20261226T125033909474Z.json` passed database integrity checks.
+  It covered 5,580 visible entries, 6,727 active senses and 57,500 references
+  on 717 pages, with zero automatic repairs outstanding.
+- [x] Run structural checks on 1,838 relationships and verify the family
+  catalogue count. No structural issues were flagged. It listed 724 families
+  and omitted 1,027 singletons. Of 331 aspect pairs, 325 had reciprocal
+  OpenRussian evidence.
+- [ ] Reconcile entry IDs, senses, forms, examples, patterns, expression
+  components and references against the source pages. Triage the initial
+  50 repeated gloss groups, 34 held findings, six uncorroborated aspect pairs
+  and seven family flags using the [comparison report](BOOK_PROCESSING.md#compare-two-baselines).
+  Findings may overlap. Record accepted exceptions and reasons.
+- [ ] Review the queue backlog separately from existing links. The baseline
+  recorded 48 pending relationships, 361 pending paronyms and 810 pending
+  family proposals. Track the 53 family abstentions separately.
 - [ ] Check competing grammatical readings, aspect pairs, duplicate expressions,
   stress and ё. Verify that comparative forms and fragments cannot establish
   unsupported membership. Include мало / менее, много and сколько as regression cases.
@@ -80,7 +94,7 @@ navigation link. Preserve existing review history in every case.
 - [ ] Test rejected, deferred and missing references, verified places, hidden
   entries, name filters, saved URLs, back navigation and paginated totals.
 
-**Starting evidence.** The last reported server scan on 26 December 2026
+**Starting evidence.** The M1 baseline on 26 December 2026
 returned 90 entries after excluding all books. Of those, 48 were pending or
 deferred, 37 lacked meanings and 5 were otherwise unconfirmed. Two were marked
 as geographical (оксфорд and подмосковье). Those two overlap the counts above.
