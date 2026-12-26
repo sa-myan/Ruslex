@@ -152,6 +152,25 @@ def _quantity_span(page, surface, context, lemma, pos):
     return span
 
 
+def quoted_inflection(page, context, lemma, pos, parse):
+    """Recover the form in the stored quotation, never a nearby sentence."""
+    if not context or len(context) > 1000 or page.count(context) != 1:
+        return
+    reading = book_refs.citation_text(context)
+    exact = []
+    for match in search.TOKEN.finditer(reading):
+        form = usage.spelling(match[0])
+        if parse(form) == {(lemma, pos, "ordinary")}:
+            exact.append(form)
+    if len(exact) != 1:
+        return
+    form = exact[0]
+    # Reject clipped words, drill material and nearby names/titles. The
+    # entire original quotation must be independently verifiable.
+    if _expression_span(page, form, context):
+        return form
+
+
 def extend_excerpt(page, surface, context):
     """Extend a verbatim fragment to the adjacent token in the same sentence.
 
@@ -253,7 +272,13 @@ class Destinations:
         elif reason == "reference_grammar" and w["entry_type"] == "word":
             lemma = w["lemma"]
             pos = usage.quantity_reading(lemma, repeated_quote or page)
-            if not pos or w["pos"] not in {"ADVB", "NUMR"} or pos == w["pos"]:
+            if (
+                lemma in {"хорошо", "это"}
+                and not repeated_quote
+                and usage.context_conflict(lemma, w["pos"], page)
+            ):
+                pos = "PRCL"
+            elif not pos or w["pos"] not in {"ADVB", "NUMR"} or pos == w["pos"]:
                 return
             options = [i for i in self.owners[lemma] if self.words[i]["pos"] == pos]
         else:

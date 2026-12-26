@@ -165,8 +165,9 @@ class ProcessingLauncherTest(unittest.TestCase):
         result = self.run_command("book-finish", "test_book", "--confirm")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.log_lines()
-        self.assertEqual(len(calls), 12)
-        self.assertIn("rehearsal python -m processing.cli dictionary-audit", calls[-1])
+        self.assertEqual(len(calls), 13)
+        self.assertIn("promoter python -m processing.cli dictionary-resolve prepare --confirm", calls[-2])
+        self.assertIn("promoter python -m processing.cli dictionary-resolve apply --confirm", calls[-1])
         self.assertTrue(calls[0].endswith("media-init"))
         self.assertIn("promoter python -m processing.cli book-promote test_book --confirm",
                       calls[1])
@@ -182,6 +183,20 @@ class ProcessingLauncherTest(unittest.TestCase):
         self.assertIn("promoter python -m processing.cli book-paronyms-apply test_book --confirm", calls[9])
 
         self.assertIn("promoter python -m processing.cli book-reconcile-new test_book --confirm", calls[10])
+
+    def test_dictionary_finish_separates_model_and_database_roles(self):
+        for args in [(), ("--confirm", "--workers", "4"), ("--confirm", "--model", "bad")]:
+            self.assertNotEqual(self.run_command("dictionary-finish", *args).returncode, 0)
+        self.assertEqual(self.log_lines(), [])
+        result = self.run_command("dictionary-finish", "--confirm", "--reuse", "gaps_v1",
+                                  "--model", "openai/gpt-6.3-astra", "--workers", "2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.log_lines()
+        self.assertIn("worker python -m processing.cli identity-audit run gaps_v1 --scope gaps --model openai/gpt-6.3-astra --workers 2", calls[-4])
+        self.assertIn("promoter python -m processing.cli dictionary-resolve prepare --confirm", calls[-3])
+        self.assertTrue(calls[-3].endswith("--reuse gaps_v1"))
+        self.assertIn("worker python -m processing.cli dictionary-resolve run --model openai/gpt-6.3-astra --workers 2", calls[-2])
+        self.assertIn("-T promoter python -m processing.cli dictionary-resolve apply --confirm", calls[-1])
 
     def test_book_association_has_no_worker(self):
         self.assertEqual(self.run_command("book-associate").returncode, 0)
@@ -306,7 +321,9 @@ class ProcessingLauncherTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.log_lines()
-        self.assertIn("rehearsal python -m processing.cli dictionary-audit", calls.pop())
+        self.assertIn("promoter python -m processing.cli dictionary-resolve apply --confirm --model openai/test-astra", calls.pop())
+        self.assertIn("worker python -m processing.cli dictionary-resolve run --model openai/test-astra --workers 2", calls.pop())
+        self.assertIn("promoter python -m processing.cli dictionary-resolve prepare --confirm", calls.pop())
         self.assertIn("identity-audit run test_book --scope imported --model openai/test-astra --workers 2", calls[-7])
         self.assertIn("identity-audit apply test_book --scope imported --confirm", calls[-6])
         self.assertIn("book-reconcile-new test_book", calls[-5])

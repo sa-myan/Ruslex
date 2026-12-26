@@ -20,11 +20,11 @@ def aliases(db, words):
         and dst in words
         and words[src]["entry_type"] == words[dst]["entry_type"] == "expression"
         and words[src]["lemma"] == words[dst]["lemma"]
-        and _matching_senses(db, src, dst)
+        and _matching_senses(db, src, dst, linked=True)
     }
 
 
-def _matching_senses(db, src, dst):
+def _matching_senses(db, src, dst, *, linked=False, review=False):
     signatures = []
     for wid in (src, dst):
         senses = repair.rows(db, "SELECT * FROM senses WHERE lexeme_id=?", (wid,))
@@ -35,17 +35,27 @@ def _matching_senses(db, src, dst):
             value = gloss(s["meaning"])
             if not s["active"] or not value or value in meanings:
                 return False
-            if wid == src and not quantity_repair.editable(db, "senses", s):
+            if (
+                not linked
+                and wid == src
+                and not quantity_repair.editable(db, "senses", s)
+            ):
                 return False
             meanings[value] = gloss(s["description"])
         signatures.append(meanings)
     left, right = signatures
+    # A fresh duplicate link already records an identity decision. Different
+    # explanations do not invalidate it if the source senses are still covered.
+    if linked:
+        return left.keys() <= right.keys()
+    if review:
+        return left.keys() == right.keys()
     return left.keys() == right.keys() and all(
         not left[k] or not right[k] or left[k] == right[k] for k in left
     )
 
 
-def proposals(db, words, removed, scope=None):
+def proposals(db, words, removed, scope=None, *, review=False):
     """Pair a generic expression with its sole classified twin, never two POS readings."""
     if not book_refs.has_table(db, "lexical_links"):
         return {}
@@ -80,7 +90,7 @@ def proposals(db, words, removed, scope=None):
             ).fetchone()
         ):
             continue
-        if _matching_senses(db, src, dst):
+        if _matching_senses(db, src, dst, review=review):
             result[src] = dst
     return result
 

@@ -25,6 +25,7 @@ MAX_BYTES = 1_048_576
 BACKUPS = 2
 KEEP_RUNS = 10
 TASKS = {
+    ("dictionary-resolve", "run"): "Dictionary citation and homograph review",
     ("families", "run"): "Word-family / prefix audit",
     ("book-families-run",): "Book word families",
     ("book-paronyms-run",): "Book paronyms",

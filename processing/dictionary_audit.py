@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from lexicon_core import (
     book_gaps,
     lexical,
+    repair,
     russian_text,
     book_refs,
     word_usage as usage,
@@ -368,6 +369,15 @@ class Audit:
         examples = set(contexts)
         competing = set()
         parse = book_attribution._readings(russian_text.analyzer())
+        # Re-key only an isolated, unreviewed example. Never overwrite another
+        # judgment, attestation or hidden evidence on the same page.
+        reviewed_pages = {(w, p) for w, p in self.db.execute("""
+            SELECT lexeme_id,page_id FROM lexeme_book_checks
+            UNION SELECT lexeme_id,page_id FROM book_reference_review
+            UNION SELECT lexeme_id,page_id FROM _rx_evidence WHERE decision IN ('human_keep','human_remove','remove')
+            UNION SELECT lexeme_id,page_id FROM _rx_book_attestations
+            UNION SELECT lexeme_id,page_id FROM _rx_retired_expression_checks
+        """)}
         for wid, pid, surface, proof in self.db.execute(
             """SELECT c.lexeme_id,c.page_id,c.surface,c.proof
             FROM lexeme_book_checks c JOIN pages p ON p.id=c.page_id
@@ -395,6 +405,9 @@ class Audit:
             tokens = _tokens(page)
             counts = Counter(tokens)
             owners = defaultdict(set)
+            on_page = defaultdict(set)
+            for owner, form in by_page[pid]:
+                on_page[owner].add(tuple(book_refs.surface_tokens(form)))
             for wid, surface in by_page[pid]:
                 word = self.words[wid]
                 lemma, pos = word["lemma"], word["pos"]
@@ -485,6 +498,38 @@ class Audit:
                         corrected = citation_repair.extend_excerpt(
                             page, surface, context
                         )
+                        if (
+                            not corrected
+                            and (wid, pid) not in reviewed_pages
+                            and key not in competing
+                            and word["human_status"] in {"followup", "unreviewed"}
+                            and pos in {"VERB", "NOUN"}
+                        ):
+                            form = citation_repair.quoted_inflection(
+                                page, context, lemma, pos, parse
+                            )
+                            if (
+                                form
+                                and tuple(book_refs.surface_tokens(form))
+                                not in on_page[wid]
+                                and usage.compatible(lemma, pos, form)
+                                and not self.db.execute(
+                                    "SELECT 1 FROM _rx_evidence WHERE lexeme_id=? AND page_id=? AND surface=?",
+                                    (wid, pid, form),
+                                ).fetchone()
+                            ):
+                                self.actions.append(
+                                    dict(
+                                        action="correct_surface",
+                                        entry_id=wid,
+                                        lemma=lemma,
+                                        actual=form,
+                                        excerpt=context,
+                                        **data,
+                                    )
+                                )
+                                on_page[wid].add(tuple(book_refs.surface_tokens(form)))
+                                continue
                     if corrected:
                         self.actions.append(
                             dict(
@@ -519,7 +564,7 @@ class Audit:
                     }.get(pos)
                     sibling = any(
                         i != wid
-                        and (i, pid, surface) in self.links
+                        and tuple(book_refs.surface_tokens(surface)) in on_page[i]
                         and self.words[i]["pos"] == expected
                         and not usage.context_conflict(lemma, expected, page)
                         for i in self.groups[lemma]
@@ -716,6 +761,11 @@ class Audit:
                 for c in self.bound_citations
             ],
             excluded_quantity_forms=len(self.excluded_forms),
+            surface_corrections=[
+                f"{a['lemma']} · page {a['page_id']} · {a['surface']} → {a['actual']}"
+                for a in self.actions
+                if a["action"] == "correct_surface"
+            ],
             expression_groups=[
                 f"{a['lemma']} · {a['source']} → {a['target']}"
                 for a in self.actions
@@ -744,7 +794,11 @@ class Audit:
         else:
             sample = {}
             for a in self.actions:
-                if a["action"] not in {"resolve_quantity", "extend_excerpt"}:
+                if a["action"] not in {
+                    "resolve_quantity",
+                    "extend_excerpt",
+                    "correct_surface",
+                }:
                     sample.setdefault(
                         (a["action"], a.get("entry_id", a.get("source"))), a
                     )
@@ -887,6 +941,23 @@ class Audit:
                 (r["lexeme_id"], r["page_id"], r["surface"]) for r in proofs
             )
         for a in self.actions:
+            if a["action"] == "correct_surface":
+                old = (a["entry_id"], a["page_id"], a["surface"])
+                new = (*old[:2], a["actual"])
+                repair.remove(
+                    self.db,
+                    "lexeme_pages",
+                    "lexeme_id=? AND page_id=? AND surface=?",
+                    old,
+                    actor="dictionary-audit",
+                    reason="surface_missing_from_excerpt",
+                )
+                self.db.execute(
+                    "INSERT INTO lexeme_pages(lexeme_id,page_id,surface,context,count) VALUES(?,?,?,?,1)",
+                    (*new, a["excerpt"]),
+                )
+                expected.remove(old)
+                expected.add(new)
             if a["action"] == "group_expression":
                 lexical.link(
                     self.db, a["source"], a["target"], "duplicate", "dictionary-audit"
@@ -944,7 +1015,9 @@ def _compact(result, audit):
     return report
 
 
-def run(live, backups, *, confirmed=False, details=False, compact=False):
+def run(
+    live, backups, *, confirmed=False, details=False, compact=False, converge=False
+):
     russian_text.analyzer()
     with write_database(live) if confirmed else read_database(live) as db:
         db.execute("BEGIN")
@@ -960,6 +1033,15 @@ def run(live, backups, *, confirmed=False, details=False, compact=False):
             raise RuntimeError("Dictionary changed during audit. Run again.")
         audit.apply()
         after = Audit(db).scan()
+        if converge:
+            counts = Counter(result["repairs"])
+            for _ in range(3):
+                if not after.actions:
+                    break
+                counts.update(a["action"] for a in after.actions)
+                after.apply()
+                after = Audit(db).scan()
+            result["repairs"] = dict(counts)
         if after.actions:
             raise RuntimeError("Repairs did not converge. Rolled back.")
         _check(db)

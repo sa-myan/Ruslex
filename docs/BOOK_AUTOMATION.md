@@ -163,6 +163,13 @@ The optional `--workers 3` affects only its AI analysis stages.
    validates the results, saves links and exclusive labels separately,
    queues unresolved passage decisions under **Book references** and
    records completion. Older receipts without this scope skip the pass.
+8. The [dictionary cleanup](BOOK_PROCESSING.md#finish-dictionary-cleanup-on-the-server)
+   scans all current entries and applies verified repairs with backups.
+   The optional reference model also reviews unresolved grammatical
+   conflicts and duplicate candidates across the dictionary. This check
+   uses its own shared checkpoints and can include older books. It does
+   not repeat OCR or reopen completed import stages. The detailed report
+   is stored under `processing/audits/dictionary-review/latest.json`.
 
 New and unfinished book workspaces use versioned finish requirements.
 A book with no new word entries completes paronyms with zero AI calls.

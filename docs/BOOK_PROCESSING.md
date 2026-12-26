@@ -774,6 +774,53 @@ insufficient evidence. These entries can remain visible. Run the plan with
 `--details` to inspect their IDs and reasons. No raw hit is sufficient by
 itself to credit a book.
 
+### Finish dictionary cleanup on the server
+
+For an existing dictionary with the saved `gaps_v1` workspace, run
+
+```bash
+./process.sh dictionary-finish --confirm --reuse gaps_v1 --model openai/gpt-6.3-astra
+```
+
+Use the same workspace and model on a restart. Omit `--reuse gaps_v1` to
+skip first-link work. Omit `--model` to run offline, applying only validated
+local repairs and any requested saved first-link decisions. The default is
+two workers. Use `--workers 1` to reduce peak memory.
+
+1. With `--reuse`, first-link recovery uses current gap, identity and
+   context decisions in that workspace. With a model, it checks outstanding
+   membership questions that have usable evidence. Existing editor cards
+   stay in the review queue. It skips manual-only entries without book history.
+2. The offline promoter verifies dictionary-wide repairs and takes a backup
+   before applying each batch of changes. If a saved example quotes a unique
+   inflection of the same noun or verb, it can correct the indexed form while
+   retaining the quotation and archiving the old record. Two plausible
+   forms, a conflicting reading or protected evidence prevent this repair.
+3. With Astra enabled, the read-only worker asks about competing grammatical
+   readings of one occurrence, missing homograph definitions with evidence,
+   and possible duplicate expressions with matching glosses but different
+   explanations. Entry information and source passages go to the provider.
+   The SQLite file stays on the server. The worker saves decisions including
+   abstentions under `processing/audits/dictionary-review/checks` by model
+   and evidence revision. An interruption leaves completed checks reusable.
+4. The network-disabled promoter reconstructs the proposals, verifies exact
+   quotations for occurrence and definition decisions, and checks that the
+   chosen reading already owns the disputed occurrence. It records rejected
+   competing claims to prevent automatic recovery of the same mistake. A
+   proposed gloss is skipped if it would invalidate existing citations.
+   Grouping retains both entry IDs. Each write stage commits separately.
+   An error rolls back that stage. Restart with the same command.
+5. The final scan checks database integrity, foreign keys and remaining
+   automatic repairs. New evidence can trigger up to two further review
+   rounds. The short result reports `held` separately from `not_from_book`.
+   A shared translation can be legitimate. A word without a verified page
+   remains unlinked even when the textbook contains its aspect partner.
+
+The detailed report is in `$DATA_ROOT/processing/audits/dictionary-review/latest.json`.
+The adjacent `history/` directory keeps the reports of review rounds that
+changed data. The terminal also prints the backup paths for earlier stages.
+Use the read-only preview below to inspect offline proposals separately.
+
 ### Check the whole dictionary after an upgrade
 
 Run this on the server with the current web and processing images. It includes
@@ -812,9 +859,10 @@ multiple entries includes a short window from the original page.
 
 The audit and post-import book screen can group a multiword expression
 filed under OTHER with its sole classified twin. Both spellings and the
-complete sets of active meanings must agree. Conflicting descriptions,
-removed senses, a reviewed or annotated source, a name label or a conflicting
-group block automatic grouping. The report lists new links in
+complete sets of active meanings must agree. Different descriptions require separate review before
+creating a new link. For an existing valid duplicate link, the target must
+still cover every source meaning. Removed senses, a reviewed or annotated
+source, a name label or a conflicting group prevent new automatic grouping. The report lists new links in
 `expression_groups`. A link keeps both IDs, all senses and the original
 page ownership. It can be undone through the existing lexical grouping
 workflow. The audit rechecks the senses before treating a pair as a single
@@ -926,8 +974,9 @@ For new books the importer checks saved and fresh proposals before accepting
 examples, components and senses. A single occurrence claimed for competing
 grammatical readings is withheld during candidate review. Promotion rechecks
 additions against the database, including older prepared workspaces, and stops
-on a conflict. Every successful `book-finish` runs the full audit read-only
-after the final reference stage. Inspect the reported exceptions. A clean
+on a conflict. Every successful `book-finish` now runs the verified dictionary
+cleanup after the final reference stage. Only a configured
+`RUSLEX_REFERENCE_MODEL` enables the additional ambiguity review. A clean
 automatic pass cannot establish every translation or resolve every homograph.
 
 ### Check comparative components and quantity senses

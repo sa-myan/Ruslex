@@ -81,6 +81,40 @@ setup_media() {
   compose run --rm --no-deps media-init
 }
 
+# A worker only sees a read-only database. All writes and the final rescan
+# happen offline. Only genuinely new evidence can trigger another round.
+finish_dictionary() {
+  finish_model=$1
+  finish_workers=$2
+  finish_reuse=$3
+  set --
+  if [ -n "$finish_model" ]; then
+    ensure_state
+    set -- --model "$finish_model"
+  fi
+  if [ -n "$finish_reuse" ]; then
+    if [ -n "$finish_model" ]; then
+      compose run --rm --no-deps worker python -m processing.cli identity-audit run "$finish_reuse" --scope gaps "$@" --workers "$finish_workers"
+    fi
+    compose run --rm --no-deps promoter python -m processing.cli dictionary-resolve prepare --confirm "$@" --reuse "$finish_reuse"
+  else
+    compose run --rm --no-deps promoter python -m processing.cli dictionary-resolve prepare --confirm "$@"
+  fi
+  for round in 1 2 3; do
+    if [ -n "$finish_model" ]; then
+      compose run --rm --no-deps worker python -m processing.cli dictionary-resolve run "$@" --workers "$finish_workers"
+    fi
+    report=$(compose run --rm --no-deps -T promoter python -m processing.cli dictionary-resolve apply --confirm "$@")
+    printf '%s\n' "$report"
+    case "$report" in
+      *'"follow_up": true'*) ;;
+      *) return 0 ;;
+    esac
+  done
+  echo 'More evidence became eligible after three rounds. Saved decisions are retained.' >&2
+  return 1
+}
+
 command=${1:-help}
 shift || true
 case "$command" in
@@ -177,6 +211,30 @@ case "$command" in
     esac
     compose run --rm --no-deps "$service" python -m processing.cli "$command" "$@"
     ;;
+  dictionary-finish)
+    if [ "${1:-}" != --confirm ]; then
+      echo 'Usage: ./process.sh dictionary-finish --confirm [--model openai/...-astra] [--workers 1|2|3] [--reuse NAME]' >&2
+      exit 2
+    fi
+    shift
+    finish_ai=''
+    finish_parallel=2
+    finish_previous=''
+    while [ "$#" -gt 0 ]; do
+      [ "$#" -ge 2 ] || exit 2
+      case "$1:$2" in
+        --model:openai/*-astra*) finish_ai=$2 ;;
+        --workers:1|--workers:2|--workers:3) finish_parallel=$2 ;;
+        --reuse:?*)
+          case "$2" in *[!a-zA-Z0-9_-]*) exit 2 ;; esac
+          finish_previous=$2 ;;
+        *) echo 'Invalid dictionary-finish option.' >&2; exit 2 ;;
+      esac
+      shift 2
+    done
+    finish_dictionary "$finish_ai" "$finish_parallel" "$finish_previous"
+    ;;
+  dictionary-resolve) echo 'Use dictionary-finish --confirm' >&2; exit 2 ;;
   book-gaps)
     compose run --rm --no-deps rehearsal python -m processing.cli book-gaps "$@"
     ;;
@@ -373,8 +431,8 @@ case "$command" in
       compose run --rm --no-deps worker python -m processing.cli identity-audit run "$name" --scope imported-gaps --model "$reference_model" "$@"
       compose run --rm --no-deps promoter python -m processing.cli identity-audit apply "$name" --scope imported-gaps --confirm
     fi
-    compose run --rm --no-deps rehearsal python -m processing.cli dictionary-audit
-    echo 'Book finish succeeded. Review remaining human exceptions in the website.'
+    finish_dictionary "$reference_model" "${2:-2}" ""
+    echo 'Book finish succeeded. Full audit saved in /work/audits/dictionary-review/latest.json.'
     ;;
   book-aftercare)
     compose run --rm --no-deps promoter python -m processing.cli "$command" "$@"
@@ -383,6 +441,7 @@ case "$command" in
     compose run --rm --no-deps promoter python -m processing.cli promote "$@"
     ;;
   help|-h|--help)
+    echo 'Server workflow: dictionary-finish --confirm [--reuse NAME] [--model openai/...-astra] [--workers 1|2|3]'
     ensure_state
     compose run --rm --no-deps worker python -m processing.cli --help
     ;;

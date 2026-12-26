@@ -1322,3 +1322,207 @@ class DictionaryAuditTests(unittest.TestCase):
         self.assertEqual(preview["repairs"], result["repairs"])
         self.assertNotIn(32, result["newly_unlinked_ids"])
         self.assertEqual(self.run_audit(True)["repairs"], {})
+
+    def test_rekey_uses_actual_inflection_in_excerpt_only(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+                INSERT INTO lexemes(id,lemma,pos) VALUES(31,'помочь','VERB'),(32,'жених','NOUN');
+                INSERT INTO pages VALUES
+                (31,1,31,31,'помог(-ла, -ли) Помоги(те)! Пáпа, пожáлуйста, помогí мне решíть задáчу.','fixture'),
+                (32,1,32,32,'Э́то тебé жени́х подари́л? — Нет, в подáрок от своегó женихá.','fixture'),
+                (33,1,33,33,'Жених здесь. Вот подарок от жениха сестре жениха.','fixture'),
+                (34,1,34,34,'Помог вчера. Пожалуйста, помоги мне!','fixture');
+                INSERT INTO lexeme_pages VALUES
+                 (31,31,'помог','пожáлуйста, помогí мне решíть задáчу.',1),
+                 (32,32,'жених','в подáрок от своегó женихá.',1),
+                 (32,33,'жених','Вот подарок от жениха сестре жениха.',1),
+                 (31,34,'помог','Пожалуйста, помоги мне!',1);
+                INSERT INTO _rx_evidence VALUES(31,34,'помог','abc','human_keep','','human');
+            """)
+        result = self.run_audit(True)
+        self.assertEqual(result["repairs"].get("correct_surface"), 2)
+        self.assertEqual(self.run_audit(True)["repairs"], {})
+        with read_database(self.live) as db:
+            self.assertEqual(
+                {
+                    tuple(r)
+                    for r in db.execute(
+                        "SELECT page_id,surface FROM lexeme_pages WHERE lexeme_id>=31"
+                    )
+                },
+                {(31, "помоги"), (32, "жениха"), (33, "жених"), (34, "помог")},
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM _rx_recovery WHERE reason='surface_missing_from_excerpt'"
+                ).fetchone()[0],
+                2,
+            )
+
+    def test_particle_grammar_can_add_an_independent_witness(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+                INSERT INTO lexemes(id,lemma,pos) VALUES (31,'хорошо','PRCL');
+                INSERT INTO pages VALUES(31,1,31,31,'— В субботу в 2 часа. — Хорошо, я согласна.','fixture');
+                INSERT INTO lexeme_pages SELECT 10,31,'хорошо',markdown,1 FROM pages WHERE id=31;
+            """)
+        self.run_audit(True)
+        with read_database(self.live) as db:
+            self.assertEqual(
+                {w for w, p, s in dictionary_audit._links(db) if p == 31}, {31}
+            )
+
+    def prepare_finish(self):
+        from processing import dictionary_finish
+
+        self.model = "openai/test-astra"
+        self.work = self.root / "finish"
+        with write_database(self.live) as db:
+            db.executescript("""
+              INSERT INTO lexemes(id,lemma,pos) VALUES (71,'ли','PRCL'),(72,'ли','CONJ'),
+                (73,'пора','PRED'),(74,'пора','NOUN');
+              INSERT INTO senses(lexeme_id,meaning) VALUES(71,'question particle'),(74,'season');
+              INSERT INTO pages VALUES (71,1,71,71,'Он спросил, дома ли она.','fixture'),(72,1,72,72,'Нам пора идти.','fixture');
+              INSERT INTO lexeme_pages SELECT 71,71,'ли',markdown,1 FROM pages WHERE id=71;
+              INSERT INTO lexeme_pages SELECT 72,71,'ли',markdown,1 FROM pages WHERE id=71;
+              INSERT INTO lexeme_pages SELECT 73,72,'пора',markdown,1 FROM pages WHERE id=72;
+            """)
+        dictionary_finish.prepare(self.live, self.backups)
+
+    def review_provider(self, prompt, *args):
+        import json
+
+        case = json.loads(prompt.splitlines()[-1])
+        if case["kind"] == "duplicate":
+            return dict(
+                choice=case["options"][0],
+                confidence="high",
+                reason="Equivalent explanations of the same verbal expression.",
+            )
+        if case["options"] == [71, 72]:
+            return dict(
+                choice=72,
+                confidence="high",
+                reason="Indirect question.",
+                passage=0,
+                quote="дома ли она.",
+                meaning="whether",
+            )
+        if case["options"] == [73]:
+            return dict(
+                choice=73,
+                confidence="high",
+                reason="Impersonal predicate.",
+                passage=0,
+                quote="Нам пора идти.",
+                meaning="it is time",
+            )
+        return dict(choice=0, reason="Ambiguous.")
+
+    def test_finish_reuses_checks_and_separates_uncertain_readings(self):
+        from processing import dictionary_finish as finish, dictionary_review as review
+
+        self.expression_twins()
+        with write_database(self.live) as db:
+            db.execute("UPDATE senses SET description=id WHERE id IN (42,43)")
+        self.prepare_finish()
+        result = review.run(self.live, self.work, self.model, 2, self.review_provider)
+        self.assertEqual(result["by_kind"], dict(owner=2, definition=1, duplicate=1))
+        self.assertEqual(
+            review.run(self.live, self.work, self.model, 1, self.fail)["new_checks"], 0
+        )
+        report = finish.finish(self.live, self.backups, self.work, self.model)
+        self.assertEqual(report["remaining_automatic_repairs"], 0)
+        self.assertEqual(
+            report["applied"], dict(add_gloss=2, retire_reference=2, group_expression=1)
+        )
+        self.assertTrue(Path(report["backup"]).is_file())
+        self.assertTrue((self.work / "latest.json").is_file())
+        with read_database(self.live) as db:
+            self.assertEqual(
+                {w for w, p, s in dictionary_audit._links(db) if p == 71 and s == "ли"},
+                {72},
+            )
+            self.assertIn(
+                (71, 71, "ли"), dictionary_audit.book_attribution.closed_forms(db)
+            )
+            self.assertEqual(lexical.active(db)[34], (35, "duplicate"))
+            self.assertEqual(
+                {
+                    w
+                    for w, p, s in dictionary_audit._links(db)
+                    if p == 32 and s == "представлял себе"
+                },
+                {35},
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT origin FROM content_origins WHERE model=? LIMIT 1",
+                    (self.model,),
+                ).fetchone()[0],
+                "ai",
+            )
+        self.assertEqual(
+            review.run(self.live, self.work, self.model, 1, self.fail)["new_checks"], 0
+        )
+        self.assertEqual(
+            finish.finish(self.live, self.backups, self.work, self.model)["applied"], {}
+        )
+
+    def test_finish_stale_or_invalid_proof_does_not_retire_anything(self):
+        from processing import dictionary_finish as finish, dictionary_review as review
+
+        self.prepare_finish()
+        review.run(self.live, self.work, self.model, 1, self.review_provider)
+        with write_database(self.live) as db:
+            db.execute(
+                "UPDATE pages SET markdown=markdown || ' Другой урок.' WHERE id=71"
+            )
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            finish.finish(self.live, self.backups, self.work, self.model)
+
+        def invalid(*args):
+            return dict(
+                choice=72,
+                confidence="high",
+                passage=0,
+                quote="invented phrase",
+                reason="test",
+                meaning="whether",
+            )
+
+        self.assertEqual(
+            review.run(self.live, self.work, self.model, 1, invalid)["new_checks"], 1
+        )
+        report = finish.finish(self.live, self.backups, self.work, self.model)
+        self.assertNotIn("retire_reference", report["applied"])
+        with read_database(self.live) as db:
+            self.assertEqual(
+                {w for w, p, s in dictionary_audit._links(db) if p == 71}, {71, 72}
+            )
+
+    def test_finish_resumes_after_interruption_without_repeating_completed_checks(self):
+        from processing import dictionary_review as review
+
+        self.prepare_finish()
+        seen = []
+
+        def interrupted(prompt, *args):
+            seen.append(prompt)
+            if len(seen) == 2:
+                raise RuntimeError("worker stopped")
+            return self.review_provider(prompt, *args)
+
+        with self.assertRaisesRegex(RuntimeError, "worker stopped"):
+            review.run(self.live, self.work, self.model, 1, interrupted)
+        with read_database(self.live) as db:
+            self.assertEqual(
+                {w for w, p, s in dictionary_audit._links(db) if p == 71}, {71, 72}
+            )
+
+        def resume(prompt, *args):
+            self.assertNotEqual(prompt, seen[0])
+            return self.review_provider(prompt, *args)
+
+        result = review.run(self.live, self.work, self.model, 1, resume)
+        self.assertEqual((result["reused"], result["new_checks"]), (1, 2))

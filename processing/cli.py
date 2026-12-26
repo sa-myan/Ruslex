@@ -157,6 +157,12 @@ def main(argv=None):
     audit_output.add_argument("--details", action="store_true")
     audit_output.add_argument("--compact", action="store_true", help="Group open findings with brief context, after repair if confirmed")
     audit_dictionary.add_argument("--confirm", action="store_true")
+    resolve_dictionary = commands.add_parser("dictionary-resolve",help="Internal stages of dictionary-finish")
+    resolve_dictionary.add_argument("step",choices=["prepare","run","apply"])
+    resolve_dictionary.add_argument("--model")
+    resolve_dictionary.add_argument("--reuse")
+    resolve_dictionary.add_argument("--workers",type=int,choices=range(1,MAX_WORKERS+1),default=2)
+    resolve_dictionary.add_argument("--confirm",action="store_true")
     adverbs = commands.add_parser("adverb-repair", help="Audit comparative components and quantity senses offline")
     adverbs.add_argument("--lemma", required=True, choices=["мало","много"])
     adverbs.add_argument("--confirm", action="store_true")
@@ -803,6 +809,20 @@ def main(argv=None):
             from .workspace_upgrade import upgrade
 
             result = upgrade(LIVE_DB, workspace_dir(args.name), confirmed=args.confirm)
+        elif args.command == "dictionary-resolve":
+            from . import dictionary_finish, dictionary_review, context_meanings
+            work = WORK_ROOT / "audits" / "dictionary-review"
+            if args.confirm != (args.step != "run"):
+                parser.error("Only prepare and apply require --confirm")
+            if args.model:
+                context_meanings._model(args.model)
+            if args.step == "prepare":
+                gaps = workspace_dir(args.reuse) if args.reuse else None
+                result = dictionary_finish.prepare(LIVE_DB,BACKUP_ROOT,gaps)
+            elif args.step == "run":
+                result = dictionary_review.run(LIVE_DB,work,args.model,args.workers)
+            else:
+                result = dictionary_finish.finish(LIVE_DB,BACKUP_ROOT,work,args.model)
         elif args.command == "dictionary-audit":
             from .dictionary_audit import run as dictionary_audit
             result = dictionary_audit(LIVE_DB, BACKUP_ROOT, confirmed=args.confirm, details=args.details, compact=args.compact)
