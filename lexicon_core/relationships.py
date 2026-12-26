@@ -131,6 +131,12 @@ def paronym_scopes(db, *, pending=False):
         sources.append(
             ("paronym_review_items", "review_status IN ('pending','deferred')")
         )
+        sources.append(
+            (
+                "relationship_review_items",
+                "relation_type='paronym' AND review_status IN ('pending','deferred')",
+            )
+        )
     for table, condition in sources:
         if not db.execute(
             "SELECT 1 FROM sqlite_master WHERE name=?", (table,)

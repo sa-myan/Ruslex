@@ -10,9 +10,7 @@ export class ApiError extends Error {
 }
 
 function csrfToken(): string {
-  const cookie = document.cookie
-    .split('; ')
-    .find((part) => part.startsWith('csrftoken='));
+  const cookie = document.cookie.split('; ').find((part) => part.startsWith('csrftoken='));
 
   return cookie ? decodeURIComponent(cookie.slice('csrftoken='.length)) : '';
 }
@@ -33,7 +31,11 @@ export async function request<T>(url: string, options: RequestInit = {}): Promis
 
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
     headers.set('X-CSRFToken', csrfToken());
-    if (options.body !== undefined && !headers.has('Content-Type')) {
+    if (
+      options.body !== undefined &&
+      !(options.body instanceof FormData) &&
+      !headers.has('Content-Type')
+    ) {
       headers.set('Content-Type', 'application/json');
     }
   }

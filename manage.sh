@@ -11,6 +11,7 @@ maintain_web_images() {
   python3 -B scripts/reclaim.py maintain --build web >&2 || echo 'Extended storage maintenance failed. See ./manage.sh storage reclaim plan.' >&2
 }
 case "$command" in
+  automation) exec python3 -B scripts/review_runner.py "$@" ;;
   storage)
     if [ "${1:-}" = reclaim ]; then
       shift
@@ -64,5 +65,5 @@ case "$command" in
       -e DJANGO_SECRET_KEY=isolated-smoke-test-only \
       --entrypoint python ruslex:local /app/scripts/smoke_test.py
     ;;
-  *) printf '%s\n' 'Usage: ./manage.sh {init|publish|unpublish|doctor|lock|build|migrate|repair|deploy|health|status|logs|check|storage|backup|restore|start|stop|disable|remove-containers|admin|shell|test}';;
+  *) printf '%s\n' 'Usage: ./manage.sh {init|publish|unpublish|doctor|lock|build|migrate|repair|deploy|health|status|logs|check|storage|backup|restore|start|stop|disable|remove-containers|admin|shell|test|automation}';;
 esac

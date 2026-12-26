@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { canEdit } from '../lib/session';
+  import IntelligentReview from './IntelligentReview.svelte';
   import { onMount } from 'svelte';
   import { request } from '../lib/http';
   import { errorMessage } from '../lib/errors';
@@ -100,6 +102,7 @@
     </p>
   </div>
 </header>
+{#if $canEdit}<IntelligentReview />{/if}
 
 {#if error}
   <div class="alert alert-error mb-4" role="alert">

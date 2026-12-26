@@ -430,6 +430,21 @@ def undo_proposal(db, event):
                 or json.loads(current[1])[-1:] != [marker]
             ):
                 raise ValueError("A consolidated family decision has changed")
+    if created and created[-1]["table"] == "reverse_link":
+        from . import relationships
+
+        link = created.pop()["row"]
+        rid = link["id"]
+        if repair.rows(db, "SELECT * FROM lexeme_relations WHERE id=?", (rid,)) != [
+            link
+        ]:
+            raise ValueError("The reversed link has since changed")
+        a, b = link["target_lexeme_id"], link["source_lexeme_id"]
+        relationships.check_change(db, a, b, "derivation", None, None, replacing=rid)
+        db.execute(
+            "UPDATE lexeme_relations SET source_lexeme_id=?,target_lexeme_id=? WHERE id=?",
+            (a, b, rid),
+        )
     for record in created:
         table = record["table"]
         if table not in {"family_members", "lexeme_relations"} or repair.rows(

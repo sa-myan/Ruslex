@@ -7,6 +7,7 @@ retaining every existing audit, authorization and append-only promotion guard.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -551,6 +552,18 @@ def finalize(
             )
         if expected:
             raise RuntimeError("Incomplete enrichment; finish book-run")
+    if expected := os.getenv("RUSLEX_REVIEWED_BOOK"):
+        from .intelligent_worker import book_revision, checksum
+
+        if book_revision(workspace) != expected:
+            raise ValueError(
+                "The reviewed candidate changed. Repeat the import rehearsal."
+            )
+        upload = Path(
+            json.loads((workspace / "book-import.json").read_text())["ocr_source"]
+        )
+        if checksum(upload) != (workspace / "upload.sha256").read_text():
+            raise ValueError("The reviewed OCR input changed")
     prior = workspace / "promotion.json"
     from lexicon_core import repair
 

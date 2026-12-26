@@ -3,6 +3,12 @@
 All commands run from `/srv/apps/ruslex` over SSH unless otherwise stated.
 Use [VPS_FOUNDATIONS.md](VPS_FOUNDATIONS.md) for the underlying server layout.
 
+## Dashboard processing
+
+See [Intelligent review](INTELLIGENT_REVIEW.md) for the one-time runner setup,
+review permissions, recovery and approval boundaries. Check
+`./manage.sh automation status` and let active work finish before a deployment.
+
 ## Public book reading
 
 Sign in as a superuser and open **Django Admin → Accounts → Site options**.

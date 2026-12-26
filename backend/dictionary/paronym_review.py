@@ -156,7 +156,15 @@ def _undo(item: dict) -> None:
 
 
 @transaction.atomic(using=LEXICON)
-def decide(item_id: int, action: object, notes: object = "", *, actor="manual", explanation=None) -> dict:
+def decide(
+    item_id: int,
+    action: object,
+    notes: object = "",
+    *,
+    actor="manual",
+    explanation=None,
+    refined_scope=None,
+) -> dict:
     if not installed():
         raise BadRequest("Paronym review is not initialized")
     if (
@@ -187,6 +195,20 @@ def decide(item_id: int, action: object, notes: object = "", *, actor="manual", 
             )
         if any(w is None or w["hidden"] for w in current["words"]):
             raise BadRequest("Both paronym words must be available in the dictionary")
+        if refined_scope is not None:
+            from lexicon_core.relationships import narrower
+
+            original = item["source_sense_id"], item["target_sense_id"]
+            if (
+                current["synonyms"]
+                or len(refined_scope) != 2
+                or not narrower([tuple(refined_scope)], original)
+            ):
+                raise BadRequest("Inspect competing links before refining")
+            # Keep the original proposal and the audit checkpoint unchanged.
+            item = dict(
+                item, source_sense_id=refined_scope[0], target_sense_id=refined_scope[1]
+            )
         for wid, sid in ((a, item["source_sense_id"]), (b, item["target_sense_id"])):
             if sid is not None and not legacy_rows(
                 "SELECT id FROM senses WHERE id=%s AND lexeme_id=%s AND active=1",
@@ -214,7 +236,7 @@ def decide(item_id: int, action: object, notes: object = "", *, actor="manual", 
                 item["source_sense_id"],
             ],
         )
-        if explanation is not None and (existing or removed):
+        if (explanation is not None or refined_scope is not None) and (existing or removed):
             raise BadRequest("An existing link requires individual review")
         if not existing:
             result = save_relation(

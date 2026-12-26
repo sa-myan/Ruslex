@@ -129,6 +129,20 @@ finish_dictionary() {
 command=${1:-help}
 shift || true
 case "$command" in
+  intelligent-worker)
+    [ "$#" -eq 2 ] && [ "${#1}" -eq 24 ] || exit 2
+    case "$1" in *[!a-f0-9]*) exit 2 ;; esac
+    case "$2" in
+      rehearse)
+        compose run --rm --no-deps -T rehearsal python -m processing.intelligent_worker rehearse "$1" ;;
+      stage|infer)
+        ensure_state
+        root=$(sed -n 's/^DATA_ROOT=//p' .env | tail -n 1)
+        python3 -B scripts/storage.py check worker
+        compose run --rm --no-deps -T -v "$root/admin/intelligent/$1/input:/incoming:ro" worker python -m processing.intelligent_worker "$2" "$1" ;;
+      *) exit 2 ;;
+    esac
+    ;;
   jobs)
     python3 scripts/processing_jobs.py "$@"
     ;;
@@ -436,7 +450,12 @@ case "$command" in
     # Do not override the independent models recorded by book-run.
     if [ -n "$finish_limit" ]; then set -- --workers "$finish_limit"; fi
     setup_media
-    compose run --rm --no-deps promoter python -m processing.cli book-promote "$name" --confirm
+    if [ -n "${RUSLEX_REVIEWED_BOOK:-}" ]; then
+      python3 -B scripts/storage.py check promoter
+      compose run --rm --no-deps -T -e RUSLEX_REVIEWED_BOOK promoter python -m processing.cli book-promote "$name" --confirm
+    else
+      compose run --rm --no-deps promoter python -m processing.cli book-promote "$name" --confirm
+    fi
     ensure_state
     compose run --rm --no-deps promoter python -m processing.cli book-reconcile-new "$name" --associate-only --confirm
     compose run --rm --no-deps worker python -m processing.cli book-stress-run "$name" "$@"
@@ -457,6 +476,10 @@ case "$command" in
       compose run --rm --no-deps promoter python -m processing.cli book-reference-review apply "$name" --review-import --confirm
       compose run --rm --no-deps worker python -m processing.cli identity-audit run "$name" --scope imported-gaps --model "$reference_model" "$@"
       compose run --rm --no-deps promoter python -m processing.cli identity-audit apply "$name" --scope imported-gaps --confirm
+    fi
+    if [ -n "${RUSLEX_REVIEWED_BOOK:-}" ]; then
+      echo "Imported book. The dashboard will review pending items separately."
+      exit 0
     fi
     finish_dictionary "$reference_model" "${2:-2}" "" "$name"
     echo 'Book finish succeeded. Full audit saved in /work/audits/dictionary-review/latest.json.'

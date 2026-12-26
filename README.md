@@ -1,14 +1,15 @@
 # Ruslex — Russian lexicon
 
 A personal Russian dictionary with Django 5.2, Svelte 5, SQLite and Docker
-Compose. The app is standalone and reuses your existing shared Caddy proxy;
-new textbooks are processed by **separate on-demand VPS commands**, never
-inside a web request.
+Compose. The app reuses the shared Caddy proxy. Start reviews and book imports
+from **Processing → Intelligent review** or use the VPS commands. A separate
+runner coordinates jobs outside web requests.
 
 ## Start here
 
 | You want to… | Read |
 | --- | --- |
+| Set up dashboard reviews, optional model checks and book imports | [Intelligent review](docs/INTELLIGENT_REVIEW.md) |
 | Track milestones, release criteria and the stabilization checklist | [Release plan](docs/ROADMAP.md) |
 | Understand review queues, optional proofreading and Edit mode | [Review and editing](docs/REVIEW.md) |
 | Upgrade the repaired app/database, audit evidence/examples, and verify behavior | [Core repair release](docs/CORE_REPAIR_RELEASE.md) |
