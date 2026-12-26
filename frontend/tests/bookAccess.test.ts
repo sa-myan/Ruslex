@@ -2,12 +2,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { get } from 'svelte/store';
-import { request, mutate } from '../src/lib/http';
+import { request } from '../src/lib/http';
 import { canReview, user } from '../src/lib/session';
 import Books from '../src/pages/Books.svelte';
 import TextbookPage from '../src/pages/TextbookPage.svelte';
 
-vi.mock('../src/lib/http', () => ({ request: vi.fn(), mutate: vi.fn() }));
+vi.mock('../src/lib/http', () => ({ request: vi.fn() }));
 const guest = {
   authenticated: false,
   username: null,
@@ -31,32 +31,14 @@ afterEach(async () => {
   sessionStorage.clear();
 });
 
-it('offers the owner an explicit choice to publish and a one-click way to close access', async () => {
-  const owner = {
-    ...guest,
-    authenticated: true,
-    username: 'admin',
-    can_review: true,
-    can_manage_books: true,
-  };
-  user.set(owner);
-  vi.mocked(request).mockResolvedValueOnce(owner).mockResolvedValueOnce([book]);
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+it('keeps site settings out of the book catalogue for administrators', async () => {
+  user.set({ ...guest, authenticated: true, username: 'admin', is_staff: true, can_review: true });
+  vi.mocked(request).mockResolvedValueOnce([book]);
   component = mount(Books, { target: document.body });
   flushSync();
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Public reading is off'));
-  const button = document.querySelector<HTMLButtonElement>('section button')!;
-  button.click();
-  expect(mutate).not.toHaveBeenCalled();
-  vi.mocked(mutate).mockResolvedValueOnce({ public_books: true });
-  button.click();
-  expect(mutate).toHaveBeenCalledWith('/api/book-access', 'POST', { public_books: true });
-  await vi.waitFor(() => expect(button.textContent).toContain('Turn off public reading'));
-  vi.mocked(mutate).mockResolvedValueOnce({ public_books: false });
-  button.click();
-  expect(mutate).toHaveBeenLastCalledWith('/api/book-access', 'POST', { public_books: false });
-  await vi.waitFor(() => expect(get(user)?.public_books).toBe(false));
-  expect(confirm).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(document.querySelector('a[href="/books/2"]')).toBeTruthy());
+  expect(document.querySelector('button')).toBeNull();
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/books');
 });
 
 it('allows a visitor to browse published books without access to settings or review', async () => {

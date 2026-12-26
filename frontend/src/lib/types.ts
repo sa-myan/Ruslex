@@ -9,7 +9,6 @@ export interface User {
   can_query: boolean;
   can_operations?: boolean;
   public_books?: boolean;
-  can_manage_books?: boolean;
   is_staff: boolean;
   registration_open: boolean;
   csrf_token: string;

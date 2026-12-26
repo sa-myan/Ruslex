@@ -12,10 +12,13 @@ def check_public_reader(
     """Exercise both directions with the same clients and URLs."""
     import hashlib
     from django.contrib.auth.models import User
-    from django.test import Client
+    from django.test import Client, override_settings
+    from django.urls import reverse
     from accounts.models import SiteOptions
 
-    toggle = "/api/book-access"
+    toggle = reverse(
+        "admin:accounts_siteoptions_change", args=[SiteOptions.current().pk]
+    )
     page = "/api/textbook-pages/1"
     index = "/api/books/1/pages"
     image_bytes = b"synthetic illustration"
@@ -30,34 +33,79 @@ def check_public_reader(
     owner = Client(enforce_csrf_checks=True)
     owner.force_login(User.objects.create_superuser("reader-owner", password=None))
     staff = Client(enforce_csrf_checks=True)
-    staff.force_login(User.objects.create_user("reader-staff", is_staff=True))
-    state = owner.get("/api/auth/me").json()
-    check(
-        state["can_manage_books"] and not state["public_books"],
-        "Reader defaults to private",
-    )
-    for client in (anonymous, reviewer, editor, staff):
+    manager = User.objects.create_user("reader-staff", is_staff=True)
+    staff.force_login(manager)
+    check(not SiteOptions.current().public_books, "Reader defaults to private")
+
+    # Admin templates should also render in CI without a collected static manifest.
+    with override_settings(
+        STORAGES={
+            "staticfiles": {
+                "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"
+            }
+        }
+    ):
+        landing = owner.get(reverse("admin:accounts_siteoptions_changelist"))
+        form = owner.get(toggle)
         check(
-            not client.get("/api/auth/me").json()["can_manage_books"]
-            and json_request(client, "post", toggle, {"public_books": True}).status_code
-            == 403,
-            "Reading, editing or staff access cannot publish books",
+            landing.status_code == 302
+            and landing.url == toggle
+            and form.status_code == 200
+            and b'name="public_books"' in form.content
+            and b'name="registration_open"' in form.content,
+            "Site options opens both access settings directly",
         )
-    check(
-        owner.post(toggle, {"public_books": True}).status_code == 403
-        and json_request(owner, "post", toggle, {"public_books": "false"}).status_code
-        == 400
-        and anonymous.get(image).status_code == 403,
-        "CSRF and explicit boolean required to change access",
-    )
-    registration = SiteOptions.current().registration_open
-    for public in (True, True, False):
-        response = json_request(owner, "post", toggle, {"public_books": public})
+        for client in (anonymous, reviewer, editor, staff):
+            check(
+                client.get(toggle).status_code in (302, 403),
+                "Ordinary accounts cannot open site options",
+            )
+        manager.user_permissions.add(
+            Permission.objects.get(
+                content_type__app_label="accounts", codename="change_siteoptions"
+            )
+        )
+        staff_form = staff.get(toggle)
         check(
-            response.status_code == 200
-            and response.json()["public_books"] is public
-            and SiteOptions.current().registration_open == registration,
-            "Reader setting is idempotent and independent of registration",
+            staff_form.status_code == 200
+            and b'name="public_books"' not in staff_form.content
+            and b'name="registration_open"' in staff_form.content,
+            "Delegated registration access keeps public reading read-only",
+        )
+
+    def save(client, **fields):
+        return client.post(
+            toggle,
+            {
+                "csrfmiddlewaretoken": client.cookies["csrftoken"].value,
+                "_save": "Save",
+                **fields,
+            },
+        )
+
+    check(
+        owner.post(toggle, {"public_books": "on"}).status_code == 403
+        and json_request(
+            owner, "post", "/api/book-access", {"public_books": True}
+        ).status_code
+        == 404
+        and anonymous.get(image).status_code == 403,
+        "CSRF is enforced and the former publishing API is absent",
+    )
+    check(
+        save(staff, registration_open="on", public_books="on").status_code == 302
+        and SiteOptions.current().registration_open
+        and not SiteOptions.current().public_books,
+        "Registration staff cannot publish books through submitted form fields",
+    )
+    for public in (True, False):
+        fields = {"public_books": "on"} if public else {}
+        response = save(owner, registration_open="on", **fields)
+        check(
+            response.status_code == 302
+            and SiteOptions.current().public_books is public
+            and SiteOptions.current().registration_open,
+            "Admin saves book visibility independently of registration",
         )
         guest = anonymous.get("/api/auth/me").json()
         check(
@@ -93,6 +141,9 @@ def check_public_reader(
             and reviewer.get(index).status_code == 200,
             "Reviewers retain access in both modes",
         )
+
+    save(staff)
+    check(not SiteOptions.current().registration_open, "Restore registration default")
 
 
 def run(check, json_request, anonymous, reviewer, editor, connections):

@@ -5,11 +5,14 @@ Use [VPS_FOUNDATIONS.md](VPS_FOUNDATIONS.md) for the underlying server layout.
 
 ## Public book reading
 
-Sign in as a Django superuser and open **Books**. Choose **Allow public reading**
-and confirm to let anyone read all current and future books. Choose **Turn off
-public reading** to restore reviewer-only access immediately for new requests.
-Editors also have reviewer access. Ordinary staff, editors and reviewers cannot
-change this setting. The default is off.
+Sign in as a superuser and open **Django Admin → Accounts → Site options**.
+The same form controls registration and public reading. Check **Allow public
+book reading** to let anyone read all current and future books, or clear it to
+limit full pages to reviewers and editors. Select **Save**. The change applies
+to the next request. Only superusers can change public reading, even if other
+staff have permission to manage registration.
+
+Public reading starts off. Upgrading preserves the current setting.
 
 The switch covers the page index, full OCR pages and page illustrations,
 including direct links. Original PDFs and review tools keep their existing
