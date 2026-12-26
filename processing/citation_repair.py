@@ -92,6 +92,50 @@ def _span(page, surface):
         return matches[0]
 
 
+def _quotation_bounds(page, quote):
+    if page.count(quote) != 1:
+        return
+    offset = page.index(quote)
+    normalized = book_refs.citation_text(page)
+    # A cut after работ in работал would manufacture a genitive plural.
+    for edge in (offset, offset + len(quote)):
+        if 0 < edge < len(page) and re.fullmatch(
+            r"[\w‑-]{2}", normalized[edge - 1 : edge + 1]
+        ):
+            return
+    return offset, offset + len(quote)
+
+
+def _quantity_span(page, surface, context, lemma, pos):
+    """Verify the actual excerpt when a page contains several uses."""
+    if usage.spelling(surface) != lemma:
+        return
+    try:
+        quote = book_refs.exact_proof(page, surface, context)
+    except ValueError:
+        return
+    bounds = _quotation_bounds(page, quote)
+    if not bounds or usage.quantity_reading(lemma, quote) != pos:
+        return
+    span = None
+    for token in search.TOKEN.finditer(book_refs.citation_text(page)):
+        if usage.spelling(token[0]) != lemma:
+            continue
+        start, end = token.span()
+        # Include the token itself while normalizing to preserve adjacent spaces.
+        before = usage.spelling(page[:end])[: -len(lemma)]
+        after = usage.spelling(page[start:])[len(lemma) :]
+        role = usage.quantity_role(lemma, before, after)
+        if role and role != pos:
+            # A second occurrence may independently support the current owner.
+            return
+        if bounds[0] <= start and end <= bounds[1]:
+            if role != pos or not _usable_position(page, start):
+                return
+            span = span or (start, page[start:end])
+    return span
+
+
 def extend_excerpt(page, surface, context):
     """Extend a verbatim fragment to the adjacent token in the same sentence.
 
@@ -145,7 +189,7 @@ class Destinations:
             )
         }
 
-    def find(self, wid, data, page, reason):
+    def find(self, wid, data, page, reason, *, repeated_quote=None):
         w = self.words[wid]
         pid, surface = data["page_id"], data["surface"]
         if wid in self.excluded:
@@ -157,18 +201,8 @@ class Destinations:
             options = self.owners.get(owner, [])
         elif reason == "reference_grammar" and w["entry_type"] == "word":
             lemma = w["lemma"]
-            if lemma in usage.QUANTITY | {"сколько"} and w["pos"] == "ADVB":
-                pos = "NUMR"
-            elif (
-                lemma == "сколько"
-                and w["pos"] == "NUMR"
-                and re.search(
-                    r"\bсколько\s+сто(?:ит|ят)\s+(?:этот|эта|это|эти)\b",
-                    usage.key(page),
-                )
-            ):
-                pos = "ADVB"
-            else:
+            pos = usage.quantity_reading(lemma, repeated_quote or page)
+            if not pos or w["pos"] not in {"ADVB", "NUMR"} or pos == w["pos"]:
                 return
             options = [i for i in self.owners[lemma] if self.words[i]["pos"] == pos]
         else:
@@ -185,7 +219,12 @@ class Destinations:
             or usage.context_conflict(dst["lemma"], dst["pos"], page)
         ):
             return
-        span = _span(page, surface)
+        if repeated_quote is not None:
+            span = _quantity_span(
+                page, surface, repeated_quote, dst["lemma"], dst["pos"]
+            )
+        else:
+            span = _span(page, surface)
         if not span:
             return
         start, raw = span
@@ -277,13 +316,8 @@ def recheck_quantity(db, move, key, destinations, occupied):
         match = search.TOKEN.match(normalized, start)
         if not match or match.end() != start + len(span[1]):
             return
-        # The neighboring subject or verb must also be complete. For
-        # instance, a quotation ending in работ can cut off работал.
-        for edge in (offset, offset + len(quote)):
-            if 0 < edge < len(page) and re.fullmatch(
-                r"[\w‑-]{2}", normalized[edge - 1 : edge + 1]
-            ):
-                return dict(result, result="review")
+        if not _quotation_bounds(page, quote):
+            return dict(result, result="review")
         if _usable_position(page, start):
             if usage.quantity_conflict(lemma, "NUMR", quote):
                 reading = wid

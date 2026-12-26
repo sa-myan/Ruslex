@@ -709,7 +709,7 @@ def apply(source, work, backups, *, confirmed):
                 )}
                 for example in result["new_examples"]:
                     russian = russian_text.checked(example["russian"])
-                    if word_usage.context_conflict(word["lemma"], word["pos"], russian) or word_usage.sibling_evidence(
+                    if word_usage.context_conflict(word["lemma"], word["pos"], russian, english=example.get("english")) or word_usage.sibling_evidence(
                         word["lemma"], word["pos"], alternatives, russian
                     ):
                         changed["held_grammar_examples"] += 1

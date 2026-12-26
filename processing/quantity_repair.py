@@ -177,18 +177,18 @@ def question_example(db, sid, eid, pos):
     if not editable(db, "senses", source):
         return
     rows = repair.rows(db, "SELECT * FROM examples WHERE id=?", (eid,))
-    if (
-        not rows
-        or not editable(db, "examples", rows[0])
-        or db.execute(
-            "SELECT 1 FROM example_patterns WHERE example_id=?", (eid,)
-        ).fetchone()
-    ):
+    if not rows or not editable(db, "examples", rows[0]):
         return
     example = rows[0]
-    cue = r"\b(?:costs?|price|how much)\b" if price else r"\bhow many\b"
-    if not re.search(cue, example["english"] or "", re.I):
-        return
+    english = example["english"] or ""
+    if price:
+        if not re.search(r"\b(?:costs?|price|how much)\b", english, re.I):
+            return
+        cues = {"how much"}
+    else:
+        cues = set(re.findall(r"\b(?:how|so) (?:many|much)\b", english.lower()))
+        if len({cue.split()[0] for cue in cues}) != 1:
+            return
     choices = []
     for sense in repair.rows(
         db,
@@ -196,9 +196,7 @@ def question_example(db, sid, eid, pos):
         WHERE l.lemma='сколько' AND l.pos=? AND l.entry_type='word' AND l.human_status!='hidden' AND s.active=1""",
         (target_pos,),
     ):
-        if ("how much" if price else "how many") not in _glosses(
-            sense["meaning"]
-        ) or not editable(db, "senses", sense):
+        if not cues <= _glosses(sense["meaning"]) or not editable(db, "senses", sense):
             continue
         texts = [
             r[0]
@@ -217,10 +215,61 @@ def question_example(db, sid, eid, pos):
             choices.append(sense)
     if len(choices) == 1:
         s = choices[0]
-        return dict(
+        action = dict(
             action="example",
             source=sid,
             target=s["id"],
             example_id=eid,
             target_entry=s["lexeme_id"],
         )
+        links = repair.rows(
+            db, "SELECT * FROM example_patterns WHERE example_id=?", (eid,)
+        )
+        if not links:
+            return action
+        if len(links) != 1 or price:
+            return
+        link = links[0]
+        if not link["model"] or link["model"].casefold().startswith(
+            ("manual", "editor", "human")
+        ):
+            return
+        patterns = [p for p in _patterns(db, sid) if p["id"] == link["pattern_id"]]
+        if len(patterns) != 1:
+            return
+        pattern = patterns[0]
+        if (
+            not editable(db, "patterns", pattern)
+            or not usage.quantity_pattern("сколько", [pattern["pattern"]])
+            or link["example_hash"]
+            != repair.fingerprint(repair.record_content("examples", example))
+            or link["pattern_hash"]
+            != repair.fingerprint(repair.record_content("patterns", pattern))
+        ):
+            return
+        matches = _same_pattern(db, s["id"], pattern["pattern"])
+        if len(matches) == 1:
+            return dict(
+                action, source_pattern=pattern["id"], destination_pattern=matches[0]
+            )
+
+
+def move_example(db, action):
+    """Move both sides of the validated example-pattern link in one transaction."""
+    changed = db.execute(
+        "UPDATE examples SET sense_id=? WHERE id=? AND sense_id=? AND active=1",
+        (action["target"], action["example_id"], action["source"]),
+    )
+    if changed.rowcount != 1:
+        raise RuntimeError("Example changed. Rolled back.")
+    if "source_pattern" in action:
+        changed = db.execute(
+            "UPDATE example_patterns SET pattern_id=? WHERE example_id=? AND pattern_id=?",
+            (
+                action["destination_pattern"],
+                action["example_id"],
+                action["source_pattern"],
+            ),
+        )
+        if changed.rowcount != 1:
+            raise RuntimeError("Grammar link changed. Rolled back.")

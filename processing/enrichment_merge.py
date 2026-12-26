@@ -165,7 +165,7 @@ def apply_enrichment(workspace: Path) -> dict:
             senses, indices = [], {}
             for i, sense in enumerate(item["senses"]):
                 if (row["pos"] == "ADVB" and word_usage.quantity_pattern(row["lemma"], sense["patterns"])) or any(
-                    word_usage.context_conflict(row["lemma"], row["pos"], example["russian"])
+                    word_usage.context_conflict(row["lemma"], row["pos"], example["russian"], english=example.get("english"))
                     for example in sense["examples"]
                 ):
                     counter = "held_quantity_senses" if row["lemma"] in word_usage.QUANTITY else "held_grammar_senses"

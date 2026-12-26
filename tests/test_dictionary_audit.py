@@ -730,3 +730,184 @@ class DictionaryAuditTests(unittest.TestCase):
                 "Вот наша квартира. Комната на юге.", "комната", "Вот наша квартира."
             )
         )
+
+    def test_price_and_count_references_follow_the_quoted_use(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+                INSERT INTO lexemes(id,lemma,pos) VALUES
+                    (31,'много','ADVB'),(32,'много','NUMR'),
+                    (34,'сколько','ADVB'),(35,'сколько','NUMR');
+                INSERT INTO pages VALUES
+                (109,1,109,109,'Сколько они стоят? — Сколько стоит эта книга?
+— 140 рублей. Сколько они стоят?','fixture'),
+                (525,2,525,525,'Студенты спросили преподавателя, сколько стоит проездной билет на все виды транспорта.','fixture'),
+                (654,2,654,654,'Сколько стоит билет в разных видах транспорта?','fixture'),
+                (658,2,658,658,'Хотя́ в Москве́ мно́го кинотеа́тров, ...
+Хотя́ в метро́ всегда́ мно́го люде́й, ...','fixture'),
+                (700,2,700,700,'Там было много медицинских инструментов и много разных лекарств.','fixture');
+                INSERT INTO lexeme_pages VALUES
+                (35,109,'сколько','— Сколько стоит эта книга? — 140 рублей.',3),
+                (35,525,'сколько','Студенты спросили преподавателя, сколько стоит проездной билет на все виды транспорта.',1),
+                (35,654,'сколько','Сколько стоит билет в разных видах транспорта?',1),
+                (31,658,'много','Хотя́ в метро́ всегда́ мно́го люде́й, ...',2),
+                (32,658,'много','Хотя́ в Москве́ мно́го кинотеа́тров, ...',2),
+                (31,700,'много','Там было много медицинских инструментов и много разных лекарств.',2);
+            """)
+        report = dictionary_audit.run(self.live, self.backups)
+        self.assertEqual(
+            [line for line in report["grammar_changes"] if "сколько" in line or "много" in line],
+            [
+                "page ID 109 · сколько · entry 35 → entry 34",
+                "page ID 525 · сколько · entry 35 → entry 34",
+                "page ID 654 · сколько · entry 35 → entry 34",
+                "page ID 658 · много · entry 31 → already linked",
+                "page ID 700 · много · entry 31 → entry 32",
+            ],
+        )
+        self.assertEqual(report["grammar_sample"], ["9 печь (NOUN) · Они пекут хлеб."])
+        result = self.run_audit(True)
+        self.assertEqual(result["held_after"].get("reference_grammar", 0), 0)
+        with read_database(self.live) as db:
+            self.assertEqual(
+                {(w, p) for w, p, s in dictionary_audit._links(db) if w >= 31},
+                {(34, 109), (34, 525), (34, 654), (32, 658), (32, 700)},
+            )
+            start, original = db.execute(
+                "SELECT start,original FROM _rx_book_attestations WHERE page_id=109"
+            ).fetchone()
+            self.assertEqual(
+                (start, original), (len("Сколько они стоят? — "), "Сколько")
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT context FROM lexeme_pages WHERE page_id=658"
+                ).fetchone()[0],
+                "Хотя́ в Москве́ мно́го кинотеа́тров, ...",
+            )
+        self.assertEqual(self.run_audit(True)["repairs"], {})
+
+    def test_mixed_unanchored_and_curated_pages_stay_intact(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+                INSERT INTO lexemes(id,lemma,pos) VALUES (31,'много','ADVB'),(32,'много','NUMR');
+                INSERT INTO pages VALUES
+                (21,1,21,21,'Он много читает. Здесь много книг.','fixture'),
+                (22,1,22,22,'Здесь много книг. Там много книг.','fixture'),
+                (23,1,23,23,'Здесь много книг. Там много книг.','fixture'),
+                (24,1,24,24,'Здесь много книг. Там много книг.','fixture');
+                INSERT INTO lexeme_pages VALUES
+                (31,21,'много','Здесь много книг.',2),
+                (31,22,'много','У Иры много книг.',2),
+                (31,23,'много','много книг.',2),
+                (31,24,'много','Здесь много книг.',2);
+                INSERT INTO _rx_evidence VALUES (31,24,'много','x','human_keep','','human');
+            """)
+        self.assertEqual(self.run_audit(True)["held_after"]["reference_grammar"], 4)
+        with read_database(self.live) as db:
+            self.assertEqual(
+                {(w, p) for w, p, s in dictionary_audit._links(db) if w >= 31},
+                {(31, p) for p in range(21, 25)},
+            )
+
+    def test_example_transfers_keep_matching_pattern_and_origin(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+                INSERT INTO lexemes(id,lemma,pos) VALUES (34,'сколько','ADVB'),(35,'сколько','NUMR');
+                INSERT INTO senses(id,lexeme_id,meaning) VALUES
+                  (44,34,'how much, how many'),(45,35,'how many; how much'),
+                  (46,34,'so much, so many'),(47,35,'so many; so much');
+                INSERT INTO patterns SELECT id+10,id,'сколько кого/чего? (род.)',1 FROM senses WHERE id>=44;
+                INSERT INTO examples VALUES
+                  (61,44,'Сколько книг ты взял в библиотеке?','How many books did you borrow from the library?',1),
+                  (62,44,'Сколько гостей придёт и сколько воды нужно купить?','How many guests are coming, and how much water do we need to buy?',1),
+                  (63,46,'Сколько здесь людей!','There are so many people here!',1),
+                  (64,46,'Сколько снега выпало!','So much snow fell!',1),
+                  (65,44,'Сколько книг ты прочитал?','How many books did you read?',1),
+                  (66,44,'Сколько книг ты купил?','How many books did you buy?',1),
+                  (67,44,'Сколько сейчас времени?','What time is it?',1);
+            """)
+            for e in repair.rows(db, "SELECT * FROM examples WHERE id>=61"):
+                pattern = repair.rows(
+                    db, "SELECT * FROM patterns WHERE sense_id=?", (e["sense_id"],)
+                )[0]
+                db.execute(
+                    "INSERT INTO example_patterns VALUES(?,?,?,?,?)",
+                    (
+                        e["id"],
+                        pattern["id"],
+                        (
+                            repair.fingerprint(repair.record_content("examples", e))
+                            if e["id"] != 65
+                            else "stale"
+                        ),
+                        repair.fingerprint(repair.record_content("patterns", pattern)),
+                        "manual" if e["id"] == 66 else "model",
+                    ),
+                )
+                repair.set_origin(db, "examples", e["id"], "ai")
+        result = self.run_audit(True)
+        self.assertEqual(result["repairs"]["example"], 4)
+        with read_database(self.live) as db:
+            self.assertEqual(
+                dict(db.execute("SELECT id,sense_id FROM examples WHERE id>=61")),
+                {61: 45, 62: 45, 63: 47, 64: 47, 65: 44, 66: 44, 67: 44},
+            )
+            self.assertEqual(
+                dict(db.execute("SELECT example_id,pattern_id FROM example_patterns")),
+                {61: 55, 62: 55, 63: 57, 64: 57, 65: 54, 66: 54, 67: 54},
+            )
+            for e in repair.rows(db, "SELECT * FROM examples WHERE id>=61"):
+                self.assertEqual(repair.origin(db, "examples", e)["origin"], "ai")
+        self.assertEqual(self.run_audit(True)["repairs"], {})
+
+    def test_import_guard_validates_unanimous_uses_even_with_short_quote(self):
+        conflict = word_usage.context_conflict
+        self.assertTrue(
+            conflict(
+                "сколько",
+                "NUMR",
+                "Сколько",
+                page="Сколько стоит билет? Сколько они стоят?",
+            )
+        )
+        self.assertTrue(conflict("много", "ADVB", "много свободного времени"))
+        self.assertTrue(conflict("много", "ADVB", "много улиц, много трамваев"))
+        self.assertFalse(
+            conflict(
+                "много", "ADVB", "Я буду много работать, чтобы заработать много денег."
+            )
+        )
+        self.assertFalse(conflict("сколько", "NUMR", "Сколько стоит книг на полке?"))
+        self.assertFalse(conflict("сколько", "ADVB", "Сколько сейчас времени?"))
+        self.assertFalse(conflict("много", "ADVB", "Я много раз бывал в Москве."))
+
+    def test_future_book_associates_only_clear_unclaimed_uses(self):
+        from processing import book_attribution
+
+        with write_database(self.live) as db:
+            db.executescript("""
+              INSERT INTO lexemes(id,lemma,pos) VALUES
+              (31,'много','ADVB'),(32,'много','NUMR'),(34,'сколько','ADVB'),(35,'сколько','NUMR');
+              INSERT INTO pages VALUES
+              (51,2,51,51,'У меня мно́го люде́й.','fixture'),
+              (52,2,52,52,'Сколько стоит проездной билет?','fixture'),
+              (53,2,53,53,'Сколько книг ты взял?','fixture'),
+              (54,2,54,54,'Фильм «Он много читает».','fixture'),
+              (55,2,55,55,'Он много работает. У него много книг.','fixture');
+            """)
+
+            def scan():
+                return book_attribution._scan(
+                    db, paradigms.analyzer(), 2, set(), {31, 32, 34, 35}
+                )[0]
+
+            self.assertEqual(
+                {k: v["page_id"] for k, v in scan().items()},
+                {(32, 2): 51, (34, 2): 52, (35, 2): 53},
+            )
+            db.executescript("""
+              INSERT INTO lexeme_pages VALUES(31,51,'много','У меня мно́го люде́й.',1);
+              INSERT INTO lexeme_book_prior VALUES(34,52,'сколько','v','remove','wrong identity','manual',1);
+              UPDATE pages SET markdown='Сколько стои́т книг на полке?' WHERE id=53;
+            """)
+            self.assertFalse(scan())

@@ -155,7 +155,7 @@ def validate_additions(db, changes):
                 and pos == "ADVB"
                 and word_usage.quantity_pattern(lemma, [r[col]])
                 or table == "examples"
-                and word_usage.context_conflict(lemma, pos, r[col])
+                and word_usage.context_conflict(lemma, pos, r[col], english=r.get("english"))
             ):
                 raise ValueError(
                     f"Conflicting import {table} record {r['id']} for {wid} {lemma}"

@@ -107,7 +107,7 @@ def _phrase(lemma, surface, parse):
     return anchor
 
 
-def _method(word, surface, text, start, end, parse, place, reviewed):
+def _method(word, surface, text, start, end, parse, place, reviewed, *, grammar=False):
     lemma, pos = review.normalize(word["lemma"]), word["pos"]
     raw = text[start:end]
     # Do not reconstruct imaginary phrases across OCR columns, title marks or lines.
@@ -146,6 +146,8 @@ def _method(word, surface, text, start, end, parse, place, reviewed):
                 return "geography"
     if place or quoted or (capital and TITLE.search(before)):
         return
+    if grammar:
+        return "grammar"
     if (
         capital
         and line.rstrip(" -*#\t")
@@ -249,22 +251,20 @@ def _scan(db, morph, book_id, new_entries, entry_ids, *, losing_last=(), skip_pa
         )
         if wid in places
     }
-    # Only explicit textbook equations can bypass the homograph guard.
-    # A competing existing link needs the audit first.
+    # Only one active owner of the inferred role can receive a grammar
+    # proof. A competing existing link needs the audit first.
+    owners = Counter(
+        (w["lemma"], w["pos"])
+        for w in words.values()
+        if w["lemma"] in word_usage.QUANTIFIERS and w["entry_type"] == "word"
+    )
     claimed, reserved = set(), set()
-    if any(
-        w["lemma"] in word_usage.QUANTITY and w["pos"] == "NUMR"
-        for w in eligible.values()
-    ):
+    if any(w["lemma"] in word_usage.QUANTIFIERS for w in eligible.values()):
         for wid, pid in db.execute(
             "SELECT lexeme_id,page_id FROM lexeme_book_occurrences"
         ):
             other = words.get(wid)
-            if (
-                other
-                and other["pos"] != "NUMR"
-                and other["lemma"] in word_usage.QUANTITY
-            ):
+            if other and other["lemma"] in word_usage.QUANTIFIERS:
                 claimed.add((pid, other["lemma"]))
         reserved = set(
             map(
@@ -314,25 +314,22 @@ def _scan(db, morph, book_id, new_entries, entry_ids, *, losing_last=(), skip_pa
             w = eligible[wid]
             if not book_refs.compatible(w["lemma"], w["pos"], surface):
                 continue
-            decomposition = (
-                w["entry_type"] == "word"
-                and w["pos"] == "NUMR"
-                and surface == w["lemma"]
-                and len(offsets) == 1
-                and (pid, surface) not in claimed
-                and (wid, pid) not in reserved
-                and wid not in labels
-                and not objections.get((wid, pid, surface))
-                and word_usage.quantity_decomposition(surface, markdown)
-            )
-            if (
-                not decomposition
-                and keys[search.key(review.normalize(w["lemma"]))] != 1
-            ):
-                continue
-            if w["pos"] == "ADVB" and word_usage.quantity_decomposition(
-                w["lemma"], markdown
-            ):
+            grammar = w["lemma"] in word_usage.QUANTIFIERS
+            if grammar:
+                if (
+                    w["entry_type"] != "word"
+                    or w["pos"] not in {"ADVB", "NUMR"}
+                    or owners[w["lemma"], w["pos"]] != 1
+                    or surface != w["lemma"]
+                    or len(offsets) != 1
+                    or (pid, surface) in claimed
+                    or (wid, pid) in reserved
+                    or wid in labels
+                    or objections.get((wid, pid, surface))
+                    or word_usage.quantity_reading(surface, markdown) != w["pos"]
+                ):
+                    continue
+            elif keys[search.key(review.normalize(w["lemma"]))] != 1:
                 continue
             quote = reviewed.get((wid, pid))
             if (wid, pid) in skip_pages or (wid, pid, surface) in closed:
@@ -358,12 +355,16 @@ def _scan(db, morph, book_id, new_entries, entry_ids, *, losing_last=(), skip_pa
                     <= start
                     < markdown.find(quote) + len(quote)
                 )
-                method = (
-                    "grammar"
-                    if decomposition
-                    else _method(
-                        w, surface, text, start, end, parse, wid in places, checked
-                    )
+                method = _method(
+                    w,
+                    surface,
+                    text,
+                    start,
+                    end,
+                    parse,
+                    wid in places,
+                    checked,
+                    grammar=grammar,
                 )
                 if not method:
                     continue

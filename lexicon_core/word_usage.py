@@ -7,6 +7,7 @@ import unicodedata
 from .russian_text import analyzer, citation_text, ocr_stress
 
 QUANTITY = {"мало", "много"}
+QUANTIFIERS = QUANTITY | {"сколько"}
 # These are independent dictionary headwords in Ruslex. A degree relationship
 # does not make the tokens interchangeable in a book or an expression.
 COMPARATIVES = {"мало": "менее", "много": "более"}
@@ -203,74 +204,140 @@ def quantity_decomposition(lemma, quote):
     return bool(match and _plural_count(" " + match[1]))
 
 
-def quantity_conflict(lemma, pos, quote):
-    """Veto clear conflicts only. Never infer a positive link from adjacency."""
-    if (
-        lemma not in QUANTITY
-        or pos not in {"ADVB", "NUMR"}
-        or not isinstance(quote, str)
-        or not quote
-    ):
-        return False
-    text = spelling(quote)
-    hits = list(re.finditer(rf"(?<![\w-]){lemma}(?![\w-])", text))
-    if len(hits) != 1:
-        return False
-    after = re.match(r"[ \t]+([а-яё]+)(?![\w-])", text[hits[0].end() :])
-    if not after:
-        return pos == "ADVB" and quantity_decomposition(lemma, quote)
+@lru_cache(maxsize=4096)
+def _known_tags(token):
     try:
-        morph = analyzer()
+        return tuple(p.tag for p in analyzer().parse(token) if p.is_known)
     except ImportError:
+        return ()
+
+
+_AMOUNT = re.compile(r"[ \t]+([а-яё]+)[ \t]+([а-яё]+)(?![\w-])")
+_PRICE = re.compile(
+    r"[ \t]+(?:(?:он|она|оно|они|это)[ \t]+)?(?:стоит|стоят|стоил[аои]?)(?![\w-])"
+)
+_TIME_UNITS = {"лет", "часов", "минут", "дней", "недель", "месяцев", "секунд"}
+
+
+def quantity_role(lemma, before, after, *, mass=False):
+    """Classify one use, given stress-free text on either side of the token."""
+    if lemma == "сколько":
+        price = _PRICE.match(after)
+        if price:
+            # Сколько стоит билет? vs Сколько стоит книг на полке?
+            if len(price[0].split()) == 2:
+                return "ADVB"
+            rest = after[price.end() :]
+            following = re.match(r"[ \t]+([а-яё]+)(?![\w-])", rest)
+            if not following:
+                return
+            tags = _known_tags(following[1])
+            if any(t.POS == "ADJF" and t.case == "nomn" for t in tags):
+                phrase = _AMOUNT.match(rest)
+                if not phrase:
+                    return
+                tags = _known_tags(phrase[2])
+            if any(t.POS == "NOUN" and t.case == "nomn" for t in tags) and not any(
+                t.case == "gent" for t in tags
+            ):
+                return "ADVB"
+            return
+        after = re.sub(r"^[ \t]+(?:здесь|там)(?=[ \t])", "", after)
+    elif lemma not in QUANTITY:
+        return
+    first = re.match(r"[ \t]+([а-яё]+)(?![\w-])", after)
+    if not first:
+        return
+    tags = _known_tags(first[1])
+    if not tags:
+        return
+    if (
+        lemma in QUANTITY
+        and all(t.POS == "VERB" for t in tags)
+        and re.search(r"\b(?:я|ты|он|она|мы|вы|они)[ \t]+$", before)
+    ):
+        return "ADVB"
+    # Genitive and accusative often coincide for animate count nouns
+    # (людей, гостей). The position after a quantifier selects the genitive.
+    noun = first[1]
+    modifiers = []
+    if all(t.POS == "ADJF" for t in tags):
+        phrase = _AMOUNT.match(after)
+        if not phrase:
+            return
+        modifiers = [t for t in tags if t.case == "gent"]
+        if not modifiers:
+            return
+        noun = phrase[2]
+        tags = _known_tags(noun)
+    if lemma == "сколько" and noun in _TIME_UNITS | {"времени"}:
+        return
+    if not modifiers and any(t.POS != "NOUN" for t in tags):
+        return
+    for tag in tags:
+        if tag.POS != "NOUN" or tag.case != "gent":
+            continue
+        if modifiers and not any(
+            m.number == tag.number and (tag.number == "plur" or m.gender == tag.gender)
+            for m in modifiers
+        ):
+            continue
+        if lemma == "сколько" and tag.number != "plur" and not mass:
+            # Ambiguous singulars need independent evidence in the example.
+            continue
+        return "NUMR"
+
+
+def quantity_reading(lemma, quote, *, mass=False):
+    """Every occurrence in the selected passage must support the same reading."""
+    if lemma not in QUANTIFIERS or not isinstance(quote, str) or not quote:
+        return
+    # Stress explicitly distinguishes стои́т (stands) from сто́ит (costs).
+    if lemma == "сколько" and re.search(r"\bстои́т\b", ocr_stress(quote), re.I):
+        return
+    text = spelling(quote)
+    roles = set()
+    for hit in re.finditer(rf"(?<![\w-]){lemma}(?![\w-])", text):
+        role = quantity_role(lemma, text[: hit.start()], text[hit.end() :], mass=mass)
+        if not role:
+            return "NUMR" if quantity_decomposition(lemma, quote) else None
+        roles.add(role)
+    if len(roles) == 1:
+        return roles.pop()
+
+
+def quantity_conflict(lemma, pos, quote, *, english=""):
+    if lemma not in QUANTIFIERS or pos not in {"ADVB", "NUMR"}:
         return False
-    known = [p.tag for p in morph.parse(after[1]) if p.is_known]
-    if not known:
-        return False
-    if pos == "ADVB":
-        return any(t.POS == "NOUN" and t.case == "gent" for t in known) and all(
-            t.POS == "NOUN" for t in known
-        )
-    # A preceding genitive can be separated from its quantifier by a verb.
-    # Limit this check to a direct subject + adverb + verb construction.
-    return bool(
-        re.search(r"\b(?:я|ты|он|она|мы|вы|они)\s+$", text[: hits[0].start()])
-    ) and all(t.POS == "VERB" for t in known)
+    mass = bool(
+        lemma == "сколько" and re.search(r"\b(?:how|so) much\b", english or "", re.I)
+    )
+    reading = quantity_reading(lemma, quote, mass=mass)
+    return reading is not None and reading != pos
 
 
 def _plural_count(after):
     """A number of countable things, excluding idiomatic questions of time."""
     noun = re.match(r"[ \t]+([а-яё]+)(?![\w-])", after)
-    if not noun or noun[1] in {
-        "лет",
-        "часов",
-        "минут",
-        "дней",
-        "месяцев",
-        "недель",
-        "секунд",
-    }:
+    if not noun or noun[1] in _TIME_UNITS:
         return False
-    try:
-        tags = [p.tag for p in analyzer().parse(noun[1]) if p.is_known]
-    except ImportError:
-        return False
+    tags = _known_tags(noun[1])
     return bool(tags) and all(
         t.POS == "NOUN" and t.number == "plur" and t.case == "gent" for t in tags
     )
 
 
-def context_conflict(lemma, pos, quote, *, page=None):
-    """Only single-use contexts. Never disqualify other uses on the same page."""
-    if quantity_conflict(lemma, pos, quote):
+def context_conflict(lemma, pos, quote, *, page=None, english=""):
+    """Mixed passages cannot disqualify an independently supported reading."""
+    if quantity_conflict(lemma, pos, quote, english=english):
         return True
-    # A short quote can omit the left side of a textbook equation.
-    # The page rule only applies when that is the sole free occurrence.
-    if pos == "ADVB" and quantity_decomposition(lemma, page):
+    # Short quotes can omit a governing word or a textbook equation.
+    if page and quantity_conflict(lemma, pos, page):
         return True
     if not quote or not isinstance(quote, str):
         return False
     base = key(lemma)
-    if base not in {"нет", "сколько"} and pos != "PRED":
+    if base != "нет" and pos != "PRED":
         return False
     text = spelling(quote)
     hits = list(re.finditer(rf"(?<![\w-]){re.escape(base)}(?![\w-])", text))
@@ -282,10 +349,6 @@ def context_conflict(lemma, pos, quote, *, page=None):
             re.search(r"(?:^|[?!:.\n])\s*(?:-\s+)?[—–-][ \t]*$", before)
             and re.match(r"[,!.?]", after)
         )
-    if base == "сколько" and pos == "ADVB":
-        return _plural_count(after)
-    if base == "сколько" and pos == "NUMR":
-        return bool(re.match(r"[ \t]+стои(?:т|ли|ла|ло|л)\b|[ \t]+стоят\b", after))
     if pos == "PRED" and re.search(r"\b(?:я|ты|он|она|мы|вы|они)\s+$", before):
         following = re.match(r"[ \t]+([а-яё]+)(?![\w-])", after)
         if following:

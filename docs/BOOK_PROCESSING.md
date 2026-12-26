@@ -839,6 +839,23 @@ means the target already has that reference. `numeral` records a new
 grammar witness. Conflicting decisions stay open. The same evidence
 rule applies to future automatic association.
 
+Ruslex puts price questions such as Сколько стоит билет? under сколько
+(ADVB) and noun counts such as Сколько книг? or много людей under NUMR.
+For repeated words the audit requires the saved passage to match the
+original page at one location. It verifies the grammatical reading at
+the original offset. Mixed uses, competing proofs and protected decisions
+can prevent a transfer. A valid destination citation is reused. New book
+association can use a single clear, undisputed occurrence when the
+grammatical role has a unique owner. Short quotes are checked against
+the full page when all uses agree.
+
+For сколько examples the translation must also support the destination
+sense. A linked count example can move with its ID and provenance when
+its automatic link hashes are current and the destination has exactly
+one identical active pattern. Manual links and edited examples stay put.
+The compact audit lists up to twelve planned transfers in
+`grammar_changes` and shows unresolved cases in `grammar_sample`.
+
 The audit can extend a saved excerpt to an adjacent missing word when
 the text occurs verbatim once and the word has one matching analysis.
 The action `extend_excerpt` leaves the entry, surface, page and count

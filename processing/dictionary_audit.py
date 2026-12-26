@@ -252,8 +252,9 @@ class Audit:
                     min(owners), "shared_gloss", entries=sorted(owners), meaning=meaning
                 )
         for table, col in (("patterns", "pattern"), ("examples", "russian")):
-            for rid, sid, text in self.db.execute(
-                f"SELECT id,sense_id,{col} FROM {table} WHERE active=1 ORDER BY id"
+            translation = "english" if table == "examples" else "NULL"
+            for rid, sid, text, english in self.db.execute(
+                f"SELECT id,sense_id,{col},{translation} FROM {table} WHERE active=1 ORDER BY id"
             ):
                 if sid not in active:
                     continue
@@ -266,7 +267,7 @@ class Audit:
                     self.words[i]["pos"] for i in self.groups[w["lemma"]] if i != wid
                 ]
                 conflict = table == "examples" and usage.context_conflict(
-                    w["lemma"], w["pos"], text
+                    w["lemma"], w["pos"], text, english=english
                 )
                 if conflict or usage.sibling_evidence(
                     w["lemma"], w["pos"], others, text
@@ -309,11 +310,15 @@ class Audit:
                     else:
                         self.issue(wid, "paradigm_mismatch", surface=form)
 
-    def _reassign(self, key, data, page, reason, count):
-        if count != 1 or key in self.protected:
+    def _reassign(self, key, data, page, reason, count, context=None):
+        if key in self.protected:
+            return False
+        if count != 1 and (not context or reason != "reference_grammar"):
             return False
         wid = key[0]
-        dest = self.destinations.find(wid, data, page, reason)
+        dest = self.destinations.find(
+            wid, data, page, reason, repeated_quote=context if count > 1 else None
+        )
         if not dest:
             return False
         self.actions.append(
@@ -340,6 +345,7 @@ class Audit:
             )
         }
         examples = set(contexts)
+        competing = set()
         parse = book_attribution._readings(russian_text.analyzer())
         for wid, pid, surface, proof in self.db.execute(
             """SELECT c.lexeme_id,c.page_id,c.surface,c.proof
@@ -350,10 +356,13 @@ class Audit:
                 FROM (SELECT id,meaning,description FROM senses WHERE lexeme_id=c.lexeme_id
                 AND active=1 ORDER BY id))"""
         ):
-            contexts.setdefault((wid, pid, surface), proof)
+            key = wid, pid, surface
+            if contexts.setdefault(key, proof) != proof:
+                competing.add(key)
         for wid, pid, surface, original in self.db.execute(
             "SELECT lexeme_id,page_id,surface,original FROM _rx_book_attestations"
         ):
+            competing.add((wid, pid, surface))
             contexts.setdefault((wid, pid, surface), original)
         for pid, bid, number, page in self.db.execute(
             "SELECT id,book_id,printed_page,markdown FROM pages ORDER BY id"
@@ -493,11 +502,36 @@ class Audit:
                             )
                         )
                         continue
-                    if self._reassign(key, data, page, "reference_grammar", count):
+                    # A second saved proof might refer to a different use on
+                    # this page. Do not retire it along with the excerpt.
+                    if self._reassign(
+                        key,
+                        data,
+                        page,
+                        "reference_grammar",
+                        count,
+                        context if key not in competing else None,
+                    ):
                         continue
+                    targets = [
+                        i
+                        for i in self.groups[lemma]
+                        if self.words[i]["pos"] == expected
+                    ]
+                    if key in self.protected:
+                        detail = "protected citation"
+                    elif len(targets) != 1:
+                        detail = "no unique destination"
+                    elif (targets[0], pid) in self.destinations.closed:
+                        detail = "prior objection on destination"
+                    elif key in competing:
+                        detail = "additional saved evidence"
+                    else:
+                        detail = "no safe transfer for this passage"
                     self.issue(
                         wid,
                         "reference_grammar",
+                        detail=detail,
                         excerpt=context,
                         occurrences=count,
                         protected=key in self.protected,
@@ -688,9 +722,23 @@ class Audit:
                 )
                 for a in list(sample.values())[:6]
             ]
+            result["grammar_changes"] = [
+                (
+                    f"page ID {a['page_id']} · {a['lemma']} · entry {a['entry_id']} → "
+                    + (f"entry {a['target']}" if "proof" in a else "already linked")
+                    if a["action"] == "retire_reference"
+                    else f"example {a['example_id']} → entry {a['target_entry']}"
+                )
+                for a in self.actions
+                if a.get("reason") == "reference_grammar" or a["action"] == "example"
+            ][:12]
             result["grammar_sample"] = [
                 f'{h["entry_id"]} {h["lemma"]} ({h["pos"]}) · '
-                + (f'page ID {h["page_id"]} · ' if "page_id" in h else "")
+                + (
+                    f'page ID {h["page_id"]} · {h["detail"]} · '
+                    if "page_id" in h
+                    else ""
+                )
                 + " ".join(
                     (h.get("excerpt") or h.get("text") or h.get("surface", "")).split()
                 )[:160]
@@ -761,10 +809,7 @@ class Audit:
                 ):
                     raise RuntimeError("Quantity review changed. Rolled back.")
             if a["action"] == "example":
-                self.db.execute(
-                    "UPDATE examples SET sense_id=? WHERE id=? AND sense_id=?",
-                    (a["target"], a["example_id"], a["source"]),
-                )
+                quantity_repair.move_example(self.db, a)
         if _links(self.db) != expected:
             raise RuntimeError("Unexpected change to book references. Rolled back.")
 
