@@ -17,6 +17,7 @@ from . import (
     dictionary_review,
     gap_review,
     identity_audit,
+    place_glosses,
     quality,
 )
 from .pronunciations import _backup, _check
@@ -117,6 +118,8 @@ def prepare(live, backups, gaps=None, *, recovery_root=None):
         for k in (
             "repairs",
             "surface_corrections",
+            "place_corrections",
+            "facility_gloss_review",
             "expression_groups",
             "not_from_book_before",
             "not_from_book_after",
@@ -208,6 +211,9 @@ def _define(db, wid, glosses, model):
             )
         )
 
+    word = repair.rows(db, "SELECT lemma,pos,entry_type FROM lexemes WHERE id=?", (wid,))[0]
+    if place_glosses.facility_gloss(word, glosses[0]):
+        return "facility_gloss"
     before = links()
     if not before:
         return "no_supporting_citation"

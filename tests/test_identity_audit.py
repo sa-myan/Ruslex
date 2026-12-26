@@ -1028,6 +1028,34 @@ class IdentityTests(unittest.TestCase):
             db.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(?,'give')", (wid,))
             self.assertNotIn(wid, lexical.dependent_only(db))
 
+    def test_staged_facility_gloss_cannot_replace_place_or_repeat_processing(self):
+        from processing import storage, enrichment_merge
+
+        stage = self.root / "enrichment"
+        storage.snapshot(self.path, self.root / "baseline.db")
+        candidate = self.root / "candidate.db"
+        storage.snapshot(self.path, candidate)
+        with write_database(candidate) as db:
+            db.execute("INSERT INTO lexemes(id,lemma,pos) VALUES(11,'ванделгос','NOUN')")
+        storage.atomic_json(stage / "new_lexemes.json", [11])
+        storage.prepare(candidate, stage)
+        batch = stage / "batches" / "lexemes" / "1.json"
+        sense = dict(
+            meaning="Vandellòs nuclear power plant", description="",
+            tags=dict(grammatical=[], semantic=[], usage=[]), patterns=[],
+            examples=[dict(russian="Это АЭС «Ванделгос».", english="This is Vandellòs NPP.")],
+        )
+        storage.atomic_json(batch, dict(input_ids=[11], entries=[
+            dict(id=11, senses=[sense], relations=[], animacy=None, aspect=None)
+        ]))
+        saved = batch.read_bytes()
+        result = enrichment_merge.apply_enrichment(self.root)
+        self.assertEqual(result["held_facility_glosses"], 1)
+        self.assertEqual(batch.read_bytes(), saved)
+        with sqlite3.connect(candidate) as db:
+            self.assertFalse(db.execute("SELECT 1 FROM senses WHERE lexeme_id=11").fetchone())
+            self.assertEqual(db.execute("SELECT human_status FROM lexemes WHERE id=11").fetchone()[0], "followup")
+
     def test_preview_uses_original_context_and_can_abstain(self):
         from processing import storage, enrichment_merge
 

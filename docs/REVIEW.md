@@ -26,6 +26,23 @@ own recovery history. Editors can also see others' changes. Editing off
 still allows skipping, deferring and deciding on authorized proposals.
 OCR admission requires editing because it can create an entry.
 
+## Skip and Defer
+
+**Skip** (S) advances to the next available item. Its status and the queue
+counts stay the same. It can reappear when the queue wraps, immediately
+if it is the only item. The browser can remember the position in this tab.
+
+**Defer** (D) records a shared decision to revisit the item. Look under
+**Deferred**, or **followup** in Fast review. It stays unresolved until a
+reviewer acts. Neither action approves or rejects the suggestion.
+
+In **Book references**, the unit of review is an entry in one book.
+**Defer book** moves all its pending passages for that book into Deferred.
+It leaves other entries and other books alone. Use the passage controls
+to inspect alternatives before making a decision. Rejecting the form on a
+page covers all its occurrences on that page. An inbox candidate is not a
+confirmed citation and does not count toward default book membership.
+
 ## Review when convenient
 
 This optional proofreading stream is separate from the inbox totals.

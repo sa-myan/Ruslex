@@ -1,9 +1,10 @@
 """Model prompts and validation vocabularies, adapted from v3."""
 import json
+from . import place_glosses
 import re
 from .taxonomy import TAG_GROUPS
 
-BASE_PROMPT = """Paronyms are similar-sounding, confusable words with different meanings or usage.
+BASE_PROMPT = place_glosses.GUIDANCE + """Paronyms are similar-sounding, confusable words with different meanings or usage.
 Use paronym rather than synonym for that relationship.
 You are an expert Russian lexicographer creating a trustworthy
 English-language A1–B1+ learner dictionary. Do not transliterate Russian.

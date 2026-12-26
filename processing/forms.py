@@ -33,6 +33,8 @@ is absent from the supplied morphological analyses, choose review; never
 invent an analysis, and never exclude it merely because it is unfamiliar.
 Admit geographical names including cities, countries and rivers when context
 establishes a place. Use usage="geography" and the canonical nominative lemma.
+A facility may bear the name of a locality. A plant name alone does not
+prove a town reference. Keep it for review if there is no independent use.
 Exclude only purely personal names. For shop or organization labels like магазин
 «Зенит» choose review with usage="organization" at the decision level.
 For names of products, brands, publications and programs used only as labels,

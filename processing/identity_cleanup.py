@@ -238,6 +238,8 @@ def _grammatical(db, item, value):
 def _context(db, item, value):
     w = item["entry"]
     lemma = w["lemma"]
+    if cm.facility_reading(item, value):
+        return None
     if w["pos"] == "OTHER":
         readings = _grammatical(db, item, value)
         return ("grammar", readings) if readings else None

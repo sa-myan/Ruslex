@@ -1054,6 +1054,36 @@ unique past form immediately followed by the same imperative verified
 in the stored sentence. The report lists changes under `excerpt_corrections`.
 The compact report includes up to six `grammar_sample` rows.
 
+### Separate dictionary meanings from the names in examples
+
+Use the context to choose a sense. Keep the English equivalent useful in a
+different sentence. For example, Ванделгос denotes Vandellòs. The expression
+АЭС «Ванделгос» can be translated as Vandellòs nuclear power plant. A
+reference to the plant alone cannot establish a confirmed use of the locality.
+
+The offline dictionary audit flags possible industrial facility names in
+single-word noun glosses (`facility_gloss`) and citations (`facility_reference`).
+Inspect the exact text before deciding on a different place. The detector
+covers a limited set of facility titles. A flagged name can be legitimate.
+
+Only the specified Vandellòs correction can run automatically. It requires
+a single, unchanged AI sense on an unlinked, unreviewed or follow-up entry
+without notes or conflicting identity decisions. The audit updates its
+meaning and description, marks the locality as geographical and preserves
+the original IDs, examples, tags and model. It takes a backup before writing.
+It updates the revision of previously current pending and deferred reference
+cards in the same transaction. Reopen the queue after the update. Old
+decisions and already stale cards stay unchanged. No citation is awarded.
+Expect the origins fingerprint and geographical gap list to change if the
+repair runs. The total number of gaps can remain unchanged.
+
+New enrichment holds candidate facility glosses for review, preserving the
+staged output. Promotion rechecks older prepared additions. The guard also
+applies to automatic reference checks. A human can still decide a passage
+from the [review inbox](REVIEW.md#skip-and-defer).
+
+### Check citation boundaries
+
 The audit flags a `clipped_surface` when a quotation cuts a word and
 creates an apparent match, such as много from немного. New membership
 checks and import promotion verify word boundaries against the source

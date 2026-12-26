@@ -18,6 +18,8 @@ syntax immediately outside the excerpt. For example, в настоящее вр�
 means currently and does not illustrate the grammatical present tense.
 A proper name or title never establishes a common meaning by itself.
 For a geographical sense require an actual place, never a person or brand.
+A named facility can support its own entry. A plant named after a town
+does not by itself establish a reference to the town.
 For every present result classify the quoted use in usage. Choose lexical
 for a word or an expression that illustrates its own active meaning, place
 for an actual geographical referent (including a named street or facility),

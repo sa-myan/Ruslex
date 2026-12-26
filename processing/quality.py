@@ -153,6 +153,10 @@ def validate(item, result, kind):
         word = item.get("word", {})
         if word and (
             not book_refs.compatible(word["lemma"], word["pos"], item["link"]["surface"])
+            or (result["decision"] == "keep" and word["pos"] == "NOUN"
+                and word.get("entry_type") == "word" and book_refs.plant_namesake(
+                    item["link"]["surface"], result.get("excerpt"), item.get("page")
+                ))
             or (result["decision"] == "keep" and book_refs.context_conflict(
                 word["lemma"], word["pos"], result.get("excerpt"), page=item.get("page")
             ))

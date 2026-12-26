@@ -87,16 +87,30 @@ navigation link. Preserve existing review history in every case.
   keep notes and completed reviews, and repeat the audit to demonstrate that
   no automatic repairs remain. Assign each held issue a disposition.
 
+### M1 verification record
+
+- On 26 December 2026 snapshot `20261226T131337342648Z.json` at `29913b9`
+  passed integrity checks. The audit retired three competing ещё citations.
+  All three pages retained their other reading. No entry lost its last link.
+  The count was already 89 before this audit, down one from the previous
+  baseline. Only the citations fingerprint changed between snapshots.
+- The audit recognized two comparative components and reported 29 holds.
+  It did not change the помочь excerpt or group any expressions. Six family
+  flags remained. No automatic repair remained under that version's rules.
+- Rows 521 and 522 use distinct pairs of sense IDs (5528/5530 and 5529/5531).
+  Glossary page ID 435 supports the verb pair. Page ID 345 supports row 496.
+  Keep both sense links. These pages alone do not prove every sense pairing.
+- [ ] Verify the Vandellòs correction, any other facility flags, the remaining
+  29 findings and the two geographic gaps against the next comparison.
+
 ### M1 decisions awaiting server verification
 
-- Keep the six aspect rows across five verb pairs. Rows 521 and 522 both
-  connect захоранивать and захоронить. Check their sense IDs before treating
-  them as duplicates. Compare textbook glossary evidence separately from
+- Keep the six aspect rows across five verb pairs. Compare textbook glossary evidence separately from
   reciprocal declarations. No structural conflict was reported.
 - Compare the two notations for пре-по- as a single prefix chain. Leave the
   four missing branches and the с-/со- and о-/о- + по- differences for review.
 - Run the [offline dictionary audit](BOOK_PROCESSING.md#check-the-whole-dictionary-after-an-upgrade)
-  and compare the result with `20261226T125748900607Z.json`. Inspect any
+  and compare the result with `20261226T131337342648Z.json`. Inspect any
   newly unlinked IDs, especially entries affected by reassigned grammatical
   readings. Keep the two missing conjunction glosses (только, ли) open
   until supported. A clean structural result alone does not close M1.

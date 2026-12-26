@@ -1455,6 +1455,72 @@ class DictionaryAuditTests(unittest.TestCase):
         self.assertNotIn(32, result["newly_unlinked_ids"])
         self.assertEqual(self.run_audit(True)["repairs"], {})
 
+    def test_plant_gloss_repair_preserves_pending_and_deferred_cards(self):
+        import json
+        from lexicon_core import reference_review as review
+
+        quote = 'На АЭС «Ванделгос» произошёл пожар.'
+        with write_database(self.live) as db:
+            db.executescript("""
+                INSERT INTO lexemes(id,lemma,pos) VALUES (31,'ванделгос','NOUN');
+                INSERT INTO senses(id,lexeme_id,meaning) VALUES (41,31,'Vandellòs nuclear power plant');
+                INSERT INTO examples VALUES (51,41,'АЭС «Вандельос».','Vandellòs NPP.',1);
+            """)
+            repair.set_origin(db, "senses", 41, "ai", model="earlier", run_id="saved")
+            for pid, status in [(31,"pending"), (32,"deferred"), (33,"pending"), (34,"rejected")]:
+                db.execute("INSERT INTO pages VALUES(?,1,?,?,?,'fixture')", (pid,pid,pid,quote))
+                row = dict(lexeme_id=31,page_id=pid,surface="ванделгос")
+                item, _, _, revision = review.source(db, row)
+                snapshot = {31: revision, 32: review.editor_snapshot(revision, [quote])}.get(pid,"old")
+                db.execute("""INSERT INTO book_reference_review
+                    (lexeme_id,page_id,surface,snapshot,passages,status,reason,priority)
+                    VALUES (31,?,'ванделгос',?,?,?,'original',1)""", (pid,snapshot,json.dumps([quote]),status))
+        plan = self.run_audit()
+        self.assertEqual(plan["repairs"]["place_gloss"], 1)
+        self.assertEqual(self.run_audit(True)["verified_remaining_repairs"], 0)
+        self.assertEqual(self.run_audit(True)["repairs"], {})
+        with read_database(self.live) as db:
+            sense = repair.rows(db, "SELECT * FROM senses WHERE id=41")[0]
+            self.assertEqual(sense["meaning"], "Vandellòs")
+            self.assertEqual(repair.origin(db, "senses", sense)["model"], "earlier")
+            self.assertEqual(book_refs.name_kinds(db)[31], "geography")
+            self.assertEqual(db.execute("SELECT sense_id FROM examples WHERE id=51").fetchone()[0], 41)
+            self.assertFalse(db.execute("SELECT 1 FROM lexeme_book_occurrences WHERE lexeme_id=31").fetchone())
+            cards = repair.rows(db, "SELECT * FROM book_reference_review WHERE lexeme_id=31 ORDER BY page_id")
+            self.assertEqual([r["status"] for r in cards], ["pending","deferred","pending","rejected"])
+            for row in cards[:2]:
+                item, _, prior, revision = review.source(db, row)
+                self.assertTrue(review.current_card(row, prior, revision))
+                self.assertEqual(json.loads(row["passages"]), [quote])
+                decision = dict(decision="present",confidence="high",reason="plant",excerpt=quote)
+                self.assertEqual(book_refs.check_row(item, decision, "AI")[4], "uncertain")
+                from processing import quality
+                result = quality.validate(item, dict(decision, decision="keep"), "evidence")
+                self.assertEqual(result["decision"], "uncertain")
+            self.assertEqual([r["snapshot"] for r in cards[2:]], ["old","old"])
+
+    def test_facility_gloss_review_is_narrow_and_checks_old_imports(self):
+        from processing import place_glosses
+        with write_database(self.live) as db:
+            db.executescript("""
+                INSERT INTO lexemes(id,lemma,pos) VALUES
+                    (31,'ванделгос','NOUN'), (32,'пример','NOUN'), (33,'аэс','NOUN');
+                INSERT INTO senses(id,lexeme_id,meaning) VALUES
+                    (41,31,'Vandellos NPP'), (42,32,'Somewhere nuclear power station'),
+                    (43,33,'nuclear power plant');
+            """)
+            repair.set_origin(db, "senses", 41, "human")
+            change = (["id","lexeme_id","meaning"], {42:(42,32,"Somewhere nuclear power station")})
+            with self.assertRaisesRegex(ValueError, "facility gloss"):
+                occurrence_guard.validate_additions(db, {"senses":change})
+            for gloss in ("Vandellòs", "nuclear power plant", "Nuclear power station", "Volga River", "Sheremetyevo Airport"):
+                self.assertFalse(place_glosses.facility_gloss(lexical.entries(db)[31], gloss))
+        self.assertNotIn("place_gloss", self.run_audit(True)["repairs"])
+        self.assertEqual(self.run_audit()["held"]["facility_gloss"], 2)
+        mixed = 'На АЭС «Ванделгос». Мы приехали в Ванделгос.'
+        self.assertFalse(book_refs.plant_namesake("ванделгос", "Мы приехали в Ванделгос.", mixed))
+        self.assertTrue(book_refs.plant_namesake("ванделгос", "АЭС «Ванделгос»", mixed))
+
     def test_paradigm_quote_requires_same_verb_and_respects_review(self):
         quote = "пожáлуйста, помогí мне решíть задáчу."
         table = "помог(-ла, -ли) Помоги(те)!"

@@ -3,6 +3,7 @@
 from collections import defaultdict
 
 from lexicon_core import book_refs, word_usage
+from . import place_glosses
 
 
 def tokens(text):
@@ -74,6 +75,7 @@ def validate_additions(db, changes):
     if not any(
         changes.get(k, (None, {}))[1]
         for k in (
+            "senses",
             "expression_components",
             "lexeme_pages",
             "lexeme_book_checks",
@@ -86,6 +88,15 @@ def validate_additions(db, changes):
         wid: (lemma, pos)
         for wid, lemma, pos in db.execute("SELECT id,lemma,pos FROM lexemes")
     }
+
+    entry_types = dict(db.execute("SELECT id,entry_type FROM lexemes")) if changes.get("senses", (None, {}))[1] else {}
+    for sense in additions("senses"):
+        wid = sense["lexeme_id"]
+        lemma, pos = words[wid]
+        if pos == "NOUN":
+            typ = entry_types[wid]
+            if place_glosses.facility_gloss(dict(lemma=lemma, pos=pos, entry_type=typ), sense["meaning"]):
+                raise ValueError(f"Review facility gloss for {wid} {lemma} before promotion")
 
     def check(wid, surface):
         lemma, pos = words[wid]
@@ -118,6 +129,7 @@ def validate_additions(db, changes):
                 not book_refs.contains_surface(tokens(pages[pid]), tokens(surface))
                 or not book_refs.contains_surface(tokens(quote), tokens(surface))
                 or book_refs.clipped_surface(pages[pid], quote, surface)
+                or (pos == "NOUN" and book_refs.plant_namesake(surface, quote, pages[pid]))
                 or word_usage.context_conflict(lemma, pos, quote, page=pages[pid])
             ):
                 raise ValueError(

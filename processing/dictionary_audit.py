@@ -19,6 +19,7 @@ from . import (
     expression_identity,
     context_meanings,
     paradigms,
+    place_glosses,
     quantity_repair,
 )
 from .occurrence_guard import tokens as _tokens
@@ -249,6 +250,7 @@ class Audit:
                     if not reason.startswith("Check component"):
                         self.issue(wid, "quantity_sense", detail=reason)
         active = {}
+        linked = {wid for wid, _, _ in self.links}
         glosses = defaultdict(set)
         for sid, wid, meaning in self.db.execute(
             "SELECT id,lexeme_id,meaning FROM senses WHERE active=1 ORDER BY id"
@@ -256,12 +258,18 @@ class Audit:
             if wid not in self.words:
                 continue
             active[sid] = wid
+            word = self.words[wid]
+            if place_glosses.facility_gloss(word, meaning):
+                change = place_glosses.plan(self.db, word, sid, meaning, wid in linked)
+                if change:
+                    self.actions.append(change)
+                else:
+                    self.issue(wid, "facility_gloss", sense_id=sid, detail=meaning)
             if meaning.strip():
                 glosses[
                     self.words[wid]["lemma"], " ".join(meaning.casefold().split())
                 ].add(wid)
         with_gloss = {wid for owners in glosses.values() for wid in owners}
-        linked = {wid for wid, _, _ in self.links}
         receiving = {a["target"] for a in self.actions if a["action"] == "sense"}
         for ids in self.groups.values():
             if len(ids) > 1 and with_gloss.intersection(ids):
@@ -408,6 +416,7 @@ class Audit:
             if pid not in by_page:
                 continue
             normalized = book_refs.citation_text(page)
+            has_plant = re.search(r"\b(?:[атг]эс\b|электростанци)", normalized, re.I)
             tokens = _tokens(page)
             counts = Counter(tokens)
             owners = defaultdict(set)
@@ -436,6 +445,9 @@ class Audit:
                     )
                 )
                 context = contexts.get(key, "")
+                if (has_plant and pos == "NOUN" and word["entry_type"] == "word"
+                        and book_refs.plant_namesake(surface, context, page)):
+                    self.issue(wid, "facility_reference", protected=key in self.protected, **data)
                 if reason:
                     if reason == "different_expression" and self._reassign(
                         key,
@@ -782,6 +794,14 @@ class Audit:
                 for a in self.actions
                 if a["action"] == "extend_excerpt"
             ],
+            place_corrections=[
+                f"{a['lemma']} · {a['previous']} → {a['meaning']}"
+                for a in self.actions if a["action"] == "place_gloss"
+            ],
+            facility_gloss_review=[
+                f"{h['entry_id']} {h['lemma']} · {h['detail']}"
+                for h in self.held if h["reason"] == "facility_gloss"
+            ][:20],
             expression_groups=[
                 f"{a['lemma']} · {a['source']} → {a['target']}"
                 for a in self.actions
@@ -814,6 +834,7 @@ class Audit:
                     "resolve_quantity",
                     "extend_excerpt",
                     "correct_surface",
+                    "place_gloss",
                 }:
                     sample.setdefault(
                         (a["action"], a.get("entry_id", a.get("source"))), a
@@ -974,6 +995,8 @@ class Audit:
                 )
                 expected.remove(old)
                 expected.add(new)
+            if a["action"] == "place_gloss":
+                place_glosses.apply(self.db, a)
             if a["action"] == "group_expression":
                 lexical.link(
                     self.db, a["source"], a["target"], "duplicate", "dictionary-audit"

@@ -7,7 +7,7 @@ Newly discovered relationships are reported as suggestions for manual review.
 from __future__ import annotations
 
 from lexicon_core import lexical, repair
-from . import expression_identity, sense_content
+from . import expression_identity, place_glosses, sense_content
 
 import json
 from pathlib import Path
@@ -174,6 +174,10 @@ def apply_enrichment(workspace: Path) -> dict:
             # provider again. Keep the complete original in the checkpoint.
             senses, indices = [], {}
             for i, sense in enumerate(item["senses"]):
+                if place_glosses.facility_gloss(row, sense["meaning"]):
+                    key = "held_facility_glosses"
+                    statistics[key] = statistics.get(key, 0) + 1
+                    continue
                 if (row["pos"] == "ADVB" and word_usage.quantity_pattern(row["lemma"], sense["patterns"])) or any(
                     word_usage.context_conflict(row["lemma"], row["pos"], example["russian"], english=example.get("english"))
                     for example in sense["examples"]

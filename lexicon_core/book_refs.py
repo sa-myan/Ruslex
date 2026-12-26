@@ -5,6 +5,7 @@ membership uses accepted contextual evidence or a separately validated witness.
 """
 
 import json
+import re
 from .russian_text import ocr_stress, citation_text
 from .word_usage import compatible, context_conflict
 
@@ -485,6 +486,35 @@ def revision(item):
                         "page": item["page"], "surface": item["link"]["surface"]})
 
 
+_PLANT = re.compile(
+    r'\b(?:аэс|тэс|гэс|электростанци[яиюей])\s*(?P<quote>[«"“„]?)\s*$',
+    re.I,
+)
+
+
+def plant_namesake(surface, excerpt, page=""):
+    """An industrial label alone cannot prove an independent place reading."""
+    from .word_usage import spelling
+
+    token = spelling(surface)
+    if not re.fullmatch("[а-яё-]+", token):
+        return False
+
+    def labelled(text):
+        if not isinstance(text, str):
+            return False
+        text = ocr_stress(text).replace("\u0301", "").replace("\u0300", "")
+        found = False
+        for hit in re.finditer(rf"(?<![\w-]){re.escape(token)}(?![\w-])", text, re.I):
+            label = _PLANT.search(text[max(0, hit.start() - 40):hit.start()])
+            if not label or not (label["quote"] or hit[0][0].isupper()):
+                return False
+            found = True
+        return found
+
+    return labelled(excerpt) or labelled(page)
+
+
 def check_row(item, result, model):
     if not isinstance(result, dict) or result.get("decision") not in {"present", "rejected", "uncertain"} or result.get("confidence") not in {"high", "medium", "low"}:
         raise ValueError("Invalid membership decision")
@@ -495,6 +525,8 @@ def check_row(item, result, model):
     state = result["decision"] if result["confidence"] == "high" else "uncertain"
     if state == "present" and (
         not compatible(word["lemma"], word["pos"], key[2])
+        or (model != "human:book-reference" and word["pos"] == "NOUN"
+            and word["entry_type"] == "word" and plant_namesake(key[2], result.get("excerpt"), item["page"]))
         or (model != "human:book-reference" and context_conflict(word["lemma"], word["pos"], result.get("excerpt"), page=item["page"]))
     ):
         if model == "human:book-reference":
