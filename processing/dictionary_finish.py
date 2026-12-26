@@ -5,9 +5,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
 from lexicon_core import (
-    book_gaps,
     book_refs,
-    lexical,
     reference_review,
     repair,
     word_usage,
@@ -15,6 +13,7 @@ from lexicon_core import (
 from . import (
     context_meanings,
     dictionary_audit,
+    dictionary_baseline,
     dictionary_review,
     gap_review,
     identity_audit,
@@ -284,36 +283,6 @@ def _resolve(db, audit, actions, definitions):
     raise RuntimeError("Dictionary repairs did not converge. Rolled back.")
 
 
-def _report(audit):
-    summary, gaps = book_gaps.exclusion_snapshot(audit.db)
-    groups = lexical.active(audit.db)
-    source = {
-        i for i, in audit.db.execute("SELECT DISTINCT lexeme_id FROM lexeme_book_refs")
-    }
-    classified = Counter()
-    for i, w in gaps.items():
-        kind = (
-            groups[i][1]
-            if i in groups
-            else "unattributed" if i not in source else w["category"]
-        )
-        w["disposition"] = kind
-        classified[kind] += 1
-    return (
-        dict(
-            scanned=dict(audit.scanned),
-            not_from_book=len(gaps),
-            gaps_by_reason=dict(classified),
-            geographical_gaps=[
-                w["lemma"] for w in gaps.values() if w["label"] == "geography"
-            ],
-            held=dict(Counter(r["reason"] for r in audit.held)),
-            remaining_automatic_repairs=len(audit.actions),
-        ),
-        gaps,
-    )
-
-
 def finish(live, backups, work, model=None, *, recovery_root=None):
     """Offline promotion only. Never load executable actions from a checkpoint."""
     if model:
@@ -345,7 +314,7 @@ def finish(live, backups, work, model=None, *, recovery_root=None):
                     )
                 audit, changes, outcomes = _resolve(db, audit, actions, definitions)
             _check(db)
-            report, gaps = _report(audit)
+            report, gaps = dictionary_baseline.report(audit)
             remaining = (
                 sum(
                     not dictionary_review.saved(work, model, c)
@@ -378,6 +347,7 @@ def finish(live, backups, work, model=None, *, recovery_root=None):
                 open_by_lemma=audit.compact_review(),
                 not_from_book=gaps,
             )
+            report["relationships"] = dictionary_baseline.relationship_report(db, details)
         if changes:
             stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
             atomic_json(work / "history" / f"{stamp}.json", details)

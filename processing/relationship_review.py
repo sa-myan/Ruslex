@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from lexicon_core.book_refs import table as reference_table
 from lexicon_core.repair import pair_evidence
+from lexicon_core.relationships import SYMMETRIC, canonical
 
 import hashlib
 import json
@@ -42,15 +43,8 @@ def initialize(live: Path, backups: Path) -> dict:
 
 
 def _canonical(item: dict) -> tuple:
-    source, target = item["source_id"], item["target_id"]
-    s1, s2 = item.get("source_sense_id"), item.get("target_sense_id")
-    relation = item["type"]
-    if (
-        relation in {"aspect_pair", "paronym", "synonym", "antonym", "related"}
-        and target < source
-    ):
-        source, target, s1, s2 = target, source, s2, s1
-    return source, target, relation, s1, s2
+    return canonical(item["source_id"], item["target_id"], item["type"],
+                     item.get("source_sense_id"), item.get("target_sense_id"))
 
 
 def _fingerprint(item: dict) -> str:
@@ -116,7 +110,7 @@ def _live_relation(db, key: tuple) -> bool:
         (a, b, kind, sid1, sid2),
     ).fetchone():
         return True
-    if kind in {"aspect_pair", "paronym", "synonym", "antonym", "related"}:
+    if kind in SYMMETRIC:
         return bool(
             db.execute(
                 """SELECT 1 FROM lexeme_relations

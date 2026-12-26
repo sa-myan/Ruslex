@@ -433,7 +433,20 @@ def check_paronym_review(anonymous, reviewer, editor, connections) -> None:
                 "notes": "Existing private note",
             },
         )
-        existing_id = existing.json()["id"]
+        check(
+            existing.status_code == 400 and evidence(legacy_rows, a, b) == before,
+            "Manual creation cannot silently conflict with a scoped synonym",
+        )
+        # Simulate a pre-existing conflict to exercise legacy approval and undo.
+        with connections["lexicon"].cursor() as cur:
+            cur.execute(
+                """INSERT INTO lexeme_relations
+                   (source_lexeme_id,target_lexeme_id,relation_type,
+                    source_sense_id,target_sense_id,notes)
+                   VALUES(%s,%s,'paronym',%s,%s,'Existing private note')""",
+                [a, b, sid_a, sid_b],
+            )
+            existing_id = cur.lastrowid
         json_request(editor, "patch", path, {"action": "approve"})
         check(
             legacy_rows(
@@ -1381,6 +1394,19 @@ def check_editing_workflow(anonymous, editor) -> None:
         },
     )
     check(relation.status_code == 201, "Create a sense-scoped derivation")
+    reverse = json_request(
+        editor,
+        "post",
+        f"/api/lexemes/{second_id}/relations",
+        {
+            "target_lexeme_id": first_id,
+            "relation_type": "derivation",
+            "source_sense_id": None,
+            "target_sense_id": None,
+            "notes": "",
+        },
+    )
+    check(reverse.status_code == 400, "Reject a circular derivation across meaning scopes")
     relation_id = relation.json()["id"]
 
     public_relations = anonymous.get(f"/api/lexemes/{first_id}").json()["relations"]

@@ -827,6 +827,40 @@ The adjacent `history/` directory keeps the reports of review rounds that
 changed data. The terminal also prints the backup paths for earlier stages.
 Use the read-only preview below to inspect offline proposals separately.
 
+### Capture a release baseline
+
+Run `./process.sh dictionary-baseline` after building the processing image.
+The network-disabled rehearsal container reads one SQLite snapshot and checks
+integrity and foreign keys. It has no live write mount, model calls or approval
+step. The command prints a summary. Keep the detailed JSON on the server under
+`$DATA_ROOT/processing/audits/dictionary-baseline/<UTC timestamp>.json`.
+The printed path starts with `/work`, which maps to `$DATA_ROOT/processing`.
+Reports can contain textbook excerpts. Each run creates a separate file.
+
+| Report section | Interpretation |
+| --- | --- |
+| Dictionary | Proposed repairs and held evidence from the dictionary audit, plus counts of repeated active meanings, examples and patterns. Counts of findings can overlap. |
+| Gaps | Entries still visible after excluding every book. The private report includes the IDs, original filter categories and lexical groupings. Missing provenance alone cannot prove manual creation. |
+| Relationships | Counts by type and by issue, with one sample per issue. Inspect affected row IDs and both sense IDs before changing anything. A duplicate group of two reports two affected rows. |
+| Reciprocal aspects | Compare partners with reciprocal OpenRussian declarations if available. Missing support calls for inspection. Opposite verb aspects alone cannot establish lexical equivalence. |
+| Families | Count visible members, check singleton exclusion from the catalogue and flag unusual member types or prefix branches. Several prefixes can be legitimate. |
+| Pronunciations | Count verification states, distinguish ё variants from other spelling differences and review disputed records. Stress placement still needs linguistic verification. |
+| Queues | Report installed review queues separately from saved relationships. |
+
+Record the revision and report path in the [release checklist](ROADMAP.md).
+Repeat after a repair. Compare key sets in `gaps` and the private `fingerprints`
+for visible IDs, citation keys, entry notes, provenance, origins and relationships.
+Investigate unexpected changes before accepting the result. A clean integrity
+check only establishes structural database health.
+
+Manual edits, general relationship approvals and promotion check for circular
+derivations and synonym/paronym conflicts at the same meaning scope. Symmetric
+links retain their sense IDs when reversed. Use Paronyms for a reviewed synonym
+replacement with Undo. New imports validate added links against the final graph.
+Historical issues stay available for inspection. Dictionary finish reports
+structural findings without scheduling extra model calls. The separate baseline
+also checks the reference dump.
+
 ### Check the whole dictionary after an upgrade
 
 Run this on the server with the current web and processing images. It includes

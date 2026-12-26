@@ -246,8 +246,8 @@ case "$command" in
     finish_dictionary "$finish_ai" "$finish_parallel" "$finish_previous"
     ;;
   dictionary-resolve) echo 'Use dictionary-finish --confirm' >&2; exit 2 ;;
-  book-gaps)
-    compose run --rm --no-deps rehearsal python -m processing.cli book-gaps "$@"
+  book-gaps|dictionary-baseline)
+    compose run --rm --no-deps rehearsal python -m processing.cli "$command" "$@"
     ;;
   book-references|book-associate|book-reconcile|russian-cleanup|adverb-repair|dictionary-audit)
     case " $* " in

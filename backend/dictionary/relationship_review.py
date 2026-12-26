@@ -6,7 +6,7 @@ deferral preserve the proposal and rationale for later inspection.
 
 from __future__ import annotations
 import json
-from lexicon_core import repair
+from lexicon_core import repair, relationships
 from lexicon_core.paronym_explanations import legacy_snapshot
 
 from django.db import connections, transaction
@@ -200,32 +200,13 @@ def decide(item_id: int, action: object, notes: object = "", *, actor="manual") 
                 or {w[1] for w in words} != {"perfective", "imperfective"}
             ):
                 raise BadRequest("Aspect partners must be opposite-aspect verbs")
-            symmetric = kind in {
-                "aspect_pair",
-                "paronym",
-                "synonym",
-                "antonym",
-                "related",
-            }
-            if symmetric:
-                cur.execute(
-                    """SELECT 1 FROM lexeme_relations WHERE
-                       ((source_lexeme_id=%s AND target_lexeme_id=%s
-                         AND source_sense_id IS %s AND target_sense_id IS %s)
-                        OR (source_lexeme_id=%s AND target_lexeme_id=%s
-                         AND source_sense_id IS %s AND target_sense_id IS %s))
-                       AND relation_type=%s LIMIT 1""",
-                    [a, b, sid_a, sid_b, b, a, sid_b, sid_a, kind],
+            try:
+                insert = relationships.check_change(
+                    db, a, b, kind, sid_a, sid_b, allow_existing=True
                 )
-            else:
-                cur.execute(
-                    """SELECT 1 FROM lexeme_relations WHERE
-                       source_lexeme_id=%s AND target_lexeme_id=%s
-                       AND source_sense_id IS %s AND target_sense_id IS %s
-                       AND relation_type=%s LIMIT 1""",
-                    [a, b, sid_a, sid_b, kind],
-                )
-            if cur.fetchone() is None:
+            except ValueError as exc:
+                raise BadRequest(str(exc)) from exc
+            if insert:
                 cur.execute(
                     """INSERT INTO lexeme_relations
                        (source_lexeme_id,target_lexeme_id,relation_type,

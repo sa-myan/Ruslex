@@ -97,7 +97,8 @@ class Audit:
         for wid, word in self.words.items():
             self.groups[word["lemma"]].append(wid)
         self.links = _links(db)
-        self.unlinked = set(book_gaps.exclusion_snapshot(db)[1])
+        self.exclusion, self.gaps = book_gaps.exclusion_snapshot(db)
+        self.unlinked = set(self.gaps)
         self.protected = _protected(db)
         groups = expression_identity.proposals(
             db, self.words, context_meanings.removed_sense_ids(db)

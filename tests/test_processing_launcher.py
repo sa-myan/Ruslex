@@ -62,6 +62,12 @@ class ProcessingLauncherTest(unittest.TestCase):
     def log_lines(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
+    def test_baseline_only_uses_rehearsal(self):
+        result = self.run_command("dictionary-baseline")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.log_lines()), 1)
+        self.assertIn("rehearsal python -m processing.cli dictionary-baseline", self.log_lines()[0])
+
     def test_book_gaps_is_always_an_offline_rehearsal(self):
         result = self.run_command("book-gaps", "--meanings", "gaps_v1")
         self.assertEqual(result.returncode, 0, result.stderr)

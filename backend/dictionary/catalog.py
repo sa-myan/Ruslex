@@ -1,5 +1,7 @@
 """Small closed vocabularies; keep lexical tag taxonomy in the lexicon DB."""
 
+from lexicon_core.relationships import SYMMETRIC
+
 PARTS_OF_SPEECH = [
     ("NOUN", "Noun"),
     ("VERB", "Verb"),
@@ -26,6 +28,5 @@ POS = {x for x, _ in PARTS_OF_SPEECH}
 STATUSES = {"unreviewed", "kept", "followup"}
 ASPECTS = {"imperfective", "perfective", "biaspectual"}
 ANIMACIES = {"animate", "inanimate", "variable"}
-RELATIONS = {"aspect_pair", "paronym", "synonym", "antonym", "derivation", "related"}
-SYMMETRIC = {"aspect_pair", "paronym", "synonym", "antonym", "related"}
+RELATIONS = SYMMETRIC | {"derivation"}
 TAG_CATEGORIES = {"semantic", "grammatical", "usage"}

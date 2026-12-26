@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from lexicon_core.russian_text import LATIN
+from lexicon_core import relationships
 from .storage import atomic_json, read_database, snapshot, write_database
 from .pronunciations import backfill_new_lexemes
 from .paradigms import for_new_lexemes
@@ -139,6 +140,7 @@ def _compare(baseline, candidate):
             raise ValueError(f"Candidate cannot introduce {name} records")
         changes[name] = (columns, additions)
     from .occurrence_guard import validate_additions
+    relationships.validate_additions(candidate, changes)
     validate_additions(candidate, changes)
     return changes
 

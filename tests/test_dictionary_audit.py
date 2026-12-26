@@ -128,6 +128,42 @@ class DictionaryAuditTests(unittest.TestCase):
             self.live, self.backups, confirmed=confirmed, details=True
         )
 
+    def test_private_baseline_is_repeatable_and_does_not_change_live_data(self):
+        import json
+        from lexicon_core import families
+        from processing import dictionary_baseline, pronunciations
+
+        with sqlite3.connect(self.live) as db:
+            families.install(db)
+            db.executescript(pronunciations.SCHEMA)
+            db.executescript("""
+                UPDATE lexemes SET notes='private note' WHERE id=1;
+                INSERT INTO word_families(family_key,label) VALUES('a','A'),('b','B');
+                INSERT INTO family_members(family_id,lexeme_id) VALUES(1,1),(2,2),(2,4);
+                INSERT INTO lexeme_pronunciations(lexeme_id,stressed,source,created_at)
+                  VALUES(1,'кот','manual','now');
+                INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type)
+                  VALUES(1,2,'aspect_pair'),(2,3,'derivation'),(3,2,'derivation');
+            """)
+        before = self.live.read_bytes()
+        args = (self.live, self.root / 'absent.db', self.root / 'audits')
+        first = dictionary_baseline.run(*args)
+        second = dictionary_baseline.run(*args)
+        self.assertEqual(self.live.read_bytes(), before)
+        self.assertEqual(first["live_mutation"], "none")
+        self.assertEqual(first["ai_calls"], 0)
+        self.assertEqual(first["relationships"]["findings"]["derivation_cycle"], 2)
+        self.assertEqual(first["relationships"]["reciprocal_aspects"], "unavailable")
+        self.assertEqual(first["families"]["singletons"], 1)
+        self.assertEqual(first["families"]["listed"], 1)
+        self.assertEqual(first["pronunciations"]["spellings"]["spelling_mismatch"], 1)
+        self.assertNotEqual(first["report"], second["report"])
+        private = Path(first["report"]).read_text()
+        self.assertNotIn("private note", private)
+        data = json.loads(private)
+        self.assertEqual(len(data["gaps"]), first["not_from_book"])
+        self.assertEqual(data["fingerprints"], json.loads(Path(second["report"]).read_text())["fingerprints"])
+
     def test_complete_sweep_and_reversible_repairs(self):
         result = self.run_audit()
         self.assertEqual(result["scanned"]["entries"], 14)
@@ -169,6 +205,56 @@ class DictionaryAuditTests(unittest.TestCase):
             )
         self.assertEqual(self.run_audit(True)["repairs"], {})
         self.assertEqual(len(list(self.backups.glob("*.db"))), 1)
+
+    def test_baseline_cli_compares_reciprocal_partners_without_network(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import json
+        from processing import cli
+
+        reference = self.root / "reference.db"
+        with sqlite3.connect(reference) as db:
+            db.executescript("""
+                CREATE TABLE words(id, bare, accented, type, rank, level);
+                CREATE TABLE verbs(word_id, aspect, partner);
+                INSERT INTO words(id, bare) VALUES(1,'дать'),(2,'давать');
+                INSERT INTO verbs(word_id, partner) VALUES(1,'давать'),(2,'дать');
+            """)
+        with sqlite3.connect(self.live) as db:
+            db.executescript("""
+                UPDATE lexemes SET aspect='perfective' WHERE id=1;
+                UPDATE lexemes SET aspect='imperfective' WHERE id=2;
+                INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type)
+                VALUES(2,1,'aspect_pair');
+            """)
+        output = StringIO()
+        with patch.multiple(cli, LIVE_DB=self.live, WORK_ROOT=self.root, REFERENCE_DB=reference), redirect_stdout(output):
+            cli.main(["dictionary-baseline"])
+        summary = json.loads(output.getvalue())
+        self.assertNotIn("dictionary", summary)
+        self.assertEqual(summary["relationships"]["reciprocal_aspects"], {"corroborated": 1, "uncorroborated": 0})
+        self.assertTrue(Path(summary["report"]).is_file())
+
+    def test_relationship_scope_matches_csv_and_import_guards(self):
+        from processing import audit
+
+        with sqlite3.connect(self.live) as db:
+            db.executescript("""
+              INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,
+                                            relation_type,source_sense_id,target_sense_id)
+              VALUES(8,9,'related',20,21),(8,9,'related',NULL,NULL);
+            """)
+        workspace = self.root / "relations"
+        promotion.create_workspace(self.live, workspace)
+        promotion.plan(self.live, workspace)
+        with write_database(workspace / "candidate.db") as db:
+            db.execute("""INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,
+                                       relation_type,source_sense_id,target_sense_id)
+                       VALUES(9,8,'related',21,20)""")
+            result = audit.make_audit(db, self.root / "csv", 5, 1)
+            self.assertEqual(result["surplus_rows"], 1)
+        with self.assertRaisesRegex(ValueError, "duplicate_scope"):
+            promotion.plan(self.live, workspace)
 
     def test_promotion_rechecks_stale_candidate_and_ignores_baseline_issues(self):
         workspace = self.root / "import"

@@ -7,6 +7,7 @@ only into the disposable candidate database. Other links require human review.
 from __future__ import annotations
 
 from lexicon_core.book_refs import table as reference_table
+from lexicon_core.relationships import canonical
 
 import hashlib
 import json
@@ -17,6 +18,7 @@ from pathlib import Path
 from .openrussian import connect_reference, plain_spelling
 from .provider import opencode, fixed_verifier, response_model
 from .progress import AIProgress
+from .relationship_review import _live_relation
 from .parallel import process_batches, MAX_WORKERS
 from .storage import atomic_json, read_database, snapshot, write_database
 
@@ -186,13 +188,8 @@ def _source_pairs(reference: Path) -> set[tuple[str, str]]:
 
 
 def _key(row: dict) -> tuple:
-    left, right = row["source_id"], row["target_id"]
-    if row["type"] in {"aspect_pair", "paronym", "synonym", "antonym", "related"} and right < left:
-        left, right = right, left
-        sid1, sid2 = row["target_sense_id"], row["source_sense_id"]
-    else:
-        sid1, sid2 = row["source_sense_id"], row["target_sense_id"]
-    return (left, right, row["type"], sid1, sid2)
+    return canonical(row["source_id"], row["target_id"], row["type"],
+                     row["source_sense_id"], row["target_sense_id"])
 
 
 @fixed_verifier
@@ -372,13 +369,7 @@ def apply_safe(candidate: Path, work: Path, *, reference: Path) -> dict:
         db.execute("BEGIN IMMEDIATE")
         for item in report["auto"]:
             left, right, kind, sense_left, sense_right = _key(item)
-            present = db.execute(
-                """SELECT 1 FROM lexeme_relations WHERE source_lexeme_id=?
-                   AND target_lexeme_id=? AND relation_type=?
-                   AND source_sense_id IS ? AND target_sense_id IS ?""",
-                (left, right, kind, sense_left, sense_right),
-            ).fetchone()
-            if present:
+            if _live_relation(db, (left, right, kind, sense_left, sense_right)):
                 continue
             db.execute(
                 """INSERT INTO lexeme_relations(

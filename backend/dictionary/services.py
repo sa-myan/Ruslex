@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from . import models
 from .catalog import RELATIONS, STATUSES, SYMMETRIC, TAG_CATEGORIES
-from lexicon_core import repair, word_usage
+from lexicon_core import repair, relationships, word_usage
 from .validation import (
     BadRequest,
     external_url,
@@ -381,6 +381,8 @@ def save_relation(word_id: int, data: dict, relation_id: int | None = None) -> d
     )
     own = word(word_id)
     other = word(identifier(data, "target_lexeme_id"))
+    if "hidden" in (own.human_status, other.human_status):
+        fail("Cannot link a hidden entry")
     if own.id == other.id:
         fail("Cannot link an entry to itself")
 
@@ -397,9 +399,9 @@ def save_relation(word_id: int, data: dict, relation_id: int | None = None) -> d
     own_sense = identifier(data, "source_sense_id", nullable=True)
     other_sense = identifier(data, "target_sense_id", nullable=True)
     if own_sense:
-        sense(word_id, own_sense)
+        sense(word_id, own_sense, active=True)
     if other_sense:
-        sense(other.id, other_sense)
+        sense(other.id, other_sense, active=True)
 
     old = None
     if relation_id is not None:
@@ -421,13 +423,14 @@ def save_relation(word_id: int, data: dict, relation_id: int | None = None) -> d
         "target_sense_id": target_sense,
         "notes": string(data, "notes", required=False, maxlen=3000) or "",
     }
-    duplicate = models.Relation.objects.using(LEXICON).filter(
-        **{k: v for k, v in values.items() if k != "notes"}
-    )
-    if old is not None:
-        duplicate = duplicate.exclude(pk=old.id)
-    if duplicate.exists():
-        fail("This relationship and meaning scope already exist")
+    try:
+        relationships.check_change(
+            connections[LEXICON].connection,
+            source, target, kind, source_sense, target_sense,
+            replacing=relation_id,
+        )
+    except ValueError as exc:
+        fail(str(exc))
     if old is None:
         relation = models.Relation.objects.using(LEXICON).create(**values)
     else:

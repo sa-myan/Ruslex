@@ -1,6 +1,6 @@
 # Ruslex release plan and acceptance checklist
 
-**Last updated 26 December 2026 · Current phase: pre-freeze · Release decision: pending**
+**Last updated 26 December 2026 · Current phase: stabilization · M1 · Release decision: pending**
 
 The next release should make the existing dictionary dependable enough to build
 study tools on top of it. The repository maintainer owns implementation and test
@@ -9,7 +9,7 @@ One person can perform both roles.
 
 | Milestone | Status | Exit criterion |
 | --- | --- | --- |
-| M0 · Review access | In verification | Authorized users can review with editing off. Entry creation and manual edits require an explicit switch. |
+| M0 · Review access | Accepted | Authorized users can review with editing off. Entry creation and manual edits require an explicit switch. |
 | M1 · Dictionary and relationships | In progress | Every actionable finding has a verified repair or an explicit disposition. |
 | M2 · Book filtering | In progress | The website and independent evidence checks agree on entry IDs for each test set. |
 | M3 · Book import | Awaiting a fresh import | A new book completes the documented workflow, including a restart, without ad hoc repair. |
@@ -21,7 +21,7 @@ One person can perform both roles.
 - Check an item only when its result can be reproduced. Record the commit,
   environment, date, command or test, outcome and evidence in the release record.
   Keep private data, full quotations, logs and snapshots on the VPS.
-- After M0 is accepted, record the freeze commit. During stabilization, limit
+- During stabilization, limit
   changes to defects, data repair, tests, maintainability and documentation.
   Recheck affected items after every fix. Track new feature ideas under M5.
 - Block release for data loss, authorization failures, incorrect confirmed
@@ -37,10 +37,9 @@ One person can perform both roles.
 - [x] Test visitors, reviewers and editors, including legacy switch state,
   permission loss, OCR admission, keyboard shortcuts and toggling mid-review.
   See [frontend tests](../frontend/tests/reviewAccess.test.ts).
-- [ ] Verify on the deployed build with a phone and a desktop. Check login
-  return links, saved queue position, review actions, undo, adding an entry,
-  editing and switching editing off again. Use disposable data for writes.
-- [ ] Record the accepted revision before freezing feature development.
+- [x] Record owner acceptance. The owner reported that the split works on
+  26 December 2026. Feature freeze starts at `2034b1bb5e30e3b5cbeafce128b1841582951d5c`.
+  Full device coverage remains part of the M4 release check.
 
 **Open product decision.** Keep [optional proofreading](REVIEW.md#review-when-convenient)
 in the sidebar, move it into the inbox as an optional activity, or retire its
@@ -48,8 +47,10 @@ navigation link. Preserve existing review history in every case.
 
 ## M1 · Dictionary and relationships
 
-- [ ] Capture a current, read-only baseline with `./process.sh dictionary-audit`
-  and `./process.sh book-gaps`. Reconcile entry IDs, senses, forms, examples,
+- [x] Add a [read-only baseline](BOOK_PROCESSING.md#capture-a-release-baseline)
+  and fixture tests for meaning scope, conflicting links and circular derivations.
+- [ ] Run `./process.sh dictionary-baseline` on the VPS and record its private
+  report identifier. Reconcile entry IDs, senses, forms, examples,
   patterns, expression components and references against the source pages.
 - [ ] Check competing grammatical readings, aspect pairs, duplicate expressions,
   stress and ё. Verify that comparative forms and fragments cannot establish
@@ -113,6 +114,10 @@ that the same entries appeared.
 - [ ] Verify failure handling for interrupted workers, provider limits, low
   disk space and competing writers. Rehearse restore and rollback on copies.
   Prove that maintenance leaves unrelated applications and saved work intact.
+
+- [ ] Repeat M0 on a phone and a desktop. Check login return links, saved
+  queue position, review actions, undo, adding an entry, editing and switching
+  editing off again. Use disposable data for writes.
 
 ### Human readability and cleanup
 
