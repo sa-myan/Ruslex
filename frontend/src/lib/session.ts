@@ -5,6 +5,10 @@ import { request } from './http';
 
 export const user = writable<User | null>(null);
 export const canReview = derived(user, (u) => Boolean(u?.authenticated && u.can_review));
+export const canReadBooks = derived(
+  [canReview, user],
+  ([review, current]) => review || current?.public_books === true,
+);
 export const canEdit = derived(user, (u) => Boolean(u?.authenticated && u.can_edit));
 
 // The old combined switch could be enabled just to review. Never migrate it.

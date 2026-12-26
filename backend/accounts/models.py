@@ -5,6 +5,7 @@ from django.db import models
 
 class SiteOptions(models.Model):
     registration_open = models.BooleanField(default=False)
+    public_books = models.BooleanField(default=False, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

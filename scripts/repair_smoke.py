@@ -6,6 +6,95 @@ from django.conf import settings
 from lexicon_core import repair
 
 
+def check_public_reader(
+    check, json_request, anonymous, reviewer, editor, sql, pdf_path
+):
+    """Exercise both directions with the same clients and URLs."""
+    import hashlib
+    from django.contrib.auth.models import User
+    from django.test import Client
+    from accounts.models import SiteOptions
+
+    toggle = "/api/book-access"
+    page = "/api/textbook-pages/1"
+    index = "/api/books/1/pages"
+    image_bytes = b"synthetic illustration"
+    digest = hashlib.sha256(image_bytes).hexdigest()
+    (settings.DATA_DIR / "source-media" / digest).write_bytes(image_bytes)
+    image_id = sql.execute(
+        """INSERT INTO source_media(book_id,page_id,source_key,digest,mime)
+           VALUES(1,1,'picture.png',?,'image/png')""",
+        (digest,),
+    ).lastrowid
+    image = f"/api/source-media/{image_id}"
+    owner = Client(enforce_csrf_checks=True)
+    owner.force_login(User.objects.create_superuser("reader-owner", password=None))
+    staff = Client(enforce_csrf_checks=True)
+    staff.force_login(User.objects.create_user("reader-staff", is_staff=True))
+    state = owner.get("/api/auth/me").json()
+    check(
+        state["can_manage_books"] and not state["public_books"],
+        "Reader defaults to private",
+    )
+    for client in (anonymous, reviewer, editor, staff):
+        check(
+            not client.get("/api/auth/me").json()["can_manage_books"]
+            and json_request(client, "post", toggle, {"public_books": True}).status_code
+            == 403,
+            "Reading, editing or staff access cannot publish books",
+        )
+    check(
+        owner.post(toggle, {"public_books": True}).status_code == 403
+        and json_request(owner, "post", toggle, {"public_books": "false"}).status_code
+        == 400
+        and anonymous.get(image).status_code == 403,
+        "CSRF and explicit boolean required to change access",
+    )
+    registration = SiteOptions.current().registration_open
+    for public in (True, True, False):
+        response = json_request(owner, "post", toggle, {"public_books": public})
+        check(
+            response.status_code == 200
+            and response.json()["public_books"] is public
+            and SiteOptions.current().registration_open == registration,
+            "Reader setting is idempotent and independent of registration",
+        )
+        guest = anonymous.get("/api/auth/me").json()
+        check(
+            guest["public_books"] is public
+            and not guest["can_review"]
+            and not guest["can_edit"]
+            and not guest["can_query"],
+            "Public access grants reading alone",
+        )
+        for client in (anonymous, staff):
+            expected = 200 if public else 403
+            check(
+                client.get(index).status_code == expected
+                and client.get(page).status_code == expected
+                and client.head(image).status_code == expected
+                and client.get(image).status_code == expected,
+                "Direct links, indexes and images respect the current switch",
+            )
+        if public:
+            detail = anonymous.get(page, {"ocr_review": "1"}).json()
+            check(
+                detail["markdown"]
+                and detail["images"]["picture.png"] == image
+                and not detail["original_pdf"]
+                and "source" not in detail
+                and detail["highlight"] is None
+                and anonymous.get(pdf_path).status_code == 404
+                and anonymous.head(pdf_path).status_code == 404,
+                "Public reader shows illustrations without originals or review metadata",
+            )
+        check(
+            reviewer.get(page).json()["original_pdf"].startswith(pdf_path)
+            and reviewer.get(index).status_code == 200,
+            "Reviewers retain access in both modes",
+        )
+
+
 def run(check, json_request, anonymous, reviewer, editor, connections):
     db = connections["lexicon"]
     db.ensure_connection()
@@ -43,6 +132,9 @@ def run(check, json_request, anonymous, reviewer, editor, connections):
         .json()["original_pdf"]
         .startswith(media_path),
         "Reader links to the protected original PDF",
+    )
+    check_public_reader(
+        check, json_request, anonymous, reviewer, editor, sql, media_path
     )
     sql.execute("UPDATE source_media SET digest=? WHERE id=?", ("../outside", mid))
     check(

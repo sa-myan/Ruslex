@@ -21,6 +21,7 @@ inside a web request.
 | Audit historical expressions and extract productive constructions | [Constructions](docs/CONSTRUCTIONS.md) |
 | Generate and search Russian inflected forms | [Word forms](docs/WORD_FORMS.md) |
 | Recognize abbreviations and review initialisms | [Abbreviations](docs/ABBREVIATIONS.md) |
+| Allow or restrict public reading of all books | [Public book reading](docs/OPERATIONS.md#public-book-reading) |
 | Back up, restore, disable, troubleshoot | [Operations](docs/OPERATIONS.md) |
 | Understand code and data ownership | [Architecture](docs/ARCHITECTURE.md) |
 | Audit existing words for paronyms and resume AI jobs after quotas | [Paronym review](docs/PARONYMS.md) |

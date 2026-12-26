@@ -1,6 +1,6 @@
 <script lang="ts">
   import { isPlainClick } from '../../lib/navigation';
-  import { canEdit, canReview, editMode, setEditMode, user } from '../../lib/session';
+  import { canEdit, canReadBooks, canReview, editMode, setEditMode, user } from '../../lib/session';
   import { theme, toggleTheme } from '../../lib/theme';
   import NavLink from '../NavLink.svelte';
 
@@ -49,7 +49,7 @@
 
   <nav class="p-3 space-y-1" aria-label="Dictionary pages">
     <NavLink href="/" title="Dictionary" symbol="⌕" onNavigate={onClose} />
-    {#if $canReview}
+    {#if $canReadBooks}
       <NavLink href="/books" title="Books" symbol="▥" onNavigate={onClose} />
     {/if}
     <NavLink href="/families" title="Word families" symbol="⋈" onNavigate={onClose} />

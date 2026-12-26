@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { markEvidence } from '../lib/evidence';
   import { readState, writeState } from '../lib/pageState';
-  import { user } from '../lib/session';
+  import { canReadBooks } from '../lib/session';
   import AccessPage from './AccessPage.svelte';
   import { request } from '../lib/http';
   import { errorMessage } from '../lib/errors';
@@ -26,7 +26,7 @@
     printed_page: number;
     markdown: string;
     ocr_spellings?: Record<string, string>;
-    source: string;
+    source?: string;
     highlight?: { surface: string; context: string } | null;
   };
 
@@ -39,6 +39,7 @@
   let highlightMissing = $state(false);
 
   onMount(async () => {
+    if (!$canReadBooks) return;
     try {
       if (bookId !== undefined) {
         book = await request<BookContents>(`/api/books/${bookId}/pages`);
@@ -88,7 +89,7 @@
   <a class="link link-primary text-sm" href="/books">← Books</a>
 </div>
 
-{#if !$user?.can_review}
+{#if !$canReadBooks}
   <AccessPage path={location.pathname} />
 {:else if busy}
   <div class="loading loading-spinner" aria-label="Loading textbook page"></div>

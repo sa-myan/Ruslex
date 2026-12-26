@@ -3,6 +3,25 @@
 All commands run from `/srv/apps/ruslex` over SSH unless otherwise stated.
 Use [VPS_FOUNDATIONS.md](VPS_FOUNDATIONS.md) for the underlying server layout.
 
+## Public book reading
+
+Sign in as a Django superuser and open **Books**. Choose **Allow public reading**
+and confirm to let anyone read all current and future books. Choose **Turn off
+public reading** to restore reviewer-only access immediately for new requests.
+Editors also have reviewer access. Ordinary staff, editors and reviewers cannot
+change this setting. The default is off.
+
+The switch covers the page index, full OCR pages and page illustrations,
+including direct links. Original PDFs and review tools keep their existing
+permissions. Dictionary entries, book filters, reference labels and published
+excerpts stay available in both modes. Turning access off cannot recall pages
+that someone has already loaded or saved.
+
+Deploy the change once with the normal `./manage.sh deploy` procedure.
+The setting lives in the Django admin database and survives restarts and
+deployments. No import or processing run is needed. To verify a change,
+reload the site in a signed-out browser window and try a direct page link.
+
 ## Operations cheat sheet
 
 ```bash

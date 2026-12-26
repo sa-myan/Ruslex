@@ -31,6 +31,7 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path("healthz", dictionary.health),
     path("api/auth/me", accounts.me),
+    path("api/book-access", accounts.book_access),
     path("api/auth/login", accounts.sign_in),
     path("api/auth/logout", accounts.sign_out),
     path("api/auth/signup", accounts.sign_up),

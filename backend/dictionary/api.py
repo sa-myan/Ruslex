@@ -16,6 +16,7 @@ from django.http import HttpResponse, JsonResponse
 from django.views.decorators.http import require_http_methods
 
 from accounts.api import has_edit, has_review, has_query
+from accounts.models import SiteOptions
 from django.conf import settings
 
 from . import (
@@ -243,10 +244,16 @@ def _public_entry_allowed(request, word_id: int) -> bool:
     return queries.detail(word_id)["human_status"] != "hidden"
 
 
+def require_reader(request):
+    if not has_review(request.user) and not SiteOptions.current().public_books:
+        return respond({"detail": "Book reading requires reviewer access"}, 403)
+    return None
+
+
 @api_errors
 @require_http_methods(["GET"])
 def book_pages(request, book_id: int):
-    denied = require(request, "review")
+    denied = require_reader(request)
     if denied is not None:
         return denied
     return respond(source_pages.book(book_id))
@@ -255,11 +262,12 @@ def book_pages(request, book_id: int):
 @api_errors
 @require_http_methods(["GET"])
 def textbook_page(request, page_id: int):
-    denied = require(request, "review")
+    denied = require_reader(request)
     if denied is not None:
         return denied
-    result = source_pages.get(page_id)
-    result["highlight"] = source_pages.highlight(page_id, request.GET)
+    reviewer = has_review(request.user)
+    result = source_pages.get(page_id, reviewer=reviewer)
+    result["highlight"] = source_pages.highlight(page_id, request.GET, reviewer=reviewer)
     return respond(result)
 
 
@@ -710,9 +718,9 @@ def processing_status(request):
 @api_errors
 @require_http_methods(["GET", "HEAD"])
 def source_media(request, media_id):
-    denied = require(request, "review")
+    denied = require_reader(request)
     if denied is not None:
         return denied
     from . import media
 
-    return media.get(media_id)
+    return media.get(media_id, reviewer=has_review(request.user))

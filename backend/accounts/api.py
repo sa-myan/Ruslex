@@ -31,8 +31,13 @@ def has_query(user) -> bool:
     return user.is_authenticated and user.has_perm("accounts.query_lexicon")
 
 
+def can_manage_books(user) -> bool:
+    return user.is_authenticated and user.is_active and user.is_superuser
+
+
 def response_user(request) -> dict:
     user = request.user
+    options = SiteOptions.current()
     return {
         "authenticated": user.is_authenticated,
         "username": user.username if user.is_authenticated else None,
@@ -42,7 +47,9 @@ def response_user(request) -> dict:
         "can_operations": user.is_authenticated
         and user.has_perm("accounts.view_processing"),
         "is_staff": bool(user.is_authenticated and user.is_staff),
-        "registration_open": SiteOptions.current().registration_open,
+        "registration_open": options.registration_open,
+        "public_books": options.public_books,
+        "can_manage_books": can_manage_books(user),
         "csrf_token": get_token(request),
     }
 
@@ -96,6 +103,26 @@ def _registration_details(data: dict) -> tuple[str, str, str]:
 @require_http_methods(["GET"])
 def me(request):
     return JsonResponse(response_user(request))
+
+
+@require_http_methods(["POST"])
+def book_access(request):
+    """Set an explicit state so retries never invert the intended access."""
+    if not can_manage_books(request.user):
+        return JsonResponse({"detail": "Superuser required"}, status=403)
+    try:
+        public = payload(request).get("public_books")
+    except ValidationError:
+        public = None
+    if type(public) is not bool:
+        return JsonResponse({"detail": "Expected a public_books boolean"}, status=400)
+    options = SiteOptions.current()
+    options.public_books = public
+    if options.pk:
+        options.save(update_fields=["public_books", "updated_at"])
+    else:
+        options.save()
+    return JsonResponse({"public_books": public})
 
 
 @require_http_methods(["POST"])

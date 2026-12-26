@@ -1,9 +1,10 @@
-"""Read-only full OCR textbook pages, available to authorized reviewers only."""
+"""Read-only full OCR textbook pages, with separate access to original files."""
 
 from __future__ import annotations
 
 import re
 from lexicon_core.russian_text import ocr_spellings
+from .media import PAGE_IMAGES
 from .query_helpers import book_reference_table, legacy_rows
 
 
@@ -29,7 +30,7 @@ def excerpt(markdown: str, surface: str) -> str:
     )
 
 
-def highlight(page_id: int, params) -> dict | None:
+def highlight(page_id: int, params, *, reviewer: bool) -> dict | None:
     """Resolve a highlight only from saved evidence on this exact page.
 
     Full-page permission is enforced by the API before this function runs.
@@ -71,6 +72,8 @@ def highlight(page_id: int, params) -> dict | None:
             if matches:
                 matches[0]["context"] = excerpt(matches[0].pop("markdown"),matches[0]["surface"])
     elif kind == "ocr_review":
+        if not reviewer:
+            return None
         matches = legacy_rows(
             """SELECT sp.surface,sp.context FROM reviews r
                JOIN pages p ON p.book_id=r.book_id
@@ -113,7 +116,7 @@ def book(book_id: int) -> dict:
     return result
 
 
-def get(page_id: int) -> dict:
+def get(page_id: int, *, reviewer: bool) -> dict:
     if type(page_id) is not int or not 0 < page_id < 2**63:
         raise ValueError("Invalid textbook page ID")
     rows = legacy_rows(
@@ -131,6 +134,8 @@ def get(page_id: int) -> dict:
 
     conn = connections["lexicon"]
     conn.ensure_connection()
+    if not reviewer:
+        result.pop("source", None)
     result["ocr_spellings"] = ocr_spellings(result["markdown"])
     result["images"] = {}
     result["original_pdf"] = None
@@ -140,10 +145,10 @@ def get(page_id: int) -> dict:
             [result["book_id"], page_id],
         )
         for item in attachments:
-            if item["mime"] == "application/pdf" and item["page_id"] is None:
+            if reviewer and item["mime"] == "application/pdf" and item["page_id"] is None:
                 result["original_pdf"] = (
                     f"/api/source-media/{item['id']}#page={result['pdf_page']}"
                 )
-            elif item["page_id"] == page_id:
+            elif item["page_id"] == page_id and item["mime"] in PAGE_IMAGES:
                 result["images"][item["source_key"]] = f"/api/source-media/{item['id']}"
     return result
