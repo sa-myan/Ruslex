@@ -300,7 +300,7 @@ def _check_automatic_branch(db, fid, proposal):
         raise ValueError("Check the different prefixes proposed for this branch")
 
 
-def apply_proposal(db, source, proposal, model, *, reviewed=False, origin="ai"):
+def apply_proposal(db, source, proposal, model, *, reviewed=False, origin="ai", enforce_branch=False):
     validate_proposal(source, proposal)
     current = revision(db, source["word"]["id"])
     if current != source["word"]:
@@ -317,7 +317,7 @@ def apply_proposal(db, source, proposal, model, *, reviewed=False, origin="ai"):
         "SELECT * FROM word_families WHERE family_key=?",
         (key(proposal["family_key"]),),
     )
-    if not reviewed:
+    if not reviewed or enforce_branch:
         _check_automatic_branch(db, existing[0]["id"] if existing else None, proposal)
     if existing:
         fid = existing[0]["id"]

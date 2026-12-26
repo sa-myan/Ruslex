@@ -90,6 +90,8 @@ urlpatterns = [
     path("api/textbook-pages/<int:page_id>", dictionary.textbook_page),
     path("api/review/next", dictionary.next_review),
     path("api/review/inbox", dictionary.review_inbox),
+    path("api/review/ai-batch", exception_review_api.batch),
+    path("api/review/ai-batch/<slug:step>", exception_review_api.batch),
     path("api/review/ai/<slug:name>", exception_review_api.audit),
     path("api/ocr-review/next", dictionary.ocr_review_next),
     path("api/ocr-review/<int:review_id>/decision", dictionary.ocr_review_decide),

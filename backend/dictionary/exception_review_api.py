@@ -9,9 +9,10 @@ from django.views.decorators.http import require_http_methods
 
 from lexicon_core import exception_review, repair
 
-from . import constructions, family_api, ocr_review, paronym_review, relationship_review, sense_cleanup, services
+from . import constructions, ocr_review, sense_cleanup, services
 from .api import api_errors, data, require, respond
 from .query_helpers import LEXICON
+from . import review_batch
 
 
 def load_report(name):
@@ -21,8 +22,14 @@ def load_report(name):
     if not path.is_file() or path.is_symlink():
         raise LookupError("No completed AI second pass under that audit name")
     report = json.loads(path.read_text(encoding="utf-8"))
-    if (report.get("version") != exception_review.VERSION or report.get("name") != name
-            or report.get("category") not in exception_review.QUEUES):
+    if (
+        not isinstance(report, dict)
+        or not isinstance(report.get("category"), str)
+        or not isinstance(report.get("rows"), list)
+        or report.get("version") != exception_review.VERSION
+        or report.get("name") != name
+        or report.get("category") not in exception_review.QUEUES
+    ):
         raise ValueError("Unrecognized AI second-pass report")
     return report
 
@@ -35,7 +42,12 @@ def apply_one(category, result, username):
     if not current or current["revision"] != result["revision"]:
         raise ValueError("Already decided or evidence changed since this pass")
     value = exception_review.decision(
-        category, current, {key: result[key] for key in ("id", "action", "choice", "confidence", "reason")}
+        category,
+        current,
+        {
+            key: result[key]
+            for key in ("id", "action", "choice", "confidence", "reason")
+        },
     )
     if not exception_review.can_apply(category, current, value):
         raise ValueError("This recommendation requires individual human review")
@@ -50,12 +62,6 @@ def apply_one(category, result, username):
         ocr_review.decide(review_id, "admit", value["choice"], note)
     elif category == "meanings":
         sense_cleanup.decide(review_id, "keep", notes=note)
-    elif category == "relationships":
-        relationship_review.decide(review_id, action, note, actor=actor)
-    elif category == "paronyms":
-        paronym_review.decide(review_id, action, note, actor=actor)
-    elif category == "families":
-        family_api.decide(review_id, action, actor)
     else:
         raise ValueError("Apply this recommendation in the original review")
 
@@ -70,9 +76,15 @@ def audit(request, name):
     revision = repair.fingerprint(report)
     if request.method == "GET":
         return respond({**report, "revision": revision})
+    if report["category"] in review_batch.CATEGORIES:
+        raise ValueError("Review these decisions in the combined preflight first")
     payload = data(request)
     ids = payload.get("ids")
-    if set(payload) != {"ids", "revision"} or not isinstance(ids, list) or not 1 <= len(ids) <= exception_review.MAX_ITEMS:
+    if (
+        set(payload) != {"ids", "revision"}
+        or not isinstance(ids, list)
+        or not 1 <= len(ids) <= exception_review.MAX_ITEMS
+    ):
         raise ValueError("Select at least one saved recommendation")
     if any(type(i) is not int or i < 1 for i in ids) or len(set(ids)) != len(ids):
         raise ValueError("Select distinct valid review IDs")
@@ -86,9 +98,46 @@ def audit(request, name):
         try:
             apply_one(report["category"], rows[i], request.user.username)
         except (IntegrityError, sqlite3.IntegrityError):
-            skipped.append({"id": i, "reason": "The existing data conflicts with this decision"})
+            skipped.append(
+                {"id": i, "reason": "The existing data conflicts with this decision"}
+            )
         except (ValueError, LookupError, services.BadRequest) as exc:
             skipped.append({"id": i, "reason": str(exc)})
         else:
             applied.append(i)
     return respond({"applied": applied, "skipped": skipped})
+
+
+@api_errors
+@require_http_methods(["GET", "POST"])
+def batch(request, step=None):
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    if request.method == "GET" and step is None:
+        available = []
+        root = settings.DATA_DIR / "processing-status" / "ai-reviews"
+        for path in sorted(root.glob("*.json")):
+            try:
+                report = load_report(path.stem)
+                if report["category"] in review_batch.CATEGORIES:
+                    available.append(
+                        dict(
+                            name=path.stem,
+                            category=report["category"],
+                            model=report["model"],
+                            count=len(report["rows"]),
+                        )
+                    )
+            except (LookupError, ValueError, TypeError, AttributeError):
+                continue
+        return respond(available)
+    if request.method != "POST" or step not in ("preview", "apply"):
+        return respond({"detail": "Unsupported request"}, 405)
+    try:
+        operation = review_batch.preview if step == "preview" else review_batch.apply
+        return respond(operation(data(request), request.user, load_report))
+    except (sqlite3.OperationalError, OSError) as exc:
+        raise ValueError(
+            "Could not complete the database operation. Check disk space and active jobs."
+        ) from exc

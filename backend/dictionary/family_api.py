@@ -113,7 +113,7 @@ def stale(connection, item):
         ) != [old]:
             return True
         return False
-    except (ValueError, LookupError):
+    except (ValueError, LookupError, StopIteration):
         return True
 
 
@@ -186,7 +186,7 @@ def review_decide(request, review_id):
 
 
 @transaction.atomic(using=LEXICON)
-def decide(review_id, action, actor, proposal=None):
+def decide(review_id, action, actor, proposal=None, *, automatic=False):
     connection = db()
     found = repair.rows(
         connection, "SELECT * FROM family_review_items WHERE id=?", (review_id,)
@@ -210,6 +210,7 @@ def decide(review_id, action, actor, proposal=None):
         created = families.apply_proposal(
             connection, json.loads(item["source_snapshot"]), proposal, item["model"],
             reviewed=True, origin="manual" if proposal != original else "ai",
+            enforce_branch=automatic,
         )
     status = {"approve": "approved", "reject": "rejected", "defer": "deferred"}[action]
     connection.execute(

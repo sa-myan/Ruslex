@@ -1,0 +1,261 @@
+"""Combined review tests for the disposable database used by smoke_test."""
+
+import json
+import sqlite3
+from unittest.mock import patch
+
+from django.conf import settings
+from django.db import connections
+
+from dictionary.exception_review_api import load_report
+from dictionary.paronym_data import evidence
+from dictionary.query_helpers import legacy_rows
+from lexicon_core import exception_review, families, repair
+
+
+def run(check, json_request, anonymous, reviewer, editor):
+    connection = connections["lexicon"]
+    connection.ensure_connection()
+    db = connection.connection
+    root = settings.DATA_DIR / "processing-status" / "ai-reviews"
+    root.mkdir(exist_ok=True, parents=True)
+    names = []
+
+    def save(category, number, votes):
+        name = f"fixture_{category}_{number:02}"
+        records = []
+        for rid, action in votes:
+            item = exception_review.item(db, category, rid)
+            decision = dict(
+                id=rid,
+                action=action,
+                choice=None,
+                reason="Independent assessment",
+                confidence="high",
+            )
+            records.append(
+                dict(
+                    **decision,
+                    revision=item["revision"],
+                    words=item["words"],
+                    label=item["label"],
+                    eligible=exception_review.can_apply(category, item, decision),
+                    model="fixture/astra",
+                )
+            )
+        (root / f"{name}.json").write_text(
+            json.dumps(
+                dict(
+                    version=1,
+                    name=name,
+                    category=category,
+                    model="fixture/astra",
+                    rows=records,
+                )
+            )
+        )
+        names.append(name)
+
+    def word(label):
+        return db.execute(
+            "INSERT INTO lexemes(lemma,pos,human_status) VALUES(?,'NOUN','kept')",
+            (label,),
+        ).lastrowid
+
+    a, b, c, d, e, f, g, h = [word("тестпакета" + letter) for letter in "абвгдежз"]
+    fid = families.save_family(
+        db, dict(family_key="тестпакета", label="Тест", description="Group")
+    )
+
+    def family(w, prefix="", branch="", parent=None):
+        source = dict(
+            word=families.revision(db, w),
+            candidates=[families.word(db, a)],
+            families=repair.rows(db, "SELECT * FROM word_families WHERE id=?", (fid,)),
+        )
+        proposal = dict(
+            family_key="тестпакета",
+            label="Тест",
+            description="Group",
+            prefix=prefix,
+            branch=branch,
+            usage_note="original note",
+            reason="Original proposal",
+            confidence="medium",
+            parent_id=parent,
+        )
+        return db.execute(
+            """INSERT INTO family_review_items(proposal_key,lexeme_id,source_snapshot,payload,
+                model,status,reason,created_at) VALUES(?,?,?,?,'fixture','pending','check',datetime('now'))""",
+            (f"batch-{w}", w, json.dumps(source), json.dumps(proposal)),
+        ).lastrowid
+
+    good = family(b, parent=a)
+    bad = family(c, "т-")
+    save("families", 1, [(good, "approve"), (bad, "approve")])
+    save("families", 2, [(family(d), "approve")])
+    save("families", 3, [(family(e, "т-", "тест"), "approve")])
+    save("families", 4, [(family(f, "те-", "тест"), "approve")])
+    save("families", 5, [(family(g), "abstain"), (family(h), "reject")])
+
+    def paronym(x, y):
+        return db.execute(
+            """INSERT INTO paronym_review_items(proposal_key,source_lexeme_id,target_lexeme_id,
+        source_snapshot,reason,model,created_at) VALUES(?,?,?,?,'Original explanation','fixture',datetime('now'))""",
+            (f"pair-{x}-{y}", x, y, json.dumps(evidence(legacy_rows, x, y))),
+        ).lastrowid
+
+    first = paronym(a, c)
+    save("paronyms", 1, [(first, "approve")])
+    save("paronyms", 2, [(first, "approve")])
+    save("paronyms", 3, [(paronym(b, c), "approve")])
+    rel = db.execute(
+        """INSERT INTO relationship_review_items(proposal_key,book_id,source_lexeme_id,target_lexeme_id,
+        relation_type,reason,created_at,source_snapshot) VALUES('batch-rel',1,?,?,'related','original',datetime('now'),?)""",
+        (a, b, json.dumps(repair.pair_evidence(db, a, b))),
+    ).lastrowid
+    save("relationships", 1, [(rel, "reject")])
+    url = "/api/review/ai-batch"
+
+    def post(step, **data):
+        return json_request(editor, "post", url + "/" + step, data)
+
+    def inputs():
+        return [(root / f"{name}.json").read_bytes() for name in names]
+
+    saved = inputs()
+    before = db.total_changes
+    check(
+        anonymous.get(url).status_code == reviewer.get(url).status_code == 403
+        and json_request(
+            reviewer, "post", url + "/preview", {"names": names}
+        ).status_code
+        == 403,
+        "Only editors can inspect combined proposals",
+    )
+    check(
+        set(names) <= {r["name"] for r in editor.get(url).json()},
+        "All nine reports available",
+    )
+    check(
+        post("preview", names=names + names[:1]).status_code == 400,
+        "Duplicate report names rejected",
+    )
+    check(
+        post("preview", names=["../secret"]).status_code == 400,
+        "Arbitrary paths rejected",
+    )
+    check(
+        json_request(editor, "post", "/api/review/ai/" + names[0], {}).status_code
+        == 400,
+        "Old endpoint cannot bypass combined preflight",
+    )
+    check(
+        editor.post(
+            url + "/preview", data={"names": names}, content_type="application/json"
+        ).status_code
+        == 403,
+        "Preview requires editor CSRF protection",
+    )
+    preview = post("preview", names=names).json()
+    rows = preview["rows"]
+    available = [r["key"] for r in rows if not r["issue"]]
+    check(
+        len(available) == 5
+        and len(rows) == 11
+        and rows[0]["proposal"]["reason"] == "Original proposal",
+        "Preview checks all queues and shows original evidence separately",
+    )
+    check(
+        "without a family branch" in rows[1]["issue"]
+        and "Conflicting" in rows[3]["issue"]
+        and "Duplicate" in rows[7]["issue"],
+        "Prefix rules and repeated decisions block bulk application",
+    )
+    check(
+        post("apply", ticket=preview["ticket"], confirmation="APPLY 5").status_code
+        == 400,
+        "A preflight alone cannot apply anything",
+    )
+    check(
+        post("preview", ticket=preview["ticket"], keys=[rows[1]["key"]]).status_code
+        == 400,
+        "Held decisions cannot be injected into the selection",
+    )
+    selected = post("preview", ticket=preview["ticket"], keys=available).json()
+    ticket = selected["ticket"]
+    check(
+        post("apply", ticket=ticket, confirmation="APPLY 4").status_code == 400,
+        "Require explicit confirmation for the reviewed count",
+    )
+
+    def commit():
+        return post("apply", ticket=ticket, confirmation="APPLY 5")
+
+    check(
+        db.total_changes == before
+        and saved == inputs()
+        and not (settings.DATA_DIR / "lexicon" / "review-backups").exists(),
+        "No changes or backups during preview and selection",
+    )
+    check(
+        post("apply", ticket=ticket + "x", confirmation="APPLY 5").status_code == 400,
+        "Modified selection rejected",
+    )
+    with patch(
+        "dictionary.exception_review_api.load_report",
+        side_effect=lambda name: {**load_report(name), "model": "different"},
+    ):
+        check(commit().status_code == 400, "Changed input report invalidates selection")
+    with patch("dictionary.review_snapshot.backup", side_effect=OSError("full")):
+        check(
+            commit().status_code == 400 and db.total_changes == before,
+            "Failed backup prevents all writes",
+        )
+    db.execute("UPDATE family_review_items SET reason='changed' WHERE id=?", (good,))
+    check(
+        commit().status_code == 400, "Recheck evidence immediately before application"
+    )
+    db.execute("UPDATE family_review_items SET reason='check' WHERE id=?", (good,))
+    with patch(
+        "dictionary.paronym_review.decide",
+        side_effect=ValueError("changed during apply"),
+    ):
+        check(
+            commit().status_code == 400
+            and not db.execute(
+                "SELECT 1 FROM family_members WHERE family_id=?", (fid,)
+            ).fetchone(),
+            "Failure after a family write rolls the whole selection back",
+        )
+    response = commit().json()
+    check(
+        response["applied"] == available
+        and response["actions"] == {"approve": 3, "reject": 2}
+        and response["remaining"]["families"] >= 4,
+        "One confirmed operation reports applied and remaining records",
+    )
+    path = settings.DATA_DIR / "lexicon" / "review-backups" / response["backup"]
+    with sqlite3.connect(path) as snap:
+        check(
+            snap.execute(
+                "SELECT status FROM family_review_items WHERE id=?", (good,)
+            ).fetchone()[0]
+            == "pending"
+            and snap.execute("PRAGMA quick_check").fetchone() == ("ok",),
+            "Verified backup predates changes",
+        )
+    check(
+        saved == inputs() and commit().status_code == 400,
+        "Saved reports survive application and replay is blocked",
+    )
+
+    left, right = word("первыйтест"), word("второйтест")
+    forward = family(left, parent=right)
+    reverse = family(right, parent=left)
+    save("families", 6, [(forward, "approve"), (reverse, "approve")])
+    cycle = post("preview", names=[names[-1]]).json()["rows"]
+    check(
+        [r["issue"] for r in cycle] == ["Derivation cycle"] * 2,
+        "Both sides of a proposed cycle are held before any decisions",
+    )

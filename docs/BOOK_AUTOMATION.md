@@ -369,3 +369,43 @@ decisions if the evidence or review status has changed. Abstentions and
 lower-confidence recommendations remain for human review. Pronunciation
 choices, meaning merges and removals, new family creation, and paronym
 proposals involving existing synonym links remain individual decisions.
+
+#### Combine saved relationship, paronym and family audits
+
+1. As an Editor, open **Review inbox → AI second pass → Combine audits**.
+   Pick individual reports or use the group button for names ending in
+   `_relationships_NN`, `_paronyms_NN` and `_families_NN` with a common
+   prefix. Check the report names and counts before continuing. A single
+   audit in these queues uses the same checks. The combined limit is 32
+   reports and 2,000 decisions.
+2. **Run preflight** copies the current lexicon to a private temporary
+   directory, verifies evidence fingerprints and rehearses the normal review
+   operations there. The copy is discarded. This never calls a model or
+   updates the saved reports, checkpoints or live review queues. Nothing
+   starts selected.
+3. Compare the original proposals with the second opinions. A changed record
+   is labeled as current and held. Filter by queue, recommendation or status.
+   **Eligible but blocked** isolates previously eligible items held by the
+   current checks. Examples include duplicates, competing approvals, circular
+   derivations and inconsistent family prefixes. A rejection closes the
+   proposal without repairing it.
+4. **Download review JSON** exports all decisions across all filters and any
+   selection rehearsal or application report, excluding confirmation tickets.
+   Treat the download as private editorial data. Stop here for review.
+5. After review, select only the ready decisions you want. **Select all**
+   covers all pages matching the active filters. Changing filters keeps the
+   existing selection. **Review selection** runs another disposable rehearsal
+   with just those items. Check the totals across all filters. Each preflight
+   or selection ticket is tied to the editor and reports and expires in one hour.
+6. Only a separate typed confirmation and **Back up and apply** can save a
+   combined selection. The server rechecks the evidence under a write lock,
+   verifies a backup and commits the ready selection in one transaction.
+   A failed check or write cancels the whole transaction. The receipt lists
+   applied and skipped decisions and the pending or deferred totals across
+   the affected queues. If the connection drops during a save, run a fresh
+   preflight to check what was recorded.
+
+The web service reads version 1 reports under
+`DATA_ROOT/processing/status/ai-reviews/` through a read-only mount.
+The original audit manifests and decision checkpoints remain in
+`DATA_ROOT/processing/audits/inbox-review/` outside the web container.

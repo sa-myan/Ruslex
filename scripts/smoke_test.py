@@ -2390,6 +2390,8 @@ def main() -> None:
 
         check_core_repair(check, json_request, anonymous, reviewer, editor, connections)
         check_signup(anonymous, User, SiteOptions)
+        from review_batch_smoke import run as check_combined_review
+        check_combined_review(check, json_request, anonymous, reviewer, editor)
         print("ALL DJANGO SMOKE TESTS PASSED; live databases were not touched")
 
 

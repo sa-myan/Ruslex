@@ -464,3 +464,14 @@ Only the deployment operator should run `manage.sh` and `process.sh`.
 Django permissions grant users editor/reviewer access **inside the website**.
 That is a different layer from Linux filesystem permissions, Docker CLI
 privileges, and the model-provider account.
+
+### Combined AI review backups
+
+[Combined review](BOOK_AUTOMATION.md#combine-saved-relationship-paronym-and-family-audits)
+uses temporary disk space in the web container for each rehearsal. A confirmed
+save creates a private lexicon-only SQLite backup under
+`DATA_ROOT/lexicon/review-backups/before-ai-*.db` before writing decisions.
+The application report identifies the file. A failed transaction can also
+leave a verified pre-write backup. These files sit outside routine deployment
+backup rotation. Include them in your storage reviews and keep the ordinary
+two-database backups for full recovery.
