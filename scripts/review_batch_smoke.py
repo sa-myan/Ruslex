@@ -952,11 +952,56 @@ def run(check, json_request, anonymous, reviewer, editor):
             == "pending",
             "Backlog rehearsal leaves the original database intact",
         )
-        result = cli(
-            "apply",
-            uid,
-            revision=screen["state"]["revision"],
-            confirm=f"APPLY {len(booked)+1}",
+        endpoint = "/api/review/backlog"
+
+        def submit(client, **values):
+            return json_request(client, "post", endpoint, values)
+
+        check(
+            anonymous.get(endpoint).status_code
+            == reviewer.get(endpoint).status_code
+            == 403
+            and submit(reviewer, action="preview").status_code == 403,
+            "Backlog previews are restricted to editors",
+        )
+        web = editor.get(endpoint).json()["batch"]
+        check(
+            web["id"] == uid
+            and web["count"] == len(booked) + 1
+            and sum(change["count"] for change in web["changes"]) == web["count"]
+            and "digest" not in web
+            and "config" not in web,
+            "An editor can inspect the exact saved CLI selection including grouped decisions",
+        )
+        approval = dict(action="apply", ticket=web["ticket"], count=web["count"])
+        check(
+            submit(reviewer, **approval).status_code == 403
+            and submit(editor, **dict(approval, count=1)).status_code == 400
+            and submit(editor, **dict(approval, ticket=web["ticket"] + "x")).status_code
+            == 400
+            and submit(editor, **dict(approval, model="other")).status_code == 400
+            and submit(editor, action="preview", escalate=True).status_code == 400
+            and cli("status", uid)["state"]["status"] == "review",
+            "Invalid tickets, changed counts and worker arguments cannot start a save",
+        )
+        # Web has no mount for processing credentials or raw worker checkpoints.
+        raw_cache = settings.DATA_DIR / "intelligent-cache"
+        hidden_cache = raw_cache.with_name("worker-only")
+        raw_cache.rename(hidden_cache)
+        try:
+            receipt = submit(editor, **approval).json()["batch"]
+        finally:
+            hidden_cache.rename(raw_cache)
+        result = cli("status", uid)
+        check(
+            receipt["applied"] == web["count"]
+            and receipt["backup"]
+            and editor.get(endpoint).json()["batch"] == receipt
+            and submit(editor, **approval).status_code == 400
+            and not read_json(jobs.directory(uid) / "intent.json")["actor"].startswith(
+                "cli:"
+            ),
+            "Web save uses the real editor and cannot be replayed through the shared plan",
         )
         check(
             result["state"]["applied"] == len(booked) + 1
@@ -1009,3 +1054,37 @@ def run(check, json_request, anonymous, reviewer, editor):
             ).fetchone(),
             "Undo removes only the new parent link",
         )
+
+        # Fresh web previews read saved reviews and never dispatch a worker.
+        import fcntl
+        from dictionary import backlog_api
+
+        with (jobs.root() / "runner.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            check(
+                submit(editor, action="preview").status_code == 400,
+                "Web and CLI previews share the installation lock",
+            )
+        with patch.object(backlog_api, "DEFAULT_MODEL", "fixture/astra"):
+            new = submit(editor, action="preview").json()["batch"]
+            check(
+                new["status"] == "review"
+                and new["count"] == 1
+                and editor.get(endpoint).json()["batch"]["id"] == new["id"],
+                "Offline browser preparation reuses the saved checkpoint",
+            )
+            db.execute(
+                "UPDATE family_review_items SET reason='new evidence' WHERE id=?",
+                (supplemented,),
+            )
+            check(
+                submit(
+                    editor, action="apply", ticket=new["ticket"], count=new["count"]
+                ).status_code
+                == 400
+                and db.execute(
+                    "SELECT status FROM family_review_items WHERE id=?", (supplemented,)
+                ).fetchone()[0]
+                == "pending",
+                "Evidence changed since browser preview prevents application",
+            )

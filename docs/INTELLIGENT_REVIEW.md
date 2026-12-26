@@ -11,6 +11,25 @@ disconnect. The command prints a run ID before lengthy work. Keep that ID to
 continue. Only one modifying workflow may run at a time. Status and history
 remain available in another terminal.
 
+## Finish a saved batch on the site
+
+Editors can open **Review inbox → AI second pass** to see the latest eligible
+batch. A CLI backlog batch is shared with editors on the same installation.
+A preview prepared on the site is private to the editor who created it.
+The site never launches a processing worker or makes a paid call.
+
+Select a category or **Inspect decisions** to search the selection. Filters
+only affect the display. **Apply** opens a confirmation for the entire batch.
+**Confirm and save** checks the signed selection, revalidates live evidence
+under the same locks as the CLI and creates a verified backup before writing.
+The signed-in editor is recorded on the decisions. A saved batch cannot be
+applied a second time.
+
+If the evidence changed, choose **Prepare from saved results** to rehearse
+a fresh batch using existing Astra reports and saved answers. A worker
+checkpoint from an unfinished run becomes available to the site after the
+CLI has incorporated it in a plan. Use the CLI for new model calls.
+
 ## Clear a manual backlog from saved results
 
 Wait for any running worker to finish. If an earlier batch is waiting for
@@ -43,9 +62,10 @@ synonym replacement and failed checks stay in the manual queue.
 The terminal lists counts and examples. Type `details` to see each selected
 change. Press Enter to stop or type the displayed `APPLY N` to confirm the
 whole selection. N counts review items, including every member of a group.
-The writer rechecks the revision and live evidence under lock, verifies a
-backup, then saves the selection in one transaction. A fresh offline count
-follows. Redirecting input or output or using `--json` disables confirmation.
+A typo leaves the confirmation prompt open. The writer rechecks the revision
+and live evidence under lock, verifies a backup, then saves the selection in
+one transaction. A fresh offline count follows.
+Redirecting input or output or using `--json` disables confirmation.
 
 ## Recheck the manual queue with another model
 

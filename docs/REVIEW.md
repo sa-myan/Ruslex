@@ -12,6 +12,11 @@ permissions. Turning Edit mode on or off keeps the current review open.
 | Admit OCR forms, including through AI second pass | No | No | Yes |
 | Type a pronunciation or change a family proposal before approval | No | No | Yes |
 
+To finish an AI backlog review started from the command line, open
+**Review inbox → AI second pass**. Inspect the latest batch and confirm the
+displayed count to save it. See [saved batches](INTELLIGENT_REVIEW.md#finish-a-saved-batch-on-the-site)
+for details on permissions, backups and preparing a new preview.
+
 **Edit mode** is an editor-only interface switch. It starts off for a new
 session and ignores the former combined switch. It survives a refresh in
 the same tab for the same editor. Sign-out, changing accounts or losing edit

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BacklogReview from './BacklogReview.svelte';
   import ReviewCorrections from './ReviewCorrections.svelte';
   import CombinedReview from './CombinedReview.svelte';
   import { editMode } from '../lib/session';
@@ -95,8 +96,10 @@
   {:else if combined !== null}
     <CombinedReview initial={combined} close={() => (combined = null)} />
   {:else}
+    <BacklogReview />
+    <h4 class="font-semibold mb-3">Other audit tools</h4>
     <div class="mb-5 flex flex-wrap gap-3 items-center">
-      <button class="btn btn-primary btn-sm" disabled={busy} onclick={() => (combined = '')}
+      <button class="btn btn-outline btn-sm" disabled={busy} onclick={() => (combined = '')}
         >Combine audits</button
       >
       <button class="btn btn-sm btn-outline" disabled={busy} onclick={() => (corrections = true)}

@@ -59,7 +59,9 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 async function start() {
-  vi.mocked(request).mockResolvedValueOnce([...audits, { ...audits[0], name: 'other' }]);
+  vi.mocked(request)
+    .mockResolvedValueOnce({ batch: null })
+    .mockResolvedValueOnce([...audits, { ...audits[0], name: 'other' }]);
   view = mount(AIReview, { target: document.body });
   flushSync();
   click('Combine audits');
@@ -132,7 +134,10 @@ it('exports every decision, omitting the signed ticket and making no extra reque
   expect(mutate).toHaveBeenCalledTimes(1);
 });
 it('keeps a single family audit behind the same preflight after an error', async () => {
-  vi.mocked(request).mockResolvedValueOnce(audits[8]).mockResolvedValueOnce(audits);
+  vi.mocked(request)
+    .mockResolvedValueOnce({ batch: null })
+    .mockResolvedValueOnce(audits[8])
+    .mockResolvedValueOnce(audits);
   vi.mocked(mutate).mockRejectedValueOnce(Error('Audit changed'));
   view = mount(AIReview, { target: document.body });
   flushSync();
@@ -146,7 +151,7 @@ it('keeps a single family audit behind the same preflight after an error', async
 });
 
 it('requires a source page and typed spelling before offering to save', async () => {
-  vi.mocked(request).mockResolvedValueOnce(audits);
+  vi.mocked(request).mockResolvedValueOnce({ batch: null });
   vi.mocked(mutate).mockResolvedValueOnce({
     items: [
       {

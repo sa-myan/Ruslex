@@ -53,6 +53,7 @@ const word = {
 async function open(path: string, account: User) {
   vi.mocked(request).mockImplementation(async (url) => {
     if (url === '/api/auth/me') return account;
+    if (url === '/api/review/backlog') return { batch: null };
     if (url === '/api/review/ai/fixture')
       return {
         name: 'fixture',

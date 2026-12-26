@@ -326,7 +326,15 @@ class AutomationTests(unittest.TestCase):
             tty.return_value = True
             cli.batch(config, True)
             reply.assert_not_called()
-            reply.side_effect = ["", "APPLY 2", EOFError(), "details", "APPLY 1"]
+            reply.side_effect = [
+                "",
+                "APPLY 2",
+                "",
+                EOFError(),
+                "appply 1",
+                "details",
+                "apply 1",
+            ]
             for _ in range(3):
                 cli.batch(config, False)
             write.assert_not_called()

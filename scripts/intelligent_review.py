@@ -449,8 +449,14 @@ def confirm_batch(result, groups):
             )
         except (EOFError, KeyboardInterrupt):
             return False
-        if reply != "details":
-            return reply == state["confirmation"]
+        reply = reply.strip()
+        if not reply:
+            return False
+        if reply.upper() == state["confirmation"]:
+            return True
+        if reply.lower() != "details":
+            print("No changes saved. Check the spelling and count, or press Enter to stop.")
+            continue
         for name, rows in sorted(groups.items()):
             print(name)
             for r in rows:
