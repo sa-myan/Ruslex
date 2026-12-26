@@ -1,8 +1,8 @@
 # Editing and pronunciation review
 
-Ruslex now has a single **Edit & review mode** switch in the sidebar.
-Its features still honor the existing Django edit and review permissions:
-enabling the visual mode does not grant permission to perform any operation.
+Editors can open **Review inbox → Stress and ё** with editing off.
+Inspect suggestions, defer or skip at any time. Turn on [Edit mode](REVIEW.md)
+to copy a reading into the editor, enter a correction or save a pronunciation.
 
 ## Pronunciation review
 
@@ -88,8 +88,8 @@ It may be repeated after updating the OpenRussian reference dump.
 `schema_ready: false` until `init --confirm` has completed. Inspect
 its sample and the candidate counts before applying.
 
-Open the normal Ruslex URL, sign in, turn on **Edit & review mode**,
-then open **Pronunciation review**. Test missing, source-backed, disputed,
+Sign in as an editor and open **Review inbox → Stress and ё**.
+Check the queue with Edit mode both off and on. Test missing, source-backed, disputed,
 deferred and meaning-ambiguous entries. Confirm that users without
 edit permission cannot use the page's API.
 

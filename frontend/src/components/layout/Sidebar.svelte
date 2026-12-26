@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { editMode, reviewMode, workMode, user } from '../../lib/session';
+  import { isPlainClick } from '../../lib/navigation';
+  import { canEdit, canReadBooks, canReview, editMode, setEditMode, user } from '../../lib/session';
   import { theme, toggleTheme } from '../../lib/theme';
   import NavLink from '../NavLink.svelte';
 
@@ -12,7 +13,6 @@
   }
 
   let { onNavigate, onClose, onLogout, isOpen = false, isDesktop = false }: Props = $props();
-
 </script>
 
 <aside
@@ -27,9 +27,16 @@
     <a
       href="/"
       class="flex items-center gap-3 min-w-0"
-      onclick={(event) => { event.preventDefault(); onNavigate('/'); }}
+      onclick={(event) => {
+        if (!isPlainClick(event)) return;
+        event.preventDefault();
+        onNavigate('/');
+      }}
     >
-      <span class="flex shrink-0 items-center justify-center w-11 h-11 rounded-xl bg-primary text-primary-content font-bold text-2xl">Я</span>
+      <span
+        class="flex shrink-0 items-center justify-center w-11 h-11 rounded-xl bg-primary text-primary-content font-bold text-2xl"
+        >Я</span
+      >
       <div class="min-w-0">
         <h1 class="font-bold text-lg leading-tight">Russian Lexicon</h1>
         <p class="text-xs opacity-60">Language workspace</p>
@@ -42,24 +49,49 @@
 
   <nav class="p-3 space-y-1" aria-label="Dictionary pages">
     <NavLink href="/" title="Dictionary" symbol="⌕" onNavigate={onClose} />
+    {#if $canReadBooks}
+      <NavLink href="/books" title="Books" symbol="▥" onNavigate={onClose} />
+    {/if}
+    <NavLink href="/families" title="Word families" symbol="⋈" onNavigate={onClose} />
+    <NavLink href="/relationships" title="Relationships" symbol="↔" onNavigate={onClose} />
     <NavLink href="/stats" title="Statistics" symbol="▤" onNavigate={onClose} />
     <NavLink href="/constructions" title="Constructions" symbol="◇" onNavigate={onClose} />
-    {#if $reviewMode}
-      <NavLink href="/review" title="Fast review" symbol="◈" onNavigate={onClose} />
-      <NavLink href="/construction-review" title="Construction review" symbol="◇" onNavigate={onClose} />
+    {#if $user?.can_operations}<NavLink
+        href="/operations"
+        title="Processing"
+        symbol="⚙"
+        onNavigate={onClose}
+      />{/if}
+    {#if $user?.can_query}
+      <NavLink href="/query" title="Query console" symbol="⌘" onNavigate={onClose} />
+    {/if}
+    {#if $canReview}
+      <NavLink
+        href="/content-review"
+        title="Review when convenient"
+        symbol="☕"
+        onNavigate={onClose}
+      />
+    {/if}
+    {#if $canReview || $canEdit}
+      <NavLink href="/recovery" title="Undo changes" symbol="↶" onNavigate={onClose} />
+      <NavLink href="/review-inbox" title="Review inbox" symbol="◈" onNavigate={onClose} />
     {/if}
     {#if $editMode}
-      <NavLink href="/pronunciation-review" title="Pronunciation review" symbol="◉" onNavigate={onClose} />
-      <NavLink href="/sense-cleanup" title="Semantic review" symbol="≋" onNavigate={onClose} />
       <NavLink href="/new" title="Add entry" symbol="＋" onNavigate={onClose} />
     {/if}
   </nav>
 
   <div class="mt-auto p-4 border-t border-base-300 space-y-4">
-    {#if $user?.can_review || $user?.can_edit}
+    {#if $canEdit}
       <label class="flex justify-between items-center gap-3 text-sm">
-        <span>Edit &amp; review mode</span>
-        <input class="toggle toggle-primary toggle-sm" type="checkbox" bind:checked={$workMode} />
+        <span>Edit mode</span>
+        <input
+          class="toggle toggle-primary toggle-sm"
+          type="checkbox"
+          checked={$editMode}
+          onchange={(event) => setEditMode(event.currentTarget.checked)}
+        />
       </label>
     {/if}
     <div class="flex items-center justify-between gap-2">
@@ -80,7 +112,9 @@
         {/if}
         <button class="btn btn-ghost btn-sm w-full" onclick={onLogout}>Sign out</button>
       {:else}
-        <button class="btn btn-outline btn-sm w-full" onclick={() => onNavigate('/login')}>Sign in</button>
+        <button class="btn btn-outline btn-sm w-full" onclick={() => onNavigate('/login')}
+          >Sign in</button
+        >
       {/if}
     </div>
     <div class="text-xs opacity-60">SQLite · Django · Svelte</div>

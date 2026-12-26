@@ -11,6 +11,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
+from lexicon_core.word_usage import compatible
 from .openrussian import (
     connect_reference, lookup_key, match_capitalization, normalize_accented,
     plain_spelling, pos_code, verify_schema, word_rows, reference_fingerprint,
@@ -68,6 +69,7 @@ def _proposals(live, reference) -> dict:
              AND f.lemma_at_generation=l.lemma AND f.pos_at_generation=l.pos
            ORDER BY f.lexeme_id,f.id"""
     ))
+    form_rows = [r for r in form_rows if compatible(r["lemma"], r["pos"], r["form"])]
     entries = {(row["lexeme_id"], row["lemma"], row["pos"])
                for row in form_rows}
     selected = {}

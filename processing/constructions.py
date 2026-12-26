@@ -4,7 +4,10 @@ Historical discovery uses a sealed disposable snapshot, resumes validated model
 batches, and NEVER rewrites existing expressions, senses or page evidence.
 Only explicit approvals in a network-disabled promoter may insert new records.
 """
+
 from __future__ import annotations
+
+from lexicon_core import repair
 
 import copy
 import hashlib
@@ -12,13 +15,16 @@ import json
 import re
 import sqlite3
 import unicodedata
+from lexicon_core import russian_text
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .storage import read_database, write_database, snapshot, atomic_json
 from .pronunciations import _backup, _check
-from .provider import opencode
+from .provider import opencode, response_model
+from .progress import AIProgress
+from .parallel import process_batches, MAX_WORKERS
 
 # Version the linguistic decision rules so a revised scan never silently
 # resumes batches classified with the previous prompt.
@@ -26,7 +32,7 @@ AUDIT_RULES_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS constructions (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     pattern TEXT NOT NULL,
     pattern_key TEXT NOT NULL UNIQUE,
     meaning TEXT NOT NULL,
@@ -37,13 +43,13 @@ CREATE TABLE IF NOT EXISTS constructions (
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS construction_examples (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     construction_id INTEGER NOT NULL REFERENCES constructions(id) ON DELETE CASCADE,
     russian TEXT NOT NULL, english TEXT NOT NULL DEFAULT '',
     UNIQUE(construction_id,russian)
 );
 CREATE TABLE IF NOT EXISTS construction_attestations (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     construction_id INTEGER NOT NULL REFERENCES constructions(id) ON DELETE CASCADE,
     page_id INTEGER NOT NULL REFERENCES pages(id),
     surface TEXT NOT NULL,
@@ -67,9 +73,12 @@ def key(pattern: str) -> str:
 
 
 def installed(db: sqlite3.Connection) -> bool:
-    return db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='constructions'"
-    ).fetchone() is not None
+    return (
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='constructions'"
+        ).fetchone()
+        is not None
+    )
 
 
 def initialize(live: Path, backups: Path) -> dict:
@@ -99,25 +108,33 @@ def _book_id(db: sqlite3.Connection, book: str | None) -> int | None:
         return None
     rows = db.execute("SELECT id FROM books WHERE title=?", (book,)).fetchall()
     if len(rows) != 1:
-        raise ValueError("Book title must match exactly one edition; found " + str(len(rows)))
+        raise ValueError(
+            "Book title must match exactly one edition; found " + str(len(rows))
+        )
     return rows[0][0]
 
 
-def _check_page_range(kind: str, book: str | None,
-                      first_page: int | None, last_page: int | None) -> None:
+def _check_page_range(
+    kind: str, book: str | None, first_page: int | None, last_page: int | None
+) -> None:
     if (first_page is None) != (last_page is None):
         raise ValueError("Provide both --first-page and --last-page")
     if first_page is None:
         return
     if kind != "pages" or not book:
         raise ValueError("A page range requires --kind pages and --book")
-    if (type(first_page) is not int or type(last_page) is not int or
-            first_page <= 0 or last_page < first_page):
+    if (
+        type(first_page) is not int
+        or type(last_page) is not int
+        or first_page <= 0
+        or last_page < first_page
+    ):
         raise ValueError("Invalid physical PDF page range")
 
 
-def pages_preview(live: Path, *, book: str, start_page: int = 1,
-                  limit: int = 20, contains: str = "") -> dict:
+def pages_preview(
+    live: Path, *, book: str, start_page: int = 1, limit: int = 20, contains: str = ""
+) -> dict:
     """Inspect stored page locations/snippets without an AI call or DB write."""
     if type(start_page) is not int or start_page < 1:
         raise ValueError("Start page must be a positive PDF page number")
@@ -133,27 +150,43 @@ def pages_preview(live: Path, *, book: str, start_page: int = 1,
             (book_id, start_page),
         ).fetchall()
     needle = contains.casefold().strip()
-    matching = [row for row in rows if not needle or needle in row["markdown"].casefold()]
+    matching = [
+        row for row in rows if not needle or needle in row["markdown"].casefold()
+    ]
     previews = []
     for row in matching[:limit]:
         raw = row["markdown"]
         center = raw.casefold().find(needle) if needle else 0
         begin = max(0, center - 75)
-        excerpt = " ".join(raw[begin:begin + 260].split())
-        previews.append({
-            "page_id": row["id"], "pdf_page": row["pdf_page"],
-            "printed_page": row["printed_page"], "preview": excerpt,
-            "markdown_characters": len(raw),
-        })
-    return {"book": book, "start_pdf_page": start_page,
-            "contains": contains, "matching_pages": len(matching),
-            "shown_pages": len(previews), "pages": previews,
-            "data_mutation": "none"}
+        excerpt = " ".join(raw[begin : begin + 260].split())
+        previews.append(
+            {
+                "page_id": row["id"],
+                "pdf_page": row["pdf_page"],
+                "printed_page": row["printed_page"],
+                "preview": excerpt,
+                "markdown_characters": len(raw),
+            }
+        )
+    return {
+        "book": book,
+        "start_pdf_page": start_page,
+        "contains": contains,
+        "matching_pages": len(matching),
+        "shown_pages": len(previews),
+        "pages": previews,
+        "data_mutation": "none",
+    }
 
 
-def sources(db: sqlite3.Connection, *, book: str | None = None,
-            kind: str = "all", first_page: int | None = None,
-            last_page: int | None = None) -> list[dict]:
+def sources(
+    db: sqlite3.Connection,
+    *,
+    book: str | None = None,
+    kind: str = "all",
+    first_page: int | None = None,
+    last_page: int | None = None,
+) -> list[dict]:
     """Read saved textbook pages and/or existing expressions, without writes."""
     if kind not in {"all", "pages", "expressions"}:
         raise ValueError("Source kind must be all, pages or expressions")
@@ -166,18 +199,25 @@ def sources(db: sqlite3.Connection, *, book: str | None = None,
              WHERE l.entry_type='expression' AND l.human_status!='hidden' """
     values = []
     if book_id is not None:
-        sql += """AND EXISTS (
-           SELECT 1 FROM lexeme_pages lp JOIN pages p ON p.id=lp.page_id
+        from lexicon_core.book_refs import table as reference_table
+        sql += f"""AND EXISTS (
+           SELECT 1 FROM {reference_table(db)} lp JOIN pages p ON p.id=lp.page_id
            WHERE lp.lexeme_id=l.id AND p.book_id=?) """
         values.append(book_id)
     sql += " GROUP BY l.id ORDER BY l.id"
     for row in (db.execute(sql, values) if kind != "pages" else ()):
         item = dict(row)
         payload = item["lemma"] + "\nMeanings: " + (item["meanings"] or "")
-        result.append({"id": "e:" + str(item["id"]), "kind": "expression",
-                       "source_id": item["id"], "text": payload,
-                       "evidence_base": item["lemma"],
-                       "signature": signature(payload)})
+        result.append(
+            {
+                "id": "e:" + str(item["id"]),
+                "kind": "expression",
+                "source_id": item["id"],
+                "text": payload,
+                "evidence_base": item["lemma"],
+                "signature": signature(payload),
+            }
+        )
     where, params = [], []
     if book_id is not None:
         where.append("book_id=?")
@@ -188,8 +228,9 @@ def sources(db: sqlite3.Connection, *, book: str | None = None,
     pages = "SELECT id,markdown FROM pages"
     if where:
         pages += " WHERE " + " AND ".join(where)
-    for row in (db.execute(pages + " ORDER BY id", params)
-                if kind != "expressions" else ()):
+    for row in (
+        db.execute(pages + " ORDER BY id", params) if kind != "expressions" else ()
+    ):
         markdown = row["markdown"]
         # Long technical textbook pages are scanned in overlapping windows.
         # Do not silently ignore the material after a fixed character cap.
@@ -200,10 +241,16 @@ def sources(db: sqlite3.Connection, *, book: str | None = None,
             end = min(start + 6000, len(markdown))
             fragment = markdown[start:end]
             if fragment.strip():
-                result.append({"id": f"p:{row['id']}:{part}", "kind": "page",
-                               "source_id": row["id"], "text": fragment,
-                               "evidence_base": fragment,
-                               "signature": signature(markdown)})
+                result.append(
+                    {
+                        "id": f"p:{row['id']}:{part}",
+                        "kind": "page",
+                        "source_id": row["id"],
+                        "text": fragment,
+                        "evidence_base": fragment,
+                        "signature": signature(markdown),
+                    }
+                )
             if end == len(markdown):
                 break
             start = end - 250
@@ -294,11 +341,13 @@ def curate(response: object) -> dict | object:
             pattern = candidate.get("pattern") if isinstance(candidate, dict) else None
             problem = _quality_problem(pattern) if isinstance(pattern, str) else None
             if problem:
-                excluded.append({
-                    "source_id": item.get("id"),
-                    "pattern": pattern,
-                    "reason": problem,
-                })
+                excluded.append(
+                    {
+                        "source_id": item.get("id"),
+                        "pattern": pattern,
+                        "reason": problem,
+                    }
+                )
             else:
                 retained.append(candidate)
         item["candidates"] = retained
@@ -319,39 +368,59 @@ def validate(response: object, batch: list[dict]) -> list[dict]:
         raise ValueError("Model must classify each source exactly once")
     seen = set()
     for row in records:
-        if not isinstance(row, dict) or row.get("id") not in expected or row["id"] in seen:
+        if (
+            not isinstance(row, dict)
+            or row.get("id") not in expected
+            or row["id"] in seen
+        ):
             raise ValueError("Unknown or duplicated source ID")
         seen.add(row["id"])
         item = expected[row["id"]]
         status = row.get("classification")
-        if status not in ({"page"} if item["kind"] == "page"
-                          else {"expression_only", "construction", "both", "uncertain"}):
+        if status not in (
+            {"page"}
+            if item["kind"] == "page"
+            else {"expression_only", "construction", "both", "uncertain"}
+        ):
             raise ValueError("Invalid source classification")
         candidates = row.get("candidates")
         if not isinstance(candidates, list) or len(candidates) > 8:
             raise ValueError("Invalid construction candidates")
         if status == "expression_only" and candidates:
-            raise ValueError("Expression-only classification cannot propose constructions")
+            raise ValueError(
+                "Expression-only classification cannot propose constructions"
+            )
         if status in ("construction", "both") and not candidates:
             raise ValueError("Construction classification requires evidence")
         for entry in candidates:
             if not isinstance(entry, dict):
                 raise ValueError("Malformed construction proposal")
             for field, maximum in (
-                ("pattern", 160), ("meaning", 240), ("grammar", 750),
-                ("evidence", 500), ("example_russian", 350),
+                ("pattern", 160),
+                ("meaning", 240),
+                ("grammar", 750),
+                ("evidence", 500),
+                ("example_russian", 350),
                 ("example_english", 500),
             ):
                 value = entry.get(field)
-                if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+                if (
+                    not isinstance(value, str)
+                    or not value.strip()
+                    or len(value) > maximum
+                ):
                     raise ValueError("Invalid construction " + field)
+            for field in ("pattern", "example_russian"):
+                entry[field] = russian_text.checked(entry[field])
             if not re.search(r"[а-яё]", entry["pattern"].casefold()):
                 raise ValueError("A construction needs a Russian canonical pattern")
             if not re.search(r"[а-яё]", entry["example_russian"].casefold()):
                 raise ValueError("A construction needs a Russian example")
             if re.search(r"[а-яё]", entry["example_english"].casefold()):
                 raise ValueError("Example translation must be English")
-            if evidence_text(entry["evidence"]) not in evidence_text(item["evidence_base"]):
+            if evidence_text(entry["evidence"]) not in evidence_text(
+                item["evidence_base"]
+            ):
                 raise ValueError("Construction evidence not attested in the source")
     return records
 
@@ -371,9 +440,17 @@ def _load(work: Path) -> tuple[dict, Path]:
     return record, source
 
 
-def validated_batch(response: object, *, batch: list[dict], prompt: str,
-                    model: str, executable: str, timeout: int, work: Path,
-                    index: int) -> dict:
+def validated_batch(
+    response: object,
+    *,
+    batch: list[dict],
+    prompt: str,
+    model: str,
+    executable: str,
+    timeout: int,
+    work: Path,
+    index: int,
+) -> dict:
     """Repair model schema/evidence failures at most twice; never save invalid batches.
 
     Failed responses remain in the private audit workspace for diagnosis.
@@ -386,10 +463,15 @@ def validated_batch(response: object, *, batch: list[dict], prompt: str,
             return accepted
         except (ValueError, TypeError, KeyError) as exc:
             rejected = work / "rejected" / f"{index:06d}-attempt{attempt + 1}.json"
-            atomic_json(rejected, {
-                "batch": index, "source_ids": [row["id"] for row in batch],
-                "validation_error": str(exc), "response": response,
-            })
+            atomic_json(
+                rejected,
+                {
+                    "batch": index,
+                    "source_ids": [row["id"] for row in batch],
+                    "validation_error": str(exc),
+                    "response": response,
+                },
+            )
             if attempt == 2:
                 raise ValueError(
                     f"Construction batch {index} failed validation after 3 responses: "
@@ -423,11 +505,21 @@ def validated_batch(response: object, *, batch: list[dict], prompt: str,
     raise AssertionError("Unreachable")
 
 
-def scan(live: Path, work: Path, *, book: str | None, model: str,
-         max_batches: int | None = None, dry_run: bool = False,
-         timeout: int = 300, executable: str = "opencode",
-         kind: str = "all", first_page: int | None = None,
-         last_page: int | None = None) -> dict:
+def scan(
+    live: Path,
+    work: Path,
+    *,
+    book: str | None,
+    model: str,
+    max_batches: int | None = None,
+    dry_run: bool = False,
+    timeout: int = 300,
+    executable: str = "opencode",
+    kind: str = "all",
+    first_page: int | None = None,
+    last_page: int | None = None,
+    workers: int = 1,
+) -> dict:
     if kind not in {"all", "pages", "expressions"}:
         raise ValueError("Source kind must be all, pages or expressions")
     _check_page_range(kind, book, first_page, last_page)
@@ -435,13 +527,23 @@ def scan(live: Path, work: Path, *, book: str | None, model: str,
         raise ValueError("Specify a model and positive max-batches")
     if (work / "manifest.json").exists():
         record, source = _load(work)
-        if record["book"] != book or record["model"] != model or record.get("kind", "all") != kind:
-            raise ValueError("Model/book/source kind changed; start a new audit workspace")
-        if record.get("page_range") != ([first_page, last_page] if first_page is not None else None):
+        if (
+            record["book"] != book
+            or record["model"] != model
+            or record.get("kind", "all") != kind
+        ):
+            raise ValueError(
+                "Model/book/source kind changed; start a new audit workspace"
+            )
+        if record.get("page_range") != (
+            [first_page, last_page] if first_page is not None else None
+        ):
             raise ValueError("Physical page range changed; start a new audit workspace")
         if record.get("audit_rules_version", 1) != AUDIT_RULES_VERSION:
-            raise ValueError("Construction audit rules were updated; start a NEW workspace "
-                             "rather than mixing old and new AI classifications")
+            raise ValueError(
+                "Construction audit rules were updated; start a NEW workspace "
+                "rather than mixing old and new AI classifications"
+            )
     elif dry_run:
         source = live
     else:
@@ -450,58 +552,112 @@ def scan(live: Path, work: Path, *, book: str | None, model: str,
         if source.exists():
             raise RuntimeError("Incomplete audit snapshot; choose another workspace")
         snapshot(live, source)
-        record = {"book": book, "model": model, "kind": kind,
-                  "page_range": [first_page, last_page] if first_page is not None else None,
-                  "audit_rules_version": AUDIT_RULES_VERSION,
-                  "snapshot_sha": signature(source.read_bytes())}
+        record = {
+            "book": book,
+            "model": model,
+            "kind": kind,
+            "page_range": [first_page, last_page] if first_page is not None else None,
+            "audit_rules_version": AUDIT_RULES_VERSION,
+            "snapshot_sha": signature(source.read_bytes()),
+        }
         atomic_json(work / "manifest.json", record)
     with read_database(source) as db:
-        inputs = sources(db, book=book, kind=kind,
-                         first_page=first_page, last_page=last_page)
-    batches = [inputs[i:i + 2] for i in range(0, len(inputs), 2)]
-    newly_processed = 0
+        inputs = sources(
+            db, book=book, kind=kind, first_page=first_page, last_page=last_page
+        )
+    batches = [inputs[i : i + 2] for i in range(0, len(inputs), 2)]
+    if type(workers) is not int or not 1 <= workers <= MAX_WORKERS:
+        raise ValueError(f"workers must be between 1 and {MAX_WORKERS}")
+    pending = []
     for index, batch in enumerate(batches, 1):
         target = _batch_path(work, index)
         if target.exists():
-            # Recheck saved results, including source-specific evidence.
             validate(json.loads(target.read_text(encoding="utf-8")), batch)
             continue
         if dry_run:
             preview = [{k: x[k] for k in ("id", "kind", "text")} for x in batch]
-            return {"source_count": len(inputs), "batch_count": len(batches),
-                    "source_kind": kind,
-                    "page_range": [first_page, last_page] if first_page is not None else None,
-                    "first_batch_sources": [x["id"] for x in batch],
-                    "prompt_preview": (PROMPT + json.dumps(preview, ensure_ascii=False))[:1800],
-                    "data_mutation": "none"}
-        if max_batches is not None and newly_processed >= max_batches:
+            return {
+                "source_count": len(inputs),
+                "batch_count": len(batches),
+                "source_kind": kind,
+                "page_range": (
+                    [first_page, last_page] if first_page is not None else None
+                ),
+                "first_batch_sources": [x["id"] for x in batch],
+                "prompt_preview": (PROMPT + json.dumps(preview, ensure_ascii=False))[
+                    :1800
+                ],
+                "data_mutation": "none",
+            }
+        if max_batches is not None and len(pending) >= max_batches:
             break
-        print(f"[AI constructions] {index}/{len(batches)}: " +
-              ", ".join(x["id"] for x in batch), flush=True)
+        pending.append((index, batch, target))
+
+    progress = AIProgress("constructions", total=len(inputs),
+                          completed=sum(len(batch) for i, batch in enumerate(batches, 1)
+                                        if _batch_path(work, i).exists()),
+                          batch_size=2, max_batches=max_batches)
+    if not dry_run:
+        progress.begin()
+
+    def produce(task):
+        index, batch, target = task
+        progress.batch_start(number=index, first_id=batch[0]["id"],
+                             last_id=batch[-1]["id"], count=len(batch))
         payload = [{k: x[k] for k in ("id", "kind", "text")} for x in batch]
         prompt = PROMPT + json.dumps(payload, ensure_ascii=False)
         response = opencode(prompt, model, executable, timeout)
-        accepted = validated_batch(
-            response, batch=batch, prompt=prompt, model=model,
-            executable=executable, timeout=timeout, work=work, index=index,
+        validated = validated_batch(
+            response,
+            batch=batch,
+            prompt=prompt,
+            model=model,
+            executable=executable,
+            timeout=timeout,
+            work=work,
+            index=index,
         )
-        atomic_json(target, accepted)
-        newly_processed += 1
+        return {**validated, "actual_model": response_model(model, opencode)}
+
+    def save(task, result):
+        index, batch, target = task
+        atomic_json(target, result)
+        progress.saved(len(batch), extra=f"batch file {target.name}")
+
+    try:
+        newly_processed = process_batches(
+            pending, workers=workers, produce=produce, save=save
+        )
+    except Exception as exc:
+        progress.failure(exc)
+        raise
+    if not dry_run:
+        progress.finish()
     done = sum(_batch_path(work, i).exists() for i in range(1, len(batches) + 1))
-    return {"source_count": len(inputs), "batch_count": len(batches),
-            "source_kind": kind,
-            "page_range": [first_page, last_page] if first_page is not None else None,
-            "completed_batches": done, "remaining_batches": len(batches) - done,
-            "new_batches": newly_processed,
-            "workspace": str(work), "data_mutation": "workspace_only"}
+    return {
+        "source_count": len(inputs),
+        "batch_count": len(batches),
+        "source_kind": kind,
+        "page_range": [first_page, last_page] if first_page is not None else None,
+        "completed_batches": done,
+        "remaining_batches": len(batches) - done,
+        "new_batches": newly_processed,
+        "workspace": str(work),
+        "data_mutation": "workspace_only",
+    }
 
 
 def proposals(work: Path) -> dict:
     record, source = _load(work)
     with read_database(source) as db:
         first, last = record.get("page_range") or (None, None)
-        inputs = sources(db, book=record["book"], kind=record.get("kind", "all"),
-                         first_page=first, last_page=last)
+        inputs = sources(
+            db,
+            book=record["book"],
+            kind=record.get("kind", "all"),
+            first_page=first,
+            last_page=last,
+        )
         # Source IDs are SQLite primary keys, NOT physical PDF page numbers.
         # These labels are read from the sealed snapshot and do not alter
         # the stored IDs or any evidence used by the promoter.
@@ -517,7 +673,7 @@ def proposals(work: Path) -> dict:
                    FROM pages p JOIN books b ON b.id=p.book_id"""
             )
         }
-    batches = [inputs[i:i + 2] for i in range(0, len(inputs), 2)]
+    batches = [inputs[i : i + 2] for i in range(0, len(inputs), 2)]
     rows, completed, classifications = {}, 0, Counter()
     expression_review = []
     excluded_candidates = []
@@ -534,12 +690,14 @@ def proposals(work: Path) -> dict:
             classifications[item["classification"]] += 1
             source_item = by_id[item["id"]]
             if source_item["kind"] == "expression":
-                expression_review.append({
-                    "expression_id": source_item["source_id"],
-                    "lemma": source_item["text"].split("\n", 1)[0],
-                    "classification": item["classification"],
-                    "proposed_patterns": [c["pattern"] for c in item["candidates"]],
-                })
+                expression_review.append(
+                    {
+                        "expression_id": source_item["source_id"],
+                        "lemma": source_item["text"].split("\n", 1)[0],
+                        "classification": item["classification"],
+                        "proposed_patterns": [c["pattern"] for c in item["candidates"]],
+                    }
+                )
             for candidate in item["candidates"]:
                 canonical = key(candidate["pattern"])
                 if canonical not in rows:
@@ -550,6 +708,7 @@ def proposals(work: Path) -> dict:
                         "example_russian": candidate["example_russian"].strip(),
                         "example_english": candidate["example_english"].strip(),
                         "evidence": [],
+                        **({"actual_model": saved["actual_model"]} if "actual_model" in saved else {}),
                     }
                 evidence = {
                     "source_kind": source_item["kind"],
@@ -562,18 +721,25 @@ def proposals(work: Path) -> dict:
                 if evidence not in rows[canonical]["evidence"]:
                     rows[canonical]["evidence"].append(evidence)
     items = []
-    for pos, item in enumerate(sorted(rows.values(), key=lambda x: key(x["pattern"])), 1):
+    for pos, item in enumerate(
+        sorted(rows.values(), key=lambda x: key(x["pattern"])), 1
+    ):
         items.append({"id": pos, **item})
-    return {"book": record["book"], "model": record["model"],
-            "source_kind": record.get("kind", "all"),
-            "page_range": record.get("page_range"),
-            "audit_rules_version": record.get("audit_rules_version", 1),
-            "total_batches": len(batches), "completed_batches": completed,
-            "remaining_batches": len(batches) - completed,
-            "classifications": dict(classifications),
-            "expression_review": expression_review,
-            "excluded_candidates": excluded_candidates,
-            "proposals": items, "data_mutation": "none"}
+    return {
+        "book": record["book"],
+        "model": record["model"],
+        "source_kind": record.get("kind", "all"),
+        "page_range": record.get("page_range"),
+        "audit_rules_version": record.get("audit_rules_version", 1),
+        "total_batches": len(batches),
+        "completed_batches": completed,
+        "remaining_batches": len(batches) - completed,
+        "classifications": dict(classifications),
+        "expression_review": expression_review,
+        "excluded_candidates": excluded_candidates,
+        "proposals": items,
+        "data_mutation": "none",
+    }
 
 
 def stage(live: Path, work: Path, backups: Path, *, confirmed: bool) -> dict:
@@ -590,22 +756,41 @@ def stage(live: Path, work: Path, backups: Path, *, confirmed: bool) -> dict:
     if report["remaining_batches"]:
         raise RuntimeError("Complete the scan before staging construction reviews")
     if not report["proposals"]:
-        return {"staged": 0, "new_constructions": 0,
-                "message": "No construction proposals to stage"}
+        return {
+            "staged": 0,
+            "new_constructions": 0,
+            "message": "No construction proposals to stage",
+        }
     result = apply(
-        live, work, backups, approved=[row["id"] for row in report["proposals"]],
-        confirmed=True, for_review=True,
+        live,
+        work,
+        backups,
+        approved=[row["id"] for row in report["proposals"]],
+        confirmed=True,
+        for_review=True,
     )
     result["staged"] = len(report["proposals"])
     result["review_mode"] = "pending_only_no_auto_approval"
     return result
 
 
-def apply(live: Path, work: Path, backups: Path, *, approved: list[int],
-          confirmed: bool, for_review: bool = False) -> dict:
+def apply(
+    live: Path,
+    work: Path,
+    backups: Path,
+    *,
+    approved: list[int],
+    confirmed: bool,
+    for_review: bool = False,
+) -> dict:
     if not confirmed:
         raise ValueError("Explicit --confirm required")
-    if not approved or any(type(x) is not int for x in approved) or len(set(approved)) != len(approved) or any(x < 1 for x in approved):
+    if (
+        not approved
+        or any(type(x) is not int for x in approved)
+        or len(set(approved)) != len(approved)
+        or any(x < 1 for x in approved)
+    ):
         raise ValueError("Approve one or more distinct positive proposal IDs")
     result = proposals(work)
     if result["audit_rules_version"] != AUDIT_RULES_VERSION:
@@ -627,28 +812,44 @@ def apply(live: Path, work: Path, backups: Path, *, approved: list[int],
             item = choices[proposal_id]
             for ev in item["evidence"]:
                 if ev["source_kind"] == "page":
-                    source = db.execute("SELECT markdown FROM pages WHERE id=?",
-                                        (ev["source_id"],)).fetchone()
-                    if not source or signature(source[0]) != ev["source_signature"] or (
-                        evidence_text(ev["surface"]) not in evidence_text(source[0])
+                    source = db.execute(
+                        "SELECT markdown FROM pages WHERE id=?", (ev["source_id"],)
+                    ).fetchone()
+                    if (
+                        not source
+                        or signature(source[0]) != ev["source_signature"]
+                        or (
+                            evidence_text(ev["surface"]) not in evidence_text(source[0])
+                        )
                     ):
-                        raise RuntimeError("Page text changed since scan; approval refused")
+                        raise RuntimeError(
+                            "Page text changed since scan; approval refused"
+                        )
                 else:
                     source = db.execute(
                         """SELECT l.lemma,GROUP_CONCAT(s.meaning, '; ') AS meanings
                            FROM lexemes l LEFT JOIN senses s ON s.lexeme_id=l.id AND s.active=1
                            WHERE l.id=? AND l.entry_type='expression' AND l.human_status!='hidden'
-                           GROUP BY l.id""", (ev["source_id"],)
+                           GROUP BY l.id""",
+                        (ev["source_id"],),
                     ).fetchone()
-                    text = ((source["lemma"] + "\nMeanings: " + (source["meanings"] or ""))
-                            if source else "")
+                    text = (
+                        (source["lemma"] + "\nMeanings: " + (source["meanings"] or ""))
+                        if source
+                        else ""
+                    )
                     if signature(text) != ev["source_signature"] or (
-                        evidence_text(ev["surface"]) not in evidence_text(source["lemma"])
+                        evidence_text(ev["surface"])
+                        not in evidence_text(source["lemma"])
                     ):
-                        raise RuntimeError("Expression changed since scan; approval refused")
-            pattern_key = key(item["pattern"])
-            row = db.execute("SELECT id FROM constructions WHERE pattern_key=?",
-                             (pattern_key,)).fetchone()
+                        raise RuntimeError(
+                            "Expression changed since scan; approval refused"
+                        )
+            pattern = russian_text.checked(item["pattern"])
+            pattern_key = key(pattern)
+            row = db.execute(
+                "SELECT id FROM constructions WHERE pattern_key=?", (pattern_key,)
+            ).fetchone()
             if row:
                 construction_id = row[0]
             else:
@@ -656,16 +857,39 @@ def apply(live: Path, work: Path, backups: Path, *, approved: list[int],
                     """INSERT INTO constructions(
                            pattern,pattern_key,meaning,grammar,human_status,created_at)
                        VALUES(?,?,?,?,?,?)""",
-                    (item["pattern"], pattern_key, item["meaning"],
-                     item["grammar"], "unreviewed" if for_review else "followup",
-                     datetime.now(timezone.utc).isoformat()),
+                    (
+                        pattern,
+                        pattern_key,
+                        item["meaning"],
+                        item["grammar"],
+                        "unreviewed" if for_review else "followup",
+                        datetime.now(timezone.utc).isoformat(),
+                    ),
                 ).lastrowid
                 newly_added += 1
-            db.execute(
+                if repair.installed(db):
+                    repair.set_origin(
+                        db, "constructions", construction_id, "ai",
+                        model=item.get("actual_model", ""), run_id=work.name
+                    )
+            example_cursor = db.execute(
                 """INSERT OR IGNORE INTO construction_examples(construction_id,russian,english)
                    VALUES(?,?,?)""",
-                (construction_id, item["example_russian"], item["example_english"]),
+                (
+                    construction_id,
+                    russian_text.checked(item["example_russian"]),
+                    item["example_english"],
+                ),
             )
+            if example_cursor.rowcount and repair.installed(db):
+                repair.set_origin(
+                    db,
+                    "construction_examples",
+                    example_cursor.lastrowid,
+                    "ai",
+                    model=item.get("actual_model", ""),
+                    run_id=work.name,
+                )
             for ev in item["evidence"]:
                 if ev["source_kind"] == "page":
                     c = db.execute(
@@ -682,6 +906,11 @@ def apply(live: Path, work: Path, backups: Path, *, approved: list[int],
                     )
                     linked += int(c.rowcount > 0)
         _check(db)
-    return {"approved": [] if for_review else approved, "new_constructions": newly_added,
-            "new_attestations": attestations, "linked_existing_expressions": linked,
-            "existing_expression_rows_modified": 0, "backup": str(backup)}
+    return {
+        "approved": [] if for_review else approved,
+        "new_constructions": newly_added,
+        "new_attestations": attestations,
+        "linked_existing_expressions": linked,
+        "existing_expression_rows_modified": 0,
+        "backup": str(backup),
+    }

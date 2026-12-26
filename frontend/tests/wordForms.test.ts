@@ -21,7 +21,7 @@ describe('complete Russian morphology tables', () => {
     expect(o.spellingCount).toBe(4);
   });
 
-  it('shows verb forms, participles and gerunds as tables, not a hidden list', () => {
+  it('retains verb, participle and gerund paradigms in their own groups', () => {
     const o = organizeWordForms([
       f('читать', 'INFN,impf,tran'),
       f('читаю', 'VERB,1per,pres,sing,impf', 'чита́ю'),
@@ -42,6 +42,10 @@ describe('complete Russian morphology tables', () => {
     expect(o.tables[1].rows[0].cells).toEqual([['чита́ю'], ['читаем']]);
     expect(o.tables.find(t => t.title === 'Gerunds')?.rows[0].cells).toEqual([['читая']]);
     expect(o.accentedCount).toBe(1);
+    expect(o.tables.filter(t => t.group === 'participles').map(t => t.title)).toEqual([
+      'Present active participles', 'Past active participles', 'Past passive short participles',
+    ]);
+    expect(o.tables.find(t => t.title === 'Gerunds')?.group).toBeUndefined();
   });
 
   it('shows full and short adjective paradigms', () => {
@@ -80,7 +84,7 @@ describe('complete Russian morphology tables', () => {
     expect(o.tables[0].rows[0].cells).toEqual([
       ['красивый'], ['красивая'], [], [],
     ]);
-    expect(o.tables[1].rows[0].cells).toEqual([['красив']]);
+    expect(o.tables[1].rows[0].cells).toEqual([['красив'], [], [], []]);
     expect(o.tables[2].rows.map(r => r.cells[0])).toEqual([
       ['красивее'], ['покрасивее'],
     ]);
@@ -91,6 +95,20 @@ describe('complete Russian morphology tables', () => {
       .toEqual(['красивейших']);
     expect(o.tables.some(t => t.title === 'Additional inflections')).toBe(false);
     expect(o.uniqueCount).toBe(8);
+  });
+
+  it('fits past-tense gender and number forms into one row', () => {
+    const o = organizeWordForms([
+      f('читал', 'VERB,past,masc,sing', 'чита́л'),
+      f('читала', 'VERB,past,femn,sing', 'чита́ла'),
+      f('читало', 'VERB,past,neut,sing', 'чита́ло'),
+      f('читали', 'VERB,past,plur', 'чита́ли'),
+    ], 'VERB');
+    const past = o.tables.find(t => t.title === 'Past tense');
+    expect(past?.columns).toEqual(['Masculine', 'Feminine', 'Neuter', 'Plural']);
+    expect(past?.rows).toEqual([{
+      label: 'Form', cells: [['чита́л'], ['чита́ла'], ['чита́ло'], ['чита́ли']],
+    }]);
   });
 
   it('keeps a standalone comparative entry in its own table', () => {

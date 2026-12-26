@@ -10,13 +10,16 @@ import hashlib
 import json
 import re
 from collections import Counter
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .openrussian import connect_reference, match_capitalization, plain_spelling, reference_fingerprint, word_rows
 from .pronunciations import _backup, _check, installed
-from .provider import opencode
+from .provider import opencode, fixed_verifier, response_model
 from .progress import AIProgress
+from .parallel import process_batches, MAX_WORKERS
+from .quality import lock
 from .storage import atomic_json, read_database, write_database
 from .stress_diagnostics import diagnose
 
@@ -64,7 +67,7 @@ def _directory(root: Path, name: str) -> Path:
 
 
 def evidence(live: Path, reference: Path, root: Path, *,
-             book: str | None = None) -> tuple[list[dict], str]:
+             book: str | None = None, legacy_book_scope: bool = False) -> tuple[list[dict], str]:
     """Snapshot of only active unresolved words, with stable meaning IDs."""
     summary = diagnose(live, reference, root)
     raw = json.loads(Path(summary["report"]).read_text(encoding="utf-8"))
@@ -82,9 +85,11 @@ def evidence(live: Path, reference: Path, root: Path, *,
                 raise ValueError(
                     f"Book title {book!r} must match exactly one imported edition"
                 )
+            from lexicon_core.book_refs import table
+            scope = "lexeme_pages" if legacy_book_scope else table(db)
             book_ids = {
                 row[0] for row in db.execute(
-                    """SELECT DISTINCT lp.lexeme_id FROM lexeme_pages lp
+                    f"""SELECT DISTINCT lp.lexeme_id FROM {scope} lp
                        JOIN pages p ON p.id=lp.page_id WHERE p.book_id=?""",
                     (editions[0][0],)
                 )
@@ -116,6 +121,17 @@ def evidence(live: Path, reference: Path, root: Path, *,
             item["evidence_hash"] = _hash(item)
             result.append(item)
     return result, summary["reference_sha256"]
+
+
+def _audit_evidence(live, reference, work_root, *, book, manifest=None):
+    cases, fingerprint = evidence(live, reference, work_root, book=book)
+    if book and manifest and manifest.get("case_hash") != _hash(cases):
+        # Old completed/partially completed runs used the excerpt-only scope.
+        # Reuse it only if the complete input and reference hashes still match.
+        legacy, legacy_fingerprint = evidence(live, reference, work_root, book=book, legacy_book_scope=True)
+        if manifest.get("case_hash") == _hash(legacy) and manifest.get("reference_sha256") == legacy_fingerprint:
+            return legacy, legacy_fingerprint
+    return cases, fingerprint
 
 
 def _valid_stressed(reading: str, lemma: str) -> bool:
@@ -249,131 +265,153 @@ def automatic_reasons(case: dict, first: dict, second: dict | None) -> list[str]
 
 def _completed(root: Path, cases: list[dict]) -> list[dict]:
     results = []
+    by_id = {case["id"]: case for case in cases}
     for file in sorted((root / "batches").glob("*.json")):
         data = json.loads(file.read_text(encoding="utf-8"))
-        first = validate({"results": data["first"]}, [case for case in cases
-                          if case["id"] in data["input_ids"]])
-        second = (validate({"results": data["second"]}, [case for case in cases
-                           if case["id"] in data["input_ids"]])
+        ids = set(data["input_ids"])
+        batch = [by_id[key] for key in sorted(ids) if key in by_id]
+        first = validate({"results": data["first"]}, batch)
+        second = (validate({"results": data["second"]}, batch)
                   if data.get("second") is not None else None)
         for i, vote in enumerate(first):
-            case = next(case for case in cases if case["id"] == vote["id"])
+            case = by_id[vote["id"]]
             peer = second[i] if second is not None else None
             issues = automatic_reasons(case, vote, peer)
             results.append({"id": vote["id"], "evidence_hash": case["evidence_hash"],
                             "first": vote, "second": peer,
+                            **({"actual_model": data["actual_model"]} if "actual_model" in data else {}),
                             "auto_eligible": not issues, "review_reasons": issues})
     if len({r["id"] for r in results}) != len(results):
         raise ValueError("Repeated case across saved AI batches")
     return sorted(results, key=lambda x: x["id"])
 
 
+@fixed_verifier
 def analyze(live: Path, reference: Path, work_root: Path, *, name: str,
             model: str, verify_model: str | None = None, batch_size: int = 8,
             max_batches: int | None = None, timeout: int = 240,
             dry_run: bool = False, executable: str = "opencode",
-            book: str | None = None) -> dict:
+            book: str | None = None, workers: int = 1) -> dict:
+    if type(workers) is not int or not 1 <= workers <= MAX_WORKERS:
+        raise ValueError("workers must be 1..3")
     if not 1 <= batch_size <= 20 or (max_batches is not None and max_batches < 1):
         raise ValueError("Use batch size 1-20 and positive max batches")
     if verify_model and verify_model == model:
         raise ValueError("Verifier must be a different model ID")
-    cases, fingerprint = evidence(live, reference, work_root, book=book)
     root = _directory(work_root, name)
-    manifest = {"case_hash": _hash(cases), "reference_sha256": fingerprint,
-                "model": model, "verify_model": verify_model,
-                "batch_size": batch_size, "book": book}
-    file = root / "manifest.json"
-    if file.exists():
-        saved = json.loads(file.read_text(encoding="utf-8"))
-        if saved != manifest:
-            # A provider failure may leave only the initial manifest. Such an
-            # empty run has no model decisions to corrupt: changing model IDs
-            # or batch size is safe provided the evidence is unchanged.
-            # Preserve old manifests when even one successful batch exists.
-            has_completed = any((root / "batches").glob("*.json"))
-            same_evidence = (
-                saved.get("case_hash") == manifest["case_hash"]
-                and saved.get("reference_sha256") == manifest["reference_sha256"]
-                and saved.get("book") == manifest["book"]
-            )
-            if not has_completed and same_evidence and not dry_run:
-                atomic_json(file, manifest)
-                saved = manifest
-        if saved != manifest:
-            differences = []
-            for key in ("model", "verify_model", "batch_size", "book"):
-                if saved.get(key) != manifest.get(key):
-                    differences.append(
-                        f"{key}: saved={saved.get(key)!r}, requested={manifest.get(key)!r}"
-                    )
-            if saved.get("case_hash") != manifest["case_hash"]:
-                differences.append("dictionary evidence changed (words, senses or contexts)")
-            if saved.get("reference_sha256") != manifest["reference_sha256"]:
-                differences.append("OpenRussian reference file changed")
-            unexpected = set(saved) ^ set(manifest)
-            if unexpected:
-                differences.append(f"manifest fields changed: {sorted(unexpected)}")
-            raise RuntimeError(
-                f"AI run {name!r} already exists with incompatible settings/evidence: "
-                + "; ".join(differences)
-                + ". Resume with the original options, or choose a NEW run name. "
-                  "Existing completed batches were preserved."
-            )
-    elif not dry_run:
-        root.mkdir(parents=True, exist_ok=False)
-        atomic_json(file, manifest)
-    completed = 0
-    prior = _completed(root, cases) if file.exists() else []
-    progress = AIProgress("stress", total=len(cases), completed=len(prior),
-                          batch_size=batch_size, max_batches=max_batches)
-    if not dry_run:
-        progress.begin()
-    for offset in range(0, len(cases), batch_size):
-        batch = cases[offset:offset+batch_size]
-        ids = [x["id"] for x in batch]
-        target = root / "batches" / f"{ids[0]:06d}-{ids[-1]:06d}.json"
-        if target.exists():
-            continue
-        if max_batches is not None and completed >= max_batches:
-            break
-        prompt = PROMPT + json.dumps(batch, ensure_ascii=False, separators=(",", ":"))
-        if dry_run:
-            return {"dry_run": True, "cases": len(cases), "next_batch": ids,
-                    "prompt_preview": prompt[:2200], "data_mutation": "none"}
-        progress.batch_start(number=offset // batch_size + 1,
-                             first_id=ids[0], last_id=ids[-1], count=len(ids))
-        try:
+    with (nullcontext() if dry_run else lock(root)):
+        file = root / "manifest.json"
+        saved_scope = json.loads(file.read_text(encoding="utf-8")) if file.exists() else None
+        cases, fingerprint = _audit_evidence(live, reference, work_root, book=book, manifest=saved_scope)
+        manifest = {"case_hash": _hash(cases), "reference_sha256": fingerprint,
+                    "model": model, "verify_model": verify_model,
+                    "batch_size": batch_size, "book": book}
+        if file.exists():
+            saved = json.loads(file.read_text(encoding="utf-8"))
+            if saved != manifest:
+                # A provider failure may leave only the initial manifest. Such an
+                # empty run has no model decisions to corrupt: changing model IDs
+                # or batch size is safe provided the evidence is unchanged.
+                # Preserve old manifests when even one successful batch exists.
+                has_completed = any((root / "batches").glob("*.json"))
+                same_evidence = (
+                    saved.get("case_hash") == manifest["case_hash"]
+                    and saved.get("reference_sha256") == manifest["reference_sha256"]
+                    and saved.get("book") == manifest["book"]
+                )
+                if not has_completed and same_evidence and not dry_run:
+                    atomic_json(file, manifest)
+                    saved = manifest
+            if saved != manifest:
+                differences = []
+                for key in ("model", "verify_model", "batch_size", "book"):
+                    if saved.get(key) != manifest.get(key):
+                        differences.append(
+                            f"{key}: saved={saved.get(key)!r}, requested={manifest.get(key)!r}"
+                        )
+                if saved.get("case_hash") != manifest["case_hash"]:
+                    differences.append("dictionary evidence changed (words, senses or contexts)")
+                if saved.get("reference_sha256") != manifest["reference_sha256"]:
+                    differences.append("OpenRussian reference file changed")
+                unexpected = set(saved) ^ set(manifest)
+                if unexpected:
+                    differences.append(f"manifest fields changed: {sorted(unexpected)}")
+                raise RuntimeError(
+                    f"AI run {name!r} already exists with incompatible settings/evidence: "
+                    + "; ".join(differences)
+                    + ". Resume with the original options, or choose a NEW run name. "
+                      "Existing completed batches were preserved."
+                )
+        elif any((root / "batches").glob("*.json")):
+            raise RuntimeError("Saved stress batches have no manifest; preserve and inspect the audit")
+        elif not dry_run:
+            root.mkdir(parents=True, exist_ok=True)
+            atomic_json(file, manifest)
+        completed = 0
+        prior = _completed(root, cases) if file.exists() else []
+        progress = AIProgress("stress", total=len(cases), completed=len(prior),
+                              batch_size=batch_size, max_batches=max_batches)
+        if not dry_run:
+            progress.begin()
+        tasks = []
+        for offset in range(0, len(cases), batch_size):
+            batch = cases[offset:offset+batch_size]
+            ids = [x["id"] for x in batch]
+            target = root / "batches" / f"{ids[0]:06d}-{ids[-1]:06d}.json"
+            if target.exists():
+                continue
+            if max_batches is not None and len(tasks) >= max_batches:
+                break
+            prompt = PROMPT + json.dumps(batch, ensure_ascii=False, separators=(",", ":"))
+            if dry_run:
+                return {"dry_run": True, "cases": len(cases), "next_batch": ids,
+                        "prompt_preview": prompt[:2200], "data_mutation": "none"}
+            tasks.append((offset // batch_size + 1, batch, ids, target, prompt))
+
+        def produce(task):
+            number, batch, ids, target, prompt = task
+            progress.batch_start(number=number, first_id=ids[0], last_id=ids[-1],
+                                 count=len(ids))
             first = _ask_validated(
                 prompt, model=model, batch=batch, executable=executable,
                 timeout=timeout, run_root=root, first_id=ids[0], last_id=ids[-1],
                 phase="primary", progress=progress,
             )
+            actual = response_model(model, opencode)
             second = (_ask_validated(
                 prompt, model=verify_model, batch=batch, executable=executable,
                 timeout=timeout, run_root=root, first_id=ids[0], last_id=ids[-1],
                 phase="verify", progress=progress,
             ) if verify_model else None)
-            atomic_json(target, {"input_ids": ids, "first": first, "second": second})
+            return {"input_ids": ids, "first": first, "second": second,
+                    "actual_model": actual,
+                    "verifier_model": response_model(verify_model, opencode) if verify_model else None}
+
+        def save(task, result):
+            target = task[3]
+            atomic_json(target, result)
+            progress.saved(len(task[2]), extra=f"batch file {target.name}")
+
+        try:
+            completed = process_batches(tasks, workers=workers, produce=produce, save=save)
         except Exception as exc:
             progress.failure(exc)
             raise
-        completed += 1
-        progress.saved(len(ids), extra=f"batch file {target.name}")
-    if not dry_run:
-        progress.finish()
-    results = _completed(root, cases)
-    return {"run": name, "cases": len(cases), "completed": len(results),
-            "pending": len(cases)-len(results), "new_batches": completed,
-            "auto_eligible": sum(x["auto_eligible"] for x in results),
-            "suggestions_or_review": sum(not x["auto_eligible"] for x in results),
-            "report_directory": str(root), "data_mutation": "none"}
+        if not dry_run:
+            progress.finish()
+        results = _completed(root, cases)
+        return {"run": name, "cases": len(cases), "completed": len(results),
+                "pending": len(cases)-len(results), "new_batches": completed,
+                "auto_eligible": sum(x["auto_eligible"] for x in results),
+                "suggestions_or_review": sum(not x["auto_eligible"] for x in results),
+                "report_directory": str(root), "data_mutation": "none"}
 
 
 def plan(live: Path, reference: Path, work_root: Path, name: str) -> dict:
     root = _directory(work_root, name)
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-    cases, fingerprint = evidence(live, reference, work_root,
-                                  book=manifest.get("book"))
+    cases, fingerprint = _audit_evidence(live, reference, work_root,
+                                  book=manifest.get("book"), manifest=manifest)
     if manifest["reference_sha256"] != fingerprint or manifest["case_hash"] != _hash(cases):
         raise RuntimeError("AI input is stale: a live sense, lexeme or reference changed")
     results = _completed(root, cases)
@@ -405,7 +443,9 @@ def plan(live: Path, reference: Path, work_root: Path, name: str) -> dict:
                 {"id": x["id"], "lemma": by_id[x["id"]]["lemma"],
                  "senses": by_id[x["id"]]["senses"],
                  "status": by_id[x["id"]]["status"],
+                 "evidence_hash": x["evidence_hash"],
                  "first": x["first"], "second": x["second"],
+                 **({"actual_model": x["actual_model"]} if "actual_model" in x else {}),
                  "review_reasons": x["review_reasons"]}
                 for x in results if not x["auto_eligible"]
             ],
@@ -491,8 +531,8 @@ def apply(live: Path, reference: Path, work_root: Path, backups: Path,
     with connect_reference(reference) as ref, write_database(live) as db:
         db.execute("BEGIN IMMEDIATE")
         manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-        cases, fingerprint = evidence(live, reference, work_root,
-                                      book=manifest.get("book"))
+        cases, fingerprint = _audit_evidence(live, reference, work_root,
+                                      book=manifest.get("book"), manifest=manifest)
         if (manifest["reference_sha256"] != fingerprint or
                 manifest["case_hash"] != _hash(cases)):
             raise RuntimeError("Live evidence changed during application")

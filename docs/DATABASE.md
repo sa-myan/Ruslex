@@ -19,6 +19,12 @@ is an optional local test fixture; it must never be promoted automatically.
 `lexicon` alias and prevents Django's migrations from modifying its schema.
 The admin database uses the normal Django migration system.
 
+Book association is stored in `lexeme_book_refs` (schema v4). Its import or
+derived page references are provenance, not verified usage. The independent
+`lexeme_pages` table remains the source of validated contextual excerpts.
+Deleting a poor excerpt does not erase its import provenance. Entry deletion
+and guarded Undo include both tables.
+
 Sense-scoped relationships are not equivalent to undifferentiated word-pair
 relationships. Distinct sense-to-sense connections can share the same two
 headwords and must not be deleted automatically.

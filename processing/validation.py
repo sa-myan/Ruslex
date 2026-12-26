@@ -1,10 +1,23 @@
 """Reject malformed or ungrounded model output before staging."""
 import re
+from lexicon_core import russian_text
 from .prompts import *
 from .taxonomy import TAG_SETS
 
 def normalized(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip().casefold()
+    return re.sub(r"\s+", " ", russian_text.corrected(text)).strip().casefold()
+
+
+def attested(surface, page):
+    # Preserve the original text for validation of saved batches. A joined
+    # pronunciation group may also be transcribed as ordinary words.
+    form = normalized(surface)
+    if form in normalized(page):
+        return True
+    if "_" not in page:
+        return False
+    reading = normalized(russian_text.pronunciation_groups(page))
+    return bool(re.search(r"(?<![\w‑-])" + re.escape(form) + r"(?![\w‑-])", reading))
 
 
 def require_string(value, label, max_len=1000, allow_empty=False):
@@ -38,6 +51,7 @@ def validate_senses(senses):
             raise ValueError("Invalid patterns list")
         for pattern in patterns:
             require_string(pattern, "pattern", 160)
+            russian_text.checked(pattern)
             if not RUSSIAN.search(pattern):
                 raise ValueError("Pattern must contain Cyrillic text: " + pattern)
         examples = sense.get("examples")
@@ -46,6 +60,7 @@ def validate_senses(senses):
         for example in examples:
             ru = require_string(example.get("russian"), "Russian example", 350)
             translation = require_string(example.get("english"), "English example", 450)
+            russian_text.checked(ru)
             if not RUSSIAN.search(ru):
                 raise ValueError("Russian example has no Cyrillic")
             if RUSSIAN.search(translation):
@@ -66,6 +81,12 @@ def validate_lexemes(response, requested):
             raise ValueError("Aspect on non-verb")
         if animacy is not None and pos != "NOUN":
             raise ValueError("Animacy on non-noun")
+        if "hold" in entry:
+            require_string(entry["hold"],"reason to hold",500)
+            if (entry.get("senses") != [] or entry.get("relations",[]) != []
+                    or aspect is not None or animacy is not None):
+                raise ValueError("Held identity cannot add linguistic data")
+            continue
         try:
             validate_senses(entry.get("senses"))
         except ValueError as exc:
@@ -107,16 +128,17 @@ def validate_pages(response, requested):
                 word = require_string(comp.get("lemma"), "component lemma", 100).lower()
                 if not WORD.fullmatch(word) or comp.get("pos") not in VALID_POS:
                     raise ValueError("Invalid expression component")
-                require_string(comp.get("surface"), "component surface", 100)
+                russian_text.checked(
+                    require_string(comp.get("surface"), "component surface", 100)
+                )
             attestations = entry.get("attestations")
             if not isinstance(attestations, list) or not attestations:
                 raise ValueError("Each extracted expression must be attested")
             for att in attestations:
                 page = requested.get(att.get("page_id"))
                 surface = require_string(att.get("surface"), "attested surface", 150)
-                if page is None or normalized(surface) not in normalized(page):
+                if page is None or not attested(surface, page):
                     raise ValueError("Expression must actually occur on referenced page")
         except ValueError as exc:
             raise ValueError(f"Expression {entry.get('lemma', '?')!r}: {exc}") from exc
     return items
-

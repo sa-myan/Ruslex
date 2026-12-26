@@ -16,6 +16,7 @@ RUN groupadd -r app && useradd -r -g app app
 COPY backend/requirements.txt /app/backend/requirements.txt
 RUN pip install --no-cache-dir -r /app/backend/requirements.txt
 COPY backend/ /app/backend/
+COPY lexicon_core/ /app/lexicon_core/
 COPY scripts/ /app/scripts/
 COPY tests/ /app/tests/
 COPY --from=frontend /build/backend/frontend_static/ /app/backend/frontend_static/
@@ -25,5 +26,6 @@ RUN mkdir -p /app/backend/collected_static \
     && DJANGO_SECRET_KEY=build-only-do-not-use-in-production python /app/backend/manage.py collectstatic --noinput --clear \
     && su -s /bin/sh app -c 'cd /app/backend && DJANGO_SECRET_KEY=build-only-do-not-use-in-production DJANGO_SETTINGS_MODULE=siteconf.settings python -c "import siteconf.settings; import django; django.setup(); import dictionary.models; print(\"Settings and model imports passed as nonroot user\")"'
 WORKDIR /app/backend
+LABEL io.ruslex.storage.role="web"
 EXPOSE 8000
 ENTRYPOINT ["/bin/sh", "/app/scripts/entrypoint.sh"]

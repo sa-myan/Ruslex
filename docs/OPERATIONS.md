@@ -3,6 +3,35 @@
 All commands run from `/srv/apps/ruslex` over SSH unless otherwise stated.
 Use [VPS_FOUNDATIONS.md](VPS_FOUNDATIONS.md) for the underlying server layout.
 
+## Command-line processing
+
+Run `./process.sh intelligent-review` for an offline rehearsal, or
+`./process.sh intelligent-review list` to find an earlier run.
+See [Intelligent review](INTELLIGENT_REVIEW.md) for imports, optional AI,
+recovery and explicit approvals. Let active work finish before a deployment.
+
+## Public book reading
+
+Sign in as a superuser and open **Django Admin → Accounts → Site options**.
+The same form controls registration and public reading. Check **Allow public
+book reading** to let anyone read all current and future books, or clear it to
+limit full pages to reviewers and editors. Select **Save**. The change applies
+to the next request. Only superusers can change public reading, even if other
+staff have permission to manage registration.
+
+Public reading starts off. Upgrading preserves the current setting.
+
+The switch covers the page index, full OCR pages and page illustrations,
+including direct links. Original PDFs and review tools keep their existing
+permissions. Dictionary entries, book filters, reference labels and published
+excerpts stay available in both modes. Turning access off cannot recall pages
+that someone has already loaded or saved.
+
+Deploy the change once with the normal `./manage.sh deploy` procedure.
+The setting lives in the Django admin database and survives restarts and
+deployments. No import or processing run is needed. To verify a change,
+reload the site in a signed-out browser window and try a direct page link.
+
 ## Operations cheat sheet
 
 ```bash
@@ -23,6 +52,191 @@ Use [VPS_FOUNDATIONS.md](VPS_FOUNDATIONS.md) for the underlying server layout.
 command. `./manage.sh update` remains as an alias for the old workflow but
 should not be used in scripts with ambiguous meaning.
 
+## Active AI jobs
+
+`./process.sh jobs` lists active Ruslex AI processing containers, including jobs
+launched with `background`, paronym `start`, and ordinary foreground commands
+that are still running. Each summary identifies the task, workspace, book/model
+when available, container state, current stage and latest batch counts from logs.
+Provider cooldowns are shown with the retry time. Jobs from before this command
+was introduced are discovered automatically.
+
+```sh
+./process.sh jobs
+watch -n 10 './process.sh jobs'
+./process.sh jobs --json
+docker logs -f CONTAINER_NAME
+```
+
+This command runs on the host using Python 3 and read-only Docker queries.
+Updating the checkout is sufficient; no image rebuild or job restart is needed.
+It never launches workers or changes their state. A Docker access failure is
+reported as an error, rather than as an empty job list. With no active jobs, it
+prints `No active Ruslex AI processing jobs.`
+
+This is an inventory of the processing worker containers, not a history of
+completed jobs or an inventory of unrelated AI programs on the host. Auto-removed
+containers disappear on completion. Progress is the latest logged stage count;
+stages without batch logging show only the task/state. A shared provider cooldown
+can affect the next request while an existing request is still finishing. If host
+permissions prevent reading saved settings or cooldowns, available container/log
+information is still shown. Use `--project NAME` for a custom Compose project name.
+
+## Persistent AI logs
+
+AI CLI runs started with the updated processing image write private logs and exit
+metadata to `${DATA_ROOT}/processing/logs`. This applies to foreground commands,
+`background`, and paronym `start`. Reading logs runs on the host and does not
+require a container or image rebuild. Recording new runs requires rebuilding the
+processing image once. Removed old containers' unsaved output cannot be recovered.
+
+```sh
+./process.sh logs                                  # recent runs/outcomes
+./process.sh logs book2_workspace --task book-run
+./process.sh logs book2_workspace --task book-run --follow
+./process.sh paronyms logs paronyms_all_v1
+./process.sh paronyms logs paronyms_all_v1 --runs
+./process.sh paronyms logs paronyms_all_v1 --run RUN_ID --tail 200
+```
+
+`logs` shows the most recent matching run; `--runs` lists IDs for earlier runs.
+`--follow` stops when that run ends. Ctrl+C stops following and leaves processing
+running. The log contains stdout/stderr; structured command stdout remains valid
+JSON. Run metadata records start/end times and the exit status. A forcibly killed
+process can leave its status unwritten; an OS lock distinguishes a live run from
+`terminated_without_exit_status` without claiming an exit code.
+
+Logs are owner-only, with three rotating segments of about 1 MiB per run and the
+ten most recent runs per task/workspace. Active runs are never pruned. Large
+outputs may discard earlier lines within a run, retaining the latest diagnostics.
+Logs can contain private dictionary results; they are outside Git and are not
+served by the public website. Permission/configuration commands do not write AI
+logs. Keep your existing manual `tee` log for runs predating this update.
+
+## Storage and retention
+
+These commands run on the host as the deployment user. They work before a
+Docker rebuild. Start with a preview. The first two commands are read-only.
+
+```bash
+./manage.sh storage
+./manage.sh storage plan
+./manage.sh storage refresh    # update the Processing page without deleting anything
+```
+
+The plan lists every candidate and its size. **Choose one** printed command
+after inspecting that list. `cleanup --confirm TOKEN` runs once.
+`enable --confirm TOKEN` performs the same cleanup and opts into future
+rotation after successful deployments, manual backups and promoter commands.
+The token covers the inventory and retention decisions. If either changes,
+preview again. `./manage.sh storage disable` turns future rotation off.
+Activation is stored outside Git under `DATA_ROOT/backups`. No cron job is
+required. Maintenance errors go to stderr and leave completed jobs successful.
+
+To protect a snapshot or deployment directory, create an empty sibling with
+`.keep` appended to its full name before previewing. For example, replace
+the example name with the actual filename on the host.
+
+```bash
+cd /srv/data/ruslex/backups
+touch -- before-stress-book-reference-review-20261224-141642-790762.db.keep
+cd /srv/apps/ruslex
+./manage.sh storage plan
+```
+
+- Retain at least the newest **five** eligible processing snapshots and
+  **three** eligible coordinated deployment pairs. For each group also keep
+  everything under one hour old, the newest per UTC day within seven days
+  and the newest per ISO week within 28 days. Ages use modification times.
+- Only specifically recognized routine processing names and newly marked
+  deployment directories are eligible. A deploy gets its marker only after
+  health checks when core and admin migrations are unchanged. Manual backups,
+  older unmarked pairs, pre-restore, pre-promotion, schema and unknown copies
+  stay protected. Manual backups accumulate, including any scheduled via
+  `./manage.sh backup`. Archive those off-server and manage them separately.
+- Cleanup checks file types, SQLite headers, sidecars, pins and the inventory
+  again. Before deleting anything, it checks the two newest retained copies
+  in every affected group with SQLite quick_check and checks expected tables.
+  Restore and retention take the same exclusive lock. The command has no
+  deletion paths into the live databases, repair-backups, OCR, workspaces,
+  logs, provider state, media or Docker. Backups with extra files or links
+  may stay protected. The estimated bytes use apparent file size.
+- The Processing page shows live dictionary filesystem space, warns below
+  2 GiB or 1,000 free inodes and shows dated totals for the backups directory.
+  It receives only counts, sizes, free bytes, timestamps and rotation state
+  through the existing read-only status mount. Refresh after external changes.
+
+Storage checks budget space by filesystem, allowing for SQLite files and WAL,
+temporary copies, backup destinations, Docker and temporary metadata. Each
+affected filesystem needs a 512 MiB reserve and at least 1,000 free inodes
+where reported. Builds budget an additional 1.5 GiB on Docker storage.
+Workers budget at least 256 MiB for work and recheck the reserve before AI
+requests. Deploy checks run before building, before stopping web and after
+backup. Run `./manage.sh doctor` to check the deploy budget ahead of time.
+Set the host environment variable `DOCKER_DATA_ROOT` for an additional
+nonstandard Docker storage location.
+
+Budgets are estimates. Simultaneous jobs, large downloads, protected backups
+and shared Docker caches can still fill a disk. If space is low, run
+`df -h / /tmp /srv/data/ruslex`, `df -i / /tmp`, `docker system df` and the
+storage preview. Review any shared Docker cleanup separately with the host
+operator. Never remove containerd files or prune volumes to recover space.
+Resume a paused job using the same workspace and model after freeing space.
+
+### Older backups and obsolete local images
+
+Extended maintenance requires a separate opt-in, even when routine rotation is
+already on. Start with a read-only preview on the local Docker host. The
+optional `--retired` list takes local image ID prefixes of at least 12 hex
+digits, separated by spaces, for one-time retirement of old check builds.
+Inspect their names and IDs first.
+
+```bash
+docker image ls
+./manage.sh storage reclaim plan
+# For known obsolete checks, append --retired followed by their image IDs.
+```
+
+Read the proposed paths and image IDs. Run the printed `enable` command
+to process that exact inventory and enable automatic maintenance. To run
+once, replace `enable` with `apply`. Preview again if the inventory changed.
+Do not retag or rebuild images during a cleanup. Operations take the backup
+lock, recheck candidates and stop on errors. If interrupted, completed archives
+and removals persist. Preview again to resume. Check the actual free space
+afterwards with `./manage.sh storage`. Docker image sizes share layers.
+
+- **Historical pairs.** Manual and deployment backups originally used the
+  same dated directory names. Only an explicit preview and confirmation can
+  compress these older unmarked copies. Keep at least three recent pairs
+  unpacked. Only the dictionary becomes `lexicon.db.zip`. The matching
+  `admin.sqlite3` remains in place. New manual snapshots include a
+  `.ruslex-manual-v1` marker and are excluded.
+- **Repair copies.** In `lexicon/repair-backups`, keep at least two recent
+  `before-core-*.db` snapshots unpacked and compress older ones. To recover
+  one, unpack the ZIP into an empty private directory separate from live data
+  and follow the [core recovery guide](CORE_REPAIR_RELEASE.md).
+- Both groups skip files younger than one hour, links, pins, unexpected
+  layouts and unrecognized schemas. Add a sibling `.keep` as described
+  above to leave an original untouched. Each archive is checked byte for
+  byte and synced to disk before removing the redundant uncompressed copy.
+  No unique recovery point expires through this policy. If interrupted with
+  both formats present, the raw copy takes precedence. Keep using the updated
+  restore script or unpack the archive before using older code.
+- **Old images.** Only specifically selected IDs with an exact retired
+  Ruslex check or rebuild tag from `scripts/retired_images.py` qualify.
+  Ambiguous IDs abort the pass. Other tags, extra tags, running and stopped
+  containers, current images, rollback and the configured worker are protected.
+- **Automatic maintenance.** Successful web builds, deployments and worker
+  builds check repair copies and older untagged images. Only local builds
+  recorded under `releases/managed-images` with a matching Ruslex role label
+  and a tagged replacement qualify. Keep builds younger than 24 hours and
+  one additional untagged build per role. Removal uses full IDs without
+  force or parent pruning. No Docker system, volume, container or builder
+  cleanup is performed. The retired ID list is never scheduled for reuse.
+
+Run `./manage.sh storage reclaim disable` to stop only extended maintenance.
+`./manage.sh storage disable` stops both policies. Keep off-server copies.
+
 ## Backups
 
 `./manage.sh backup` uses SQLite's online backup API so an active WAL database
@@ -37,7 +251,7 @@ transaction. This is acceptable for the current app, but record the backup
 time, especially before changing admin permissions or restoring both DBs.
 
 **Backups on the same VPS do not protect against VPS loss.** Also copy backups,
-OCR originals, and the private `.env`/OpenCode credentials to a secure,
+OCR originals, and the private `.env`/AI provider credentials to a secure,
 encrypted off-server destination. A scheduled backup can invoke
 `cd /srv/apps/ruslex && ./manage.sh backup` as the deployment user; use your
 existing VPS guide for systemd timers and off-site synchronization.
@@ -46,6 +260,10 @@ Test recovery periodically using disposable database copies, not the live
 files. Do not `cp` a live SQLite database while the site is running.
 
 ## Safe restore (destructive; only if explicitly required)
+
+The restore command also accepts a dated directory with `lexicon.db.zip`
+and `admin.sqlite3`. It checks and unpacks the dictionary into private
+temporary storage before restoring. Allow space for one extra database copy.
 
 First decide whether you need a code rollback (Git/image) or a data restore.
 A code rollback **must not** overwrite the dictionary. To restore **both**
@@ -72,6 +290,24 @@ For a **single** dictionary promotion rollback, do not automatically restore
 the whole lexicon if users edited it since promotion. Review the changes and
 restore only after confirming acceptable data loss.
 
+## Oversized AI prompts
+
+The processing CLI sends large prompts through standard input instead of a
+command-line argument. If the OS rejects even a smaller prompt argument,
+the worker retries that same request over stdin. This happens before the
+model is called, preserves the complete prompt, and does not change audit
+settings or checkpoint filenames. Real model context limits still trigger
+batch reduction in the audits that support it (including word families).
+A single item that exceeds the model's context cannot be resolved by splitting
+a batch; review the error and preserve the saved output.
+
+After rebuilding the processing image (when no AI job is running), resume
+with the existing audit name and model. For a maintenance run already at the
+family stage, resume only that stage with
+`./process.sh families run AUDIT_NAME-families --model MODEL`, then
+`./process.sh families apply AUDIT_NAME-families --confirm`. No previous
+maintenance stage or completed unchanged family item needs to be repeated.
+
 ## Book/AI processing commands
 
 ```bash
@@ -83,9 +319,123 @@ restore only after confirming acceptable data loss.
 ./process.sh help
 ```
 
-Processing is not a daemon and does not need a Caddy site. Run it only when
-needed; do not overlap AI processing with a large web image build on a small
-VPS. See [BOOK_PROCESSING.md](BOOK_PROCESSING.md) for the complete workflow.
+Run processing on demand and schedule large image builds around AI jobs on a
+small VPS. Follow [Book automation](BOOK_AUTOMATION.md) for new imports and the
+[book processing reference](BOOK_PROCESSING.md) for individual commands. For
+the existing dictionary, see the [maintenance workflow](CORE_REPAIR_RELEASE.md#audit-existing-evidence-and-example-coverage).
+Its `maintain` command finishes evidence, examples, and provenance before it
+runs word-family discovery.
+
+### Optional Google Antigravity provider
+
+OpenCode remains the default and continues to use the existing login and
+model IDs. To use a signed-in Google account through the official headless
+Antigravity CLI instead, first finish or stop active jobs at a saved
+checkpoint. On the VPS, with this branch checked out:
+
+```bash
+./process.sh build
+./process.sh antigravity install
+./process.sh antigravity auth
+./process.sh antigravity status
+./process.sh antigravity models
+```
+
+Only `install` downloads Google's CLI (from its
+[official installer](https://antigravity.google/docs/getting-started/));
+`auth` uses Google's [SSH login flow](https://antigravity.google/docs/install/).
+Open the sign-in URL locally and paste the authorization code into your own
+SSH terminal. Do not share the code or credentials. There is no Gemini API
+key required for account login. The CLI and its dedicated profile persist in
+`$DATA_ROOT/processing/state/antigravity`, separate from OpenCode. Protect
+that directory like the other credentials. An image rebuild does not require
+reinstallation; rerun `install` explicitly to upgrade the CLI when no
+processing jobs are running.
+
+Select the provider with the model ID, for example:
+
+```bash
+./process.sh quality run google_evidence_trial --kind evidence --max-items 10 \
+  --model antigravity/gemini-4-hydrogen-medium
+./process.sh quality run openai_evidence_trial --kind evidence --max-items 10 \
+  --model openai/gpt-6.2-sol
+```
+
+Use a Gemini slug actually listed by `antigravity models` for your account.
+These sample audits only save review proposals; do not apply the sample
+audits. Compare their logged times, the actual proposals, and the amount of
+manual review needed. Start with one worker before testing concurrency.
+
+### Bounded processing concurrency
+
+All book AI analysis stages and the individual quality, families, paronyms,
+stress, OCR, enrichment and construction analysis commands accept
+`--workers 1|2|3`. The default is unchanged (one worker). E.g.:
+
+```sh
+./process.sh book-run book3 --workers 3
+./process.sh book-finish book3 --confirm --workers 3
+./process.sh quality run audit_name --kind evidence --model openai/gpt-6.2-sol --workers 3
+```
+
+New worker containers use a shared three-slot OS-lock limit under the private
+provider state directory, across both model providers and concurrent command
+invocations. No API slot is held while waiting on a quota cooldown. Shared
+SQLite promotion is not parallelized; competing mutation commands for the
+same book workspace are rejected. Do not launch two book coordinators for
+one workspace, or change the running image during a job. Stop/finish older
+workers before using this release: they do not participate in the new
+host-wide slots. Resuming with a different worker count is safe; keep
+audit names, models, verifier and original evidence unchanged.
+
+### Optional quota-only dual-provider processing
+
+Single-provider processing remains the default. Once the short Gemini trial
+above produces acceptable results, optionally set **both** variables in the
+VPS project's `.env` (replace the placeholder with a model actually listed
+by Antigravity):
+
+```dotenv
+RUSLEX_AI_PRIMARY_MODEL=openai/gpt-6.2-sol
+RUSLEX_AI_FALLBACK_MODEL=antigravity/<tested-model-slug>
+```
+
+Rebuild the processing image once after installing this release. Continue
+using the original audit name, command and **original requested model**.
+Do not change a saved manifest or delete checkpoints. The worker prefers the
+primary, switches to the other provider only for a recognized provider
+rate/quota/overload cooldown, and returns to the primary when it recovers.
+If both are limited, it automatically waits for the earliest reset. It does
+not switch on invalid JSON, linguistic validation, authentication errors or
+context limits; the existing validation/repair and batch reduction paths
+remain responsible for those failures. An explicit independent
+`--verify-model` disables fallback for the stages with that verifier,
+including saved book settings, so a generator cannot substitute its verifier.
+
+Only new or unfinished requests can use the fallback; no already-completed
+audit is replayed. Saved manifests still identify the **requested** model.
+New batch files record the actual model (and verifier/critic where applicable).
+Private per-request receipts, with run/stage, model IDs, response identifiers
+when present and prompt/response hashes, are appended to
+`$DATA_ROOT/processing/provider-receipts/`. They do not contain source texts
+or raw responses and are not exposed by the public site or removed by log
+rotation. A receipt records a returned response, not an assertion that the
+linguistic validator accepted it. Keep this directory with processing
+checkpoints. Existing legacy batches are unchanged. Clear both variables to
+return to single-provider processing on the next worker invocation.
+
+The Processing page shows active and waiting jobs first, latest runs per
+audit, and collapsible older runs. Progress counts describe the current
+stage, not the whole book or the number of proposals applied. The latest
+request model is not a claim that all parallel in-flight requests use that
+model. When a run times out or stops, saved work remains resumable. The page
+only reads sanitized snapshots; apply/confirm and all existing permissions
+remain unchanged.
+
+The offline tests simulate rate limits, resumption and model switching.
+They do not verify real account eligibility, actual Gemini response quality
+or quotas. Do not enable fallback before comparing real trial proposals.
+Do not run competing writers on a single workspace.
 
 ## Diagnosing common failures
 
@@ -100,6 +450,7 @@ VPS. See [BOOK_PROCESSING.md](BOOK_PROCESSING.md) for the complete workflow.
 | Promotion says live changed | A web user edited dictionary since workspace began | New workspace from fresh live snapshot |
 | OpenCode `EACCES` under `/state` | `./process.sh doctor` | `./process.sh repair-state`, then retry `version` |
 | OpenCode login/model fails | `./process.sh version`, `./process.sh auth`, model ID | Provider/CLI compatibility; test one small batch |
+| Antigravity login/model fails | `./process.sh antigravity version`, `status`, `models` (same prefix) | Authenticate again with `./process.sh antigravity auth`; use a listed slug; retry a small audit |
 | Restore refuses `-wal` or `-shm` | SQLite sidecar left after stop | Diagnose journal state before manual intervention |
 
 ## Maintenance schedule
@@ -120,3 +471,14 @@ Only the deployment operator should run `manage.sh` and `process.sh`.
 Django permissions grant users editor/reviewer access **inside the website**.
 That is a different layer from Linux filesystem permissions, Docker CLI
 privileges, and the model-provider account.
+
+### Combined AI review backups
+
+[Combined review](BOOK_AUTOMATION.md#combine-saved-relationship-paronym-and-family-audits)
+uses temporary disk space in the web container for each rehearsal. A confirmed
+save creates a private lexicon-only SQLite backup under
+`DATA_ROOT/lexicon/review-backups/before-ai-*.db` before writing decisions.
+The application report identifies the file. A failed transaction can also
+leave a verified pre-write backup. These files sit outside routine deployment
+backup rotation. Include them in your storage reviews and keep the ordinary
+two-database backups for full recovery.

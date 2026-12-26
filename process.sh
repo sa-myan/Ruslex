@@ -3,8 +3,33 @@
 set -eu
 cd "$(dirname "$0")"
 
+# Inspect only the compose verb and service. Job arguments may contain arbitrary text.
+storage_action() {
+  if [ "$1" = build ]; then echo build; return; fi
+  if [ "$1" != run ]; then return; fi
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --rm|--no-deps|-d|-T) shift ;;
+      --name) shift 2 ;;
+      promoter) echo promoter; return ;;
+      worker)
+        if [ "${5:-}" != --help ]; then echo worker; fi
+        return ;;
+      *) return ;;
+    esac
+  done
+}
+
 compose() {
-  docker compose -f docker-compose.processing.yml "$@"
+  storage_check=$(storage_action "$@")
+  if [ -n "$storage_check" ]; then
+    python3 -B scripts/storage.py check "$storage_check" || return $?
+  fi
+  docker compose -f docker-compose.processing.yml "$@" || return $?
+  if [ "$storage_check" = promoter ]; then
+    python3 -B scripts/storage.py maintain >&2 || echo 'Storage maintenance failed. Check ./manage.sh storage plan.' >&2
+  fi
 }
 
 # The OpenCode home lives on a host bind mount. Docker can initially create
@@ -51,12 +76,89 @@ setup_state() {
   compose run --rm --no-deps state-init
 }
 
+setup_media() {
+  state_directory >/dev/null
+  compose run --rm --no-deps media-init
+}
+
+# Validate before starting a promotion. Keep nested provider catalogs and tags.
+check_reference_model() {
+  case "$1" in
+    -*|/*|*/|*//*|*[[:space:]]*) ;;
+    */*) return 0 ;;
+  esac
+  echo 'Use a full provider/model ID for reference review.' >&2
+  exit 2
+}
+
+# A worker only sees a read-only database. All writes and the final rescan
+# happen offline. Only genuinely new evidence can trigger another round.
+finish_dictionary() {
+  finish_model=$1
+  finish_workers=$2
+  finish_reuse=$3
+  finish_scope=${4:-$finish_reuse}
+  set --
+  if [ -n "$finish_model" ]; then
+    ensure_state
+    set -- --model "$finish_model"
+  fi
+  if [ -n "$finish_reuse" ] && [ -n "$finish_model" ]; then
+    compose run --rm --no-deps worker python -m processing.cli identity-audit run "$finish_reuse" --scope gaps "$@" --workers "$finish_workers"
+  fi
+  if [ -n "$finish_scope" ]; then
+    set -- "$@" --recovery-workspace "$finish_scope"
+  fi
+  compose run --rm --no-deps promoter python -m processing.cli dictionary-resolve prepare --confirm "$@" ${finish_reuse:+--reuse "$finish_reuse"}
+  # Allow one narrow first-link pass between full scans.
+  for round in 1 2 3 4 5 6; do
+    if [ -n "$finish_model" ]; then
+      compose run --rm --no-deps worker python -m processing.cli dictionary-resolve run "$@" --workers "$finish_workers"
+    fi
+    report=$(compose run --rm --no-deps -T promoter python -m processing.cli dictionary-resolve apply --confirm "$@")
+    printf '%s\n' "$report"
+    case "$report" in
+      *'"follow_up": true'*) ;;
+      *) return 0 ;;
+    esac
+  done
+  echo 'More evidence became eligible after six rounds. Saved decisions are retained.' >&2
+  return 1
+}
+
 command=${1:-help}
 shift || true
 case "$command" in
+  intelligent-review|book-import)
+    exec python3 -B scripts/intelligent_review.py "$command" "$@"
+    ;;
+  intelligent-worker)
+    [ "$#" -eq 2 ] && [ "${#1}" -eq 24 ] || exit 2
+    case "$1" in *[!a-f0-9]*) exit 2 ;; esac
+    case "$2" in
+      rehearse)
+        compose run --rm --no-deps -T rehearsal python -m processing.intelligent_worker rehearse "$1" ;;
+      stage|infer)
+        ensure_state
+        root=$(sed -n 's/^DATA_ROOT=//p' .env | tail -n 1)
+        python3 -B scripts/storage.py check worker
+        compose run --rm --no-deps -T -v "$root/admin/intelligent/$1/input:/incoming:ro" worker python -m processing.intelligent_worker "$2" "$1" ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  jobs)
+    python3 scripts/processing_jobs.py "$@"
+    ;;
+  logs)
+    python3 scripts/processing_logs.py "$@"
+    ;;
   build)
     compose build worker
     ensure_state
+    python3 -B scripts/reclaim.py maintain --build worker >&2 || echo 'Extended storage maintenance failed. See ./manage.sh storage reclaim plan.' >&2
+    ;;
+  repair-media)
+    setup_media
     ;;
   setup-state|repair-state)
     setup_state
@@ -74,6 +176,20 @@ case "$command" in
     ensure_state
     compose run --rm --no-deps --entrypoint opencode worker auth login
     ;;
+  antigravity)
+    case "${1:-}" in
+      install)
+        # Older state markers predate the dedicated Google profile.
+        state_directory >/dev/null
+        setup_state
+        ;;
+      auth|status|models|version)
+        ensure_state
+        ;;
+      *) echo 'Use ./process.sh antigravity {install|auth|status|models|version}' >&2; exit 2 ;;
+    esac
+    compose run --rm --no-deps antigravity python -m processing.antigravity "$@"
+    ;;
   version)
     ensure_state
     compose run --rm --no-deps --entrypoint opencode worker --version
@@ -90,6 +206,140 @@ case "$command" in
       plan) compose run --rm --no-deps rehearsal python -m processing.cli pos-repair "$@" ;;
       apply) compose run --rm --no-deps promoter python -m processing.cli pos-repair "$@" ;;
       *) echo "Use ./process.sh pos-repair {plan|apply}" >&2; exit 2 ;;
+    esac
+    ;;
+  background)
+    name=${1:-}
+    case "$name" in
+      ''|*[!a-zA-Z0-9_-]*) echo 'Provide a background job name (letters, digits, _ or -).' >&2; exit 2 ;;
+    esac
+    shift
+    case "${1:-}:${2:-}" in
+      book-run:*|book-stress-run:*|book-paronyms-run:*|enrich-run:*|run:*|resolve:*|quality:run|book-reference-review:run|context-meanings:run|identity-audit:run|families:run|paronyms:run|stress:ai-run|constructions:scan|sense-cleanup:suggest|review-ai:run) ;;
+      *) echo 'Background jobs support AI analysis commands only.' >&2; exit 2 ;;
+    esac
+    ensure_state
+    compose run --rm --no-deps -d --name "ruslex-ai-$name" worker python -m processing.cli "$@"
+    echo "AI job running. Logs survive container removal: ./process.sh logs (list runs), then ./process.sh logs WORKSPACE --follow"
+    ;;
+  identity-cleanup)
+    case "${1:-}" in
+      plan) service=rehearsal ;;
+      apply|clear) service=promoter ;;
+      *) echo "Use ./process.sh identity-cleanup {plan|apply|clear} NAME" >&2; exit 2 ;;
+    esac
+    compose run --rm --no-deps "$service" python -m processing.cli "$command" "$@"
+    ;;
+  book-reference-review|context-meanings|identity-audit)
+    case "${1:-}" in
+      run) ensure_state; service=worker ;;
+      plan|status) service=rehearsal ;;
+      apply|clear) service=promoter ;;
+      *) echo "Use ./process.sh $command {run|plan|status|apply} NAME" >&2; exit 2 ;;
+    esac
+    compose run --rm --no-deps "$service" python -m processing.cli "$command" "$@"
+    ;;
+  dictionary-finish)
+    if [ "${1:-}" != --confirm ]; then
+      echo 'Usage: ./process.sh dictionary-finish --confirm [--model PROVIDER/MODEL] [--workers 1|2|3] [--reuse NAME]' >&2
+      exit 2
+    fi
+    shift
+    finish_ai=''
+    finish_parallel=2
+    finish_previous=''
+    while [ "$#" -gt 0 ]; do
+      [ "$#" -ge 2 ] || exit 2
+      case "$1:$2" in
+        --model:*) check_reference_model "$2"; finish_ai=$2 ;;
+        --workers:1|--workers:2|--workers:3) finish_parallel=$2 ;;
+        --reuse:?*)
+          case "$2" in *[!a-zA-Z0-9_-]*) exit 2 ;; esac
+          finish_previous=$2 ;;
+        *) echo 'Invalid dictionary-finish option.' >&2; exit 2 ;;
+      esac
+      shift 2
+    done
+    finish_dictionary "$finish_ai" "$finish_parallel" "$finish_previous"
+    ;;
+  dictionary-resolve) echo 'Use dictionary-finish --confirm' >&2; exit 2 ;;
+  book-gaps|dictionary-baseline)
+    compose run --rm --no-deps rehearsal python -m processing.cli "$command" "$@"
+    ;;
+  book-references|book-associate|book-reconcile|russian-cleanup|adverb-repair|dictionary-audit)
+    case " $* " in
+      *" --confirm "*) service=promoter ;;
+      *) service=rehearsal ;;
+    esac
+    compose run --rm --no-deps "$service" python -m processing.cli "$command" "$@"
+    ;;
+  workspace-upgrade) compose run --rm --no-deps rehearsal python -m processing.cli workspace-upgrade "$@" ;;
+  source-media|book-promote)
+    for arg in "$@"; do
+      if [ "$arg" = "--confirm" ]; then
+        setup_media
+        break
+      fi
+    done
+    compose run --rm --no-deps promoter python -m processing.cli "$command" "$@"
+    ;;
+  maintain)
+    name=${1:-}
+    case "$name" in ''|*[!a-zA-Z0-9_-]*) echo 'Provide a maintenance audit name.' >&2; exit 2 ;; esac
+    shift
+    case " $* " in *--max-items*) echo 'Use quality run for limited trials; maintain completes each audit before applying.' >&2; exit 2 ;; esac
+    ensure_state
+    compose run --rm --no-deps promoter python -m processing.cli pos-repair apply --confirm
+    for kind in evidence examples; do
+      compose run --rm --no-deps worker python -m processing.cli quality run "$name-$kind" --kind "$kind" "$@"
+      compose run --rm --no-deps promoter python -m processing.cli quality apply "$name-$kind" --confirm
+    done
+    compose run --rm --no-deps promoter python -m processing.cli quality origins "$name-origins" --confirm
+    compose run --rm --no-deps worker python -m processing.cli families run "$name-families" "$@"
+    compose run --rm --no-deps promoter python -m processing.cli families apply "$name-families" --confirm
+    ;;
+  quality)
+    case "${1:-}" in
+      run) ensure_state; compose run --rm --no-deps worker python -m processing.cli quality "$@" ;;
+      plan) compose run --rm --no-deps rehearsal python -m processing.cli quality "$@" ;;
+      apply|origins) compose run --rm --no-deps promoter python -m processing.cli quality "$@" ;;
+      *) echo 'Use ./process.sh quality {run|plan|apply} NAME' >&2; exit 2 ;;
+    esac
+    ;;
+  families)
+    case "${1:-}" in
+      run) ensure_state; compose run --rm --no-deps worker python -m processing.cli families "$@" ;;
+      plan|status) compose run --rm --no-deps -T rehearsal python -m processing.cli families "$@" ;;
+      apply) compose run --rm --no-deps promoter python -m processing.cli families "$@" ;;
+      *) echo 'Use ./process.sh families {run|plan|status|apply} NAME' >&2; exit 2 ;;
+    esac
+    ;;
+  book-paronyms-run|book-families-run) ensure_state; compose run --rm --no-deps worker python -m processing.cli "$command" "$@" ;;
+  book-paronyms-apply|book-families-apply) compose run --rm --no-deps promoter python -m processing.cli "$command" "$@" ;;
+  paronyms)
+    case "${1:-}" in
+      init|stage) compose run --rm --no-deps promoter python -m processing.cli paronyms "$@" ;;
+      plan) compose run --rm --no-deps rehearsal python -m processing.cli paronyms "$@" ;;
+      stats) compose run --rm --no-deps -T rehearsal python -m processing.cli paronyms "$@" ;;
+      status) compose run --rm --no-deps -T rehearsal python -m processing.cli paronyms "$@" ;;
+      run) ensure_state; compose run --rm --no-deps worker python -m processing.cli paronyms "$@" ;;
+      start|logs)
+        operation=$1
+        shift
+        name=${1:-}
+        case "$name" in
+          ''|*[!a-zA-Z0-9_-]*) echo 'Provide an audit name (letters, digits, _ or -).' >&2; exit 2 ;;
+        esac
+        if [ "$operation" = logs ]; then
+          shift
+          python3 scripts/processing_logs.py "$name" --task paronyms "$@"
+        else
+          ensure_state
+          compose run --rm --no-deps -d --name "ruslex-paronyms-$name" worker python -m processing.cli paronyms run "$@"
+          echo "Audit running. Check progress with ./process.sh paronyms status $name"
+        fi
+        ;;
+      *) echo 'Use ./process.sh paronyms {init|run|start|logs|status|stats|plan|stage}' >&2; exit 2 ;;
     esac
     ;;
   sense-cleanup)
@@ -144,13 +394,110 @@ case "$command" in
       *) echo "Use ./process.sh forms {plan|rehearse|init|backfill|stress-plan|stress-rehearse|stress-init|stress-apply}" >&2; exit 2 ;;
     esac
     ;;
-  book-promote)
-    compose run --rm --no-deps promoter python -m processing.cli book-promote "$@"
+  book-relations-triage)
+    # Read or reclassify saved proposals only; this route has no network
+    # access or live DB write permissions.
+    compose run --rm --no-deps rehearsal python -m processing.cli "$command" "$@"
+    ;;
+  book-stress-run)
+    ensure_state
+    compose run --rm --no-deps worker python -m processing.cli "$command" "$@"
+    ;;
+  book-stress-suggestions)
+    case "${2:-}" in
+      --confirm) compose run --rm --no-deps promoter python -m processing.cli "$command" "$@" ;;
+      '') compose run --rm --no-deps rehearsal python -m processing.cli "$command" "$@" ;;
+      *) echo 'Usage: ./process.sh book-stress-suggestions NAME [--confirm]' >&2; exit 2 ;;
+    esac
+    ;;
+  book-stress-plan)
+    compose run --rm --no-deps rehearsal python -m processing.cli "$command" "$@"
+    ;;
+  book-stress-apply)
+    compose run --rm --no-deps promoter python -m processing.cli "$command" "$@"
+    ;;
+  book-finish)
+    # The user must already have checked ./process.sh plan NAME.
+    # Each stage is resumable; worker has no live DB write permission.
+    name=${1:-}
+    confirm=${2:-}
+    case "$name" in
+      ''|*[!a-zA-Z0-9_-]*) echo 'Provide a workspace name (letters, digits, _ or -).' >&2; exit 2 ;;
+    esac
+    if [ "$confirm" != "--confirm" ]; then
+      echo 'Usage: ./process.sh book-finish NAME --confirm [--model PROVIDER/MODEL] [--workers 1|2|3]' >&2
+      echo 'Review ./process.sh plan NAME first.' >&2
+      exit 2
+    fi
+    shift 2
+    reference_model=''
+    finish_limit=''
+    while [ "$#" -gt 0 ]; do
+      [ "$#" -ge 2 ] || exit 2
+      case "$1:$2" in
+        --model:*|--reference-model:*)
+          [ -z "$reference_model" ] || exit 2
+          check_reference_model "$2"
+          reference_model=$2 ;;
+        --workers:1|--workers:2|--workers:3)
+          [ -z "$finish_limit" ] || exit 2
+          finish_limit=$2 ;;
+        *) echo 'Use --model PROVIDER/MODEL and/or --workers 1|2|3.' >&2; exit 2 ;;
+      esac
+      shift 2
+    done
+    if [ -z "$reference_model" ]; then
+      reference_model=${RUSLEX_REFERENCE_MODEL-$(sed -n 's/^RUSLEX_REFERENCE_MODEL=//p' .env | tail -n 1)}
+      if [ -n "$reference_model" ]; then check_reference_model "$reference_model"; fi
+    fi
+    # Do not override the independent models recorded by book-run.
+    if [ -n "$finish_limit" ]; then set -- --workers "$finish_limit"; fi
+    setup_media
+    if [ -n "${RUSLEX_REVIEWED_BOOK:-}" ]; then
+      python3 -B scripts/storage.py check promoter
+      compose run --rm --no-deps -T -e RUSLEX_REVIEWED_BOOK promoter python -m processing.cli book-promote "$name" --confirm
+    else
+      compose run --rm --no-deps promoter python -m processing.cli book-promote "$name" --confirm
+    fi
+    ensure_state
+    compose run --rm --no-deps promoter python -m processing.cli book-reconcile-new "$name" --associate-only --confirm
+    compose run --rm --no-deps worker python -m processing.cli book-stress-run "$name" "$@"
+    compose run --rm --no-deps promoter python -m processing.cli book-stress-apply "$name" --confirm
+    compose run --rm --no-deps worker python -m processing.cli book-families-run "$name" "$@"
+    compose run --rm --no-deps promoter python -m processing.cli book-families-apply "$name" --confirm
+    compose run --rm --no-deps worker python -m processing.cli book-paronyms-run "$name" "$@"
+    compose run --rm --no-deps promoter python -m processing.cli book-paronyms-apply "$name" --confirm
+    if [ -n "$reference_model" ]; then
+      compose run --rm --no-deps worker python -m processing.cli identity-audit run "$name" --scope imported --model "$reference_model" "$@"
+      compose run --rm --no-deps promoter python -m processing.cli identity-audit apply "$name" --scope imported --confirm
+    else
+      echo 'Offline reference scan only. Name and passage checks require --model or RUSLEX_REFERENCE_MODEL.'
+    fi
+    compose run --rm --no-deps promoter python -m processing.cli book-reconcile-new "$name" --confirm
+    if [ -n "$reference_model" ]; then
+      compose run --rm --no-deps worker python -m processing.cli book-reference-review run "$name" --review-import --model "$reference_model" "$@"
+      compose run --rm --no-deps promoter python -m processing.cli book-reference-review apply "$name" --review-import --confirm
+      compose run --rm --no-deps worker python -m processing.cli identity-audit run "$name" --scope imported-gaps --model "$reference_model" "$@"
+      compose run --rm --no-deps promoter python -m processing.cli identity-audit apply "$name" --scope imported-gaps --confirm
+    fi
+    if [ -n "${RUSLEX_REVIEWED_BOOK:-}" ]; then
+      echo "Imported book. Preparing the separate inbox review."
+      exit 0
+    fi
+    finish_dictionary "$reference_model" "${2:-2}" "" "$name"
+    echo 'Book finish succeeded. Full audit saved in /work/audits/dictionary-review/latest.json.'
+    ;;
+  book-aftercare)
+    compose run --rm --no-deps promoter python -m processing.cli "$command" "$@"
     ;;
   promote)
     compose run --rm --no-deps promoter python -m processing.cli promote "$@"
     ;;
   help|-h|--help)
+    echo 'intelligent-review [run|batch|list|status|show|select|apply|ask|resume|rebuild|promote|corrections|correct] --help'
+    echo 'book-import OCR --title TITLE --model PROVIDER/MODEL [--workers 1|2|3]'
+    echo 'book-finish NAME --confirm [--model PROVIDER/MODEL] [--workers 1|2|3]'
+    echo 'Server workflow: dictionary-finish --confirm [--reuse NAME] [--model PROVIDER/MODEL] [--workers 1|2|3]'
     ensure_state
     compose run --rm --no-deps worker python -m processing.cli --help
     ;;

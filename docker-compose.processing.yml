@@ -20,6 +20,10 @@ x-processing: &processing
 services:
   worker:
     <<: *processing
+    environment:
+      RUSLEX_AI_PRIMARY_MODEL: "${RUSLEX_AI_PRIMARY_MODEL:-}"
+      RUSLEX_AI_FALLBACK_MODEL: "${RUSLEX_AI_FALLBACK_MODEL:-}"
+      RUSLEX_AI_RECEIPTS_DIR: /work/provider-receipts
     volumes:
       - "${DATA_ROOT}/processing:/work"
       - "${DATA_ROOT}/ocr:/ocr:ro"
@@ -27,6 +31,13 @@ services:
       - "${DATA_ROOT}/lexicon:/live:ro"
       - "${DATA_ROOT}/backups:/backups:ro"
       - "${DATA_ROOT}/processing/state:/state"
+  antigravity:
+    <<: *processing
+    # Optional installer and interactive Google login: no dictionary, book,
+    # workspace or OpenCode credential mounts.
+    volumes:
+      - "${DATA_ROOT}/processing/state/antigravity:/state/antigravity"
+
   rehearsal:
     <<: *processing
     # Disposable stress tests: no network, no AI credentials, no live writes.
@@ -47,10 +58,26 @@ services:
       - "${DATA_ROOT}/reference:/reference:ro"
       - "${DATA_ROOT}/lexicon:/live"
       - "${DATA_ROOT}/backups:/backups"
+      - "${DATA_ROOT}/source-media:/media"
+
+  media-init:
+    # Repair only the media directory itself. Existing files, databases, and
+    # credentials are outside the scope of this setup command.
+    <<: *processing
+    user: "0:0"
+    network_mode: none
+    cap_add: [CHOWN, FOWNER]
+    volumes:
+      - "${DATA_ROOT}/source-media:/media"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        chown "${PUID}:${PGID}" /media
+        chmod 0750 /media
 
   state-init:
-    # Run only when OpenCode state needs initialization or repair.
-    # Root can repair the processing directory and private OpenCode state only.
+    # Run only when private AI state needs initialization or repair.
+    # Root can repair the processing directory and private AI state only.
     image: "${PROCESSING_IMAGE:-ruslex-processing:local}"
     build:
       context: .
@@ -68,10 +95,30 @@ services:
       - |
         set -eu
         umask 077
-        mkdir -p /processing/state/config /processing/state/data /processing/state/cache
-        chown "${PUID}:${PGID}" /processing
+        mkdir -p /processing/status /processing/state/config /processing/state/data /processing/state/cache /processing/state/antigravity
+        chown "${PUID}:${PGID}" /processing /processing/status
         chmod 750 /processing
         chown -R "${PUID}:${PGID}" /processing/state
-        chmod 700 /processing/state /processing/state/config /processing/state/data /processing/state/cache
+        chmod 700 /processing/state /processing/state/config /processing/state/data /processing/state/cache /processing/state/antigravity
         touch /processing/state/.ruslex-ready-${PUID}
         chown "${PUID}:${PGID}" /processing/state/.ruslex-ready-${PUID}
+
+  review: &review
+    <<: *processing
+    network_mode: none
+    environment:
+      TMPDIR: /data/admin/intelligent
+    volumes:
+      - "${DATA_ROOT}/admin/intelligent:/data/admin/intelligent"
+      - "${DATA_ROOT}/processing/status:/data/processing-status:ro"
+      - "${DATA_ROOT}/processing/intelligent-cache:/data/intelligent-cache:ro"
+      - "${DATA_ROOT}/lexicon:/data/lexicon:ro"
+
+  review-apply:
+    <<: *review
+    # Only an explicit apply or source correction receives write access.
+    volumes:
+      - "${DATA_ROOT}/admin/intelligent:/data/admin/intelligent"
+      - "${DATA_ROOT}/processing/status:/data/processing-status:ro"
+      - "${DATA_ROOT}/processing/intelligent-cache:/data/intelligent-cache:ro"
+      - "${DATA_ROOT}/lexicon:/data/lexicon"

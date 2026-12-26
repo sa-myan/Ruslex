@@ -1,0 +1,58 @@
+import { russianReading } from './evidence';
+import MarkdownIt from 'markdown-it';
+import katex from '@traptitech/markdown-it-katex';
+
+// OCR often puts each speaker or exercise prompt on a separate line.
+const markdown = new MarkdownIt({ html: false, breaks: true }).use(katex, {
+  output: 'mathml',
+  trust: false,
+  throwOnError: false,
+});
+
+// Correct only visible text, keeping Markdown destinations and media keys intact.
+markdown.renderer.rules.text = (tokens, index, _options, env) => {
+  const { spellings } = env as { spellings?: Record<string, string> };
+  return markdown.utils.escapeHtml(russianReading(tokens[index].content, true, spellings));
+};
+
+markdown.renderer.rules.table_open = () => '<div class="textbook-table"><table>\n';
+markdown.renderer.rules.table_close = () => '</table></div>\n';
+
+const renderImage = markdown.renderer.rules.image;
+markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
+  const image = tokens[index];
+  const src = String(image.attrGet('src') ?? '');
+  let decoded = src;
+  try {
+    decoded = decodeURIComponent(src);
+  } catch {
+    /* Invalid source URLs remain unavailable. */
+  }
+  const images = (env as { images?: Record<string, string> } | undefined)?.images;
+  const local = images?.[src] ?? images?.[decoded];
+  if (typeof local === 'string' && /^\/api\/source-media\/\d+$/.test(local)) {
+    image.attrSet('src', local);
+    image.attrSet('loading', 'lazy');
+    return renderImage(tokens, index, options, env, renderer);
+  }
+  if (/^(?:https?:\/\/|\/\/|data:image\/)/i.test(src)) {
+    image.attrSet('loading', 'lazy');
+    image.attrSet('referrerpolicy', 'no-referrer');
+    return renderImage(tokens, index, options, env, renderer);
+  }
+
+  // The importer stores the transcription, but its companion images have no web URL.
+  const alt = renderer.renderInlineAsText(image.children ?? [], options, env) || src;
+  const label = alt
+    ? `Illustration unavailable · ${markdown.utils.escapeHtml(alt)}`
+    : 'Illustration unavailable';
+  return `<span class="textbook-illustration">${label}</span>`;
+};
+
+export function renderTextbookMarkdown(
+  source: string,
+  images: Record<string, string> = {},
+  spellings: Record<string, string> = {},
+): string {
+  return markdown.render(source, { images, spellings });
+}

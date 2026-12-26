@@ -1,4 +1,7 @@
 """SQLite snapshots, stage files, and immutable source manifest."""
+from lexicon_core.disk_space import database_bytes, require_space
+from lexicon_core.book_refs import table as reference_table
+
 import hashlib
 import json
 import re
@@ -37,6 +40,7 @@ def write_database(path: Path):
 
 
 def snapshot(src: Path, dest: Path):
+    require_space("SQLite snapshot", [(dest.parent, database_bytes(src))])
     with read_database(src) as original:
         with closing(sqlite3.connect(dest)) as copy:
             original.backup(copy)
@@ -54,7 +58,23 @@ def atomic_json(path: Path, data):
     temp_path.replace(path)
 
 
-def sources_for_lexeme(db, lexeme_id: int):
+def sources_for_lexeme(db, lexeme_id: int, *, candidate_context=False):
+    # Fresh imports have no approved pages yet. Reuse OCR context as a clue for
+    # generating a sense. Only the separate page audit may publish a witness.
+    if candidate_context:
+        rows = db.execute("""SELECT page_id,context FROM _rx_evidence_candidates
+            WHERE lexeme_id=? ORDER BY count DESC,page_id,surface LIMIT 30""",(lexeme_id,))
+        snippets = []
+        seen = set()
+        for pid, raw in rows:
+            text = re.sub(r"\s+", " ", raw or "").strip()[:280]
+            if text not in seen and len(re.findall(r"[А-Яа-яЁё]+",text)) >= 3:
+                snippets.append({"page_id":pid,"text":text})
+                seen.add(text)
+                if len(snippets)==3:
+                    break
+        if snippets:
+            return snippets
     rows = db.execute("""SELECT lp.page_id,lp.context,lp.count,p.markdown
         FROM lexeme_pages lp JOIN pages p ON p.id=lp.page_id
         WHERE lp.lexeme_id=? ORDER BY lp.count DESC,lp.page_id LIMIT 15""",
@@ -110,19 +130,27 @@ def inputs(db, stage: str, *, book: str | None = None,
         """
         values = []
         if book:
-            sql += """AND EXISTS (SELECT 1 FROM lexeme_pages lp
+            sql += f"""AND EXISTS (SELECT 1 FROM {reference_table(db)} lp
                 JOIN pages p ON p.id=lp.page_id
                 JOIN books b ON b.id=p.book_id
                 WHERE lp.lexeme_id=l.id AND b.title=?) """
             values.append(book)
         sql += " ORDER BY l.id"
         selected_new = allow_new_ids or set()
+        from lexicon_core.book_refs import has_table
+        use_candidates = bool(selected_new) and has_table(db,"lexical_links")
+        removed = set()
+        if use_candidates:
+            from .context_meanings import removed_sense_ids
+            removed = removed_sense_ids(db)
         for row in db.execute(sql, values):
+            if row["id"] in removed:
+                continue
             if row["human_status"] != "kept" and row["id"] not in selected_new:
                 continue
             yield {"id": row["id"], "lemma": row["lemma"], "pos": row["pos"],
                    "entry_type": row["entry_type"] if "entry_type" in row.keys() else "word",
-                   "contexts": sources_for_lexeme(db, row["id"])}
+                   "contexts": sources_for_lexeme(db, row["id"], candidate_context=use_candidates and row["id"] in selected_new)}
     else:
         sql = "SELECT p.id,p.markdown FROM pages p"
         values = []

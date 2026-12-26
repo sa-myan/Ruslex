@@ -5,7 +5,7 @@ without opening either SQLite database or starting the application.
 """
 
 import re
-import unicodedata
+from lexicon_core import russian_text
 from urllib.parse import urlsplit
 
 from .catalog import ANIMACIES, ASPECTS, POS
@@ -44,6 +44,15 @@ def string(
     return value.strip()
 
 
+def russian_value(text: str) -> str:
+    if text and russian_text.LATIN.search(text) and not russian_text.CYR.search(text):
+        fail("Enter Russian text in Cyrillic")
+    try:
+        return russian_text.checked(text)
+    except ValueError as exc:
+        raise BadRequest(str(exc)) from exc
+
+
 def identifier(data: dict, key: str, *, nullable: bool = False) -> int | None:
     value = data.get(key)
     if nullable and value in (None, ""):
@@ -62,7 +71,15 @@ ABBREVIATION_PATTERN = re.compile(
 EXPRESSION_PATTERN = re.compile(
     r"[а-яё]+(?:[-‑][а-яё]+)*(?:[ ,]+[а-яё]+(?:[-‑][а-яё]+)*)+[.!?]?"
 )
-ENTRY_FIELDS = {"lemma", "pos", "entry_type", "aspect", "animacy", "human_status", "notes"}
+ENTRY_FIELDS = {
+    "lemma",
+    "pos",
+    "entry_type",
+    "aspect",
+    "animacy",
+    "human_status",
+    "notes",
+}
 
 
 def identity(data: dict, current=None) -> dict:
@@ -76,6 +93,8 @@ def identity(data: dict, current=None) -> dict:
     kind = data.get("entry_type", current.entry_type if current else "word")
     lemma = data.get("lemma", current.lemma if current else None)
     pos = data.get("pos", current.pos if current else None)
+    if isinstance(pos, str):
+        pos = {"INFN": "VERB", "PRON": "NPRO"}.get(pos, pos)
 
     if not isinstance(kind, str) or kind not in {"word", "expression", "abbreviation"}:
         fail("Invalid entry type")
@@ -83,9 +102,10 @@ def identity(data: dict, current=None) -> dict:
         fail("Lemma required")
 
     lemma = " ".join(lemma.split()).strip()
-    lemma = unicodedata.normalize("NFC", lemma).replace("\u0301", "").casefold()
+    lemma = russian_text.plain(lemma).casefold()
     pattern = (
-        ABBREVIATION_PATTERN if kind == "abbreviation"
+        ABBREVIATION_PATTERN
+        if kind == "abbreviation"
         else WORD_PATTERN if kind == "word" else EXPRESSION_PATTERN
     )
     if not pattern.fullmatch(lemma) or len(lemma) > 120:
@@ -109,9 +129,7 @@ def identity(data: dict, current=None) -> dict:
     ):
         fail("Only verbs and infinitives can have a valid aspect")
     if animacy is not None and (
-        not isinstance(animacy, str)
-        or animacy not in ANIMACIES
-        or pos != "NOUN"
+        not isinstance(animacy, str) or animacy not in ANIMACIES or pos != "NOUN"
     ):
         fail("Only nouns can have animacy")
 
