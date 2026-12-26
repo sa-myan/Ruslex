@@ -18,6 +18,7 @@ from .dictionary_audit import Audit
 from .openrussian import lookup_key, plain_spelling
 from .pronunciations import _check
 from .relations_book import partner_declarations
+from .reference_material import verb_gloss
 from .sense_content import describe_repeats
 from .storage import atomic_json, read_database
 
@@ -50,6 +51,26 @@ def report(audit):
         ),
         gaps,
     )
+
+
+def _book_pairs(db, missing):
+    """Independent bilingual textbook evidence, without changing a saved link."""
+    pairs = defaultdict(list)
+    for rid, names in missing.items():
+        pairs[tuple(sorted(names))].append(rid)
+    pages = defaultdict(list)
+    if pairs:
+        for pid, markdown in db.execute("SELECT id,markdown FROM pages ORDER BY id"):
+            for line in markdown.splitlines():
+                if "/" not in line:
+                    continue
+                found = verb_gloss(russian_text.ocr_stress(line).replace("\u0301", ""))
+                if not found:
+                    continue
+                forms, gloss = found
+                for rid in pairs.get(tuple(sorted(forms)), ()):
+                    pages[rid].append(dict(page_id=pid, gloss=gloss))
+    return pages
 
 
 def relationship_report(db, details, reference=None):
@@ -93,6 +114,10 @@ def relationship_report(db, details, reference=None):
                 entries=pair, names=[a, b], declared=direction
             )
         details["without_reciprocal_evidence"] = missing
+        for rid, matches in _book_pairs(db, missing).items():
+            details["aspect_evidence"][rid]["glossary"] = matches
+        for rid, row in details["aspect_evidence"].items():
+            row["sense_ids"] = graph.rows[rid][3:]
         coverage = dict(
             corroborated=len(aspects) - len(missing), uncorroborated=len(missing)
         )
@@ -239,7 +264,10 @@ def _focus(details):
     symbols = dict(neither="· no declaration ·", left_to_right="→", right_to_left="←")
     for rid, row in details.get("aspect_evidence", {}).items():
         a, b = row["names"]
-        aspects.append(f'{rid} {a} {symbols[row["declared"]]} {b}')
+        pages = sorted({match["page_id"] for match in row.get("glossary", [])})
+        scope = "/".join(str(i) if i is not None else "*" for i in row["sense_ids"])
+        extra = f" · glossary pages {pages}" if pages else ""
+        aspects.append(f'{rid} {a} {symbols[row["declared"]]} {b} · {scope}{extra}')
     branches = []
     for flag in details.get("family_findings", []):
         if flag["reason"] == "prefix_without_branch":

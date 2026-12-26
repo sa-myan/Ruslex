@@ -883,9 +883,15 @@ The terminal `focus` section shows up to 20 aspect pairs and 20 family flags,
 The private report keeps the complete findings.
 
 - Aspect arrows point from the verb declaring its partner to that partner.
-  A one-sided declaration does not qualify a new pair for automatic approval.
+  The two fields separated by a slash give the corresponding sense IDs.
+  An asterisk means the link applies to the entire entry. For pairs missing
+  reciprocal declarations, `glossary pages` lists internal page IDs with
+  an explicit bilingual verb pair. The private report includes the gloss.
+  This extra evidence never approves, rejects or merges a relationship.
 - Branch examples show the entry and prefix for each spelling. Trailing hyphens
-  and case alone do not indicate conflicting prefixes. A new automatic proposal
+  and case alone do not indicate conflicting prefixes. The ordered chains
+  пре-по- and пре- + по- compare equal. The original spellings stay intact.
+  С- and со- remain distinct. A new automatic proposal
   with a prefix but no branch, or a conflicting prefix in the same branch, goes
   to family review with the original suggestion. Editors can accept valid cases.
 - Repeated gloss groups contain active senses of one entry. `identical_content`
@@ -938,8 +944,13 @@ multiple entries includes a short window from the original page.
 
 The audit and post-import book screen can group a multiword expression
 filed under OTHER with its sole classified twin. Both spellings and the
-complete sets of active meanings must agree. Different descriptions require separate review before
-creating a new link. For an existing valid duplicate link, the target must
+complete sets of active meanings must agree. Different descriptions require
+separate review except for seven fixed readings in
+`processing/expression_identity.py`. These require exactly one matching gloss
+on each side and a specified grammatical label. The reciprocal pronouns
+друг друга and друг с другом each have their own rule. The other five are
+в свободное время, к сожалению, может быть, по телевизору and с удовольствием.
+For an existing valid duplicate link, the target must
 still cover every source meaning. Removed senses, a reviewed or annotated
 source, a name label or a conflicting group prevent new automatic grouping. The report lists new links in
 `expression_groups`. A link keeps both IDs, all senses and the original
@@ -1015,6 +1026,17 @@ association can use a single clear, undisputed occurrence when the
 grammatical role has a unique owner. Short quotes are checked against
 the full page when all uses agree.
 
+A repeated instruction such as Прочитайте текст ещё раз supports the
+adverb ещё. The audit can retire a competing automatic particle citation
+when both entries claim the same single use. A passage with multiple uses
+does not establish this reading. Number practice headed Сколько? may have
+a line break before the table. It still requires two number and word pairs.
+
+The first лучше in лучше поздно, чем никогда and лучше один раз увидеть,
+чем сто раз услышать can refer to хорошо as an expression component.
+`scanned.comparative_components` counts such cases when present. The
+component gives no independent book credit to хорошо.
+
 For сколько examples the translation must also support the destination
 sense. A linked count example can move with its ID and provenance when
 its automatic link hashes are current and the destination has exactly
@@ -1026,7 +1048,11 @@ The audit can extend a saved excerpt to an adjacent missing word when
 the text occurs verbatim once and the word has one matching analysis.
 The action `extend_excerpt` leaves the entry, surface, page and count
 unchanged. Protected examples, competing readings and separate sentences
-stay on hold. The compact report includes up to six `grammar_sample` rows.
+stay on hold. A separate fallback for a verb table can quote the exact
+printed paradigm, for example помог(-ла, -ли) Помоги(те)!. It requires a
+unique past form immediately followed by the same imperative verified
+in the stored sentence. The report lists changes under `excerpt_corrections`.
+The compact report includes up to six `grammar_sample` rows.
 
 The audit flags a `clipped_surface` when a quotation cuts a word and
 creates an apparent match, such as много from немного. New membership

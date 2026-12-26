@@ -55,6 +55,30 @@ def _matching_senses(db, src, dst, *, linked=False, review=False):
     )
 
 
+# Editorial identity decisions, keyed by the complete expression and reading.
+# They allow two English descriptions of the same fixed use. Never apply them
+# to a new sense, a different POS pair, or a partially overlapping gloss set.
+_FIXED_READINGS = {
+    "в свободное время": ("ADVB", "in one's spare time"),
+    "друг друга": ("NPRO", "each other"),
+    "друг с другом": ("NPRO", "with each other"),
+    "к сожалению": ("ADVB", "unfortunately"),
+    "может быть": ("ADVB", "maybe"),
+    "по телевизору": ("ADVB", "on television"),
+    "с удовольствием": ("ADVB", "gladly"),
+}
+
+
+def _fixed_reading(db, lemma, pos, dst):
+    decision = _FIXED_READINGS.get(lemma)
+    if not decision or decision[0] != pos:
+        return False
+    meanings = [gloss(m) for m, in db.execute(
+        "SELECT meaning FROM senses WHERE lexeme_id=? AND active=1", (dst,)
+    )]
+    return meanings == [decision[1]]
+
+
 def proposals(db, words, removed, scope=None, *, review=False):
     """Pair a generic expression with its sole classified twin, never two POS readings."""
     if not book_refs.has_table(db, "lexical_links"):
@@ -90,7 +114,9 @@ def proposals(db, words, removed, scope=None, *, review=False):
             ).fetchone()
         ):
             continue
-        if _matching_senses(db, src, dst, review=review):
+        if _matching_senses(
+            db, src, dst, review=review or _fixed_reading(db, lemma, words[dst]["pos"], dst)
+        ):
             result[src] = dst
     return result
 

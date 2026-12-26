@@ -274,8 +274,12 @@ def validate_proposal(source, proposal):
 
 
 def prefix_key(prefix):
-    """Treat a trailing hyphen as presentation, preserving spelling variants."""
-    return unicodedata.normalize("NFC", prefix.strip().casefold()).rstrip("-‐‑").strip()
+    """Compare ordered prefix chains, preserving boundaries and actual spellings."""
+    value = unicodedata.normalize("NFC", prefix.strip().casefold())
+    value = value.replace("‐", "-").replace("‑", "-").rstrip("-").strip()
+    if re.fullmatch(r"[а-яё]+(?:(?:-?\s*\+\s*|-)[а-яё]+)*", value):
+        return "+".join(re.findall("[а-яё]+", value))
+    return value
 
 
 def _check_automatic_branch(db, fid, proposal):

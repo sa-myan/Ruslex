@@ -175,9 +175,23 @@ def compatible(lemma, pos, surface):
     return conflict(lemma, pos, surface) is None
 
 
-def component_lemma(lemma, pos, surface):
+def comparative_component(lemma, pos, surface, expression, position):
+    """An expression can explain a comparative without attesting its positive."""
+    if (lemma, pos, position) != ("хорошо", "ADVB", 1) or key(surface) != "лучше":
+        return False
+    # Only the two reviewed comparisons. Elsewhere лучше can be a particle
+    # or compare adjectives. Do not broaden compatible() for page citations.
+    return key(expression).replace(",", "") in {
+        "лучше поздно чем никогда",
+        "лучше один раз увидеть чем сто раз услышать",
+    }
+
+
+def component_lemma(lemma, pos, surface, *, expression="", position=None):
     """An independent literal adverb can replace a spurious degree expansion."""
-    if compatible(lemma, pos, surface):
+    if compatible(lemma, pos, surface) or comparative_component(
+        lemma, pos, surface, expression, position
+    ):
         return lemma
     token = spelling(surface)
     if pos == "ADVB" and (
@@ -261,7 +275,7 @@ def quantity_role(lemma, before, after, *, mass=False):
     if lemma == "сколько":
         # Number practice tables, not "Сколько стоит?" price lists.
         table = re.match(
-            r"[ \t]*\?[ \t]*\|[ \t]*\d+[ \t]+[–—-][ \t]+([а-яё]+)"
+            r"[ \t]*\?[ \t]*(?:\r?\n[ \t]*)?\|[ \t]*\d+[ \t]+[–—-][ \t]+([а-яё]+)"
             r"[ \t]*\|[ \t]*\d+[ \t]+[–—-][ \t]+([а-яё]+)\b",
             after,
         )
@@ -433,8 +447,27 @@ def _linking_particle(lemma, text):
     return bool(heads)
 
 
+def repeated_instruction(text):
+    """Repeated textbook task with an unambiguous imperative and ещё раз."""
+    if not isinstance(text, str):
+        return False
+    passage = spelling(text)
+    if len(re.findall(r"(?<![\w-])ещ[её](?![\w-])", passage)) != 1:
+        return False
+    return bool(re.search(
+        r"(?<![\w-])(?:прочитайте|прослушайте|послушайте|прочитай|прослушай|послушай|повторите|повтори)"
+        r"(?:[ \t]+(?:этот|эту|это|текст|историю|рассказ|диалог|задание|диалоги)){0,2}"
+        r"[ \t]+ещ[её][ \t]+раз(?![\w-])",
+        passage,
+    ))
+
+
 def context_conflict(lemma, pos, quote, *, page=None, english=""):
     """Mixed passages cannot disqualify an independently supported reading."""
+    if pos == "PRCL" and lemma in ("ещё", "еще") and (
+        repeated_instruction(quote) or repeated_instruction(page)
+    ):
+        return True
     if pos == "NPRO" and (
         _linking_particle(lemma, quote) or _linking_particle(lemma, page)
     ):

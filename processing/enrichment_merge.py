@@ -248,7 +248,8 @@ def apply_enrichment(workspace: Path) -> dict:
                 parts = word_usage.spelling(lemma).split()
                 for position, component in enumerate(expression["components"], start=1):
                     base = word_usage.component_lemma(
-                        component["lemma"], component["pos"], component["surface"]
+                        component["lemma"], component["pos"], component["surface"],
+                        expression=lemma, position=position,
                     )
                     if base is None or (base != component["lemma"] and (
                         position > len(parts) or parts[position - 1] != word_usage.spelling(component["surface"])

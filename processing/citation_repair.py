@@ -171,6 +171,39 @@ def quoted_inflection(page, context, lemma, pos, parse):
         return form
 
 
+def paradigm_excerpt(page, surface, context, lemma, parse):
+    """Keep an attested past-tense key when the example quotes its imperative.
+
+    Require a single past paradigm directly followed by that same imperative.
+    Never use an arbitrary neighbouring occurrence or reconstruct OCR text.
+    """
+    span = _span(page, surface)
+    if not span:
+        return
+    start, raw = span
+    end = start + len(raw)
+    match = re.match(
+        r"\([ \t]*-ла,[ \t]*-ли\)[ \t|]*(?:\r?\n[ \t|]*)?"
+        r"([а-яё\u0300\u0301]+)\(те\)!",
+        book_refs.citation_text(page)[end:end + 90],
+        re.I,
+    )
+    if not match:
+        return
+    other = usage.spelling(match[1])
+    if not other or other != quoted_inflection(page, context, lemma, "VERB", parse):
+        return
+    if not any(t.POS == "VERB" and t.tense == "past" and t.gender == "masc"
+               for t in usage._known_tags(usage.spelling(raw))):
+        return
+    if not any(t.POS == "VERB" and t.mood == "impr" for t in usage._known_tags(other)):
+        return
+    try:
+        return book_refs.exact_proof(page, surface, page[start:end + match.end()])
+    except ValueError:
+        return
+
+
 def extend_excerpt(page, surface, context):
     """Extend a verbatim fragment to the adjacent token in the same sentence.
 

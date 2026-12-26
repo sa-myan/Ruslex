@@ -58,9 +58,16 @@ navigation link. Preserve existing review history in every case.
   catalogue count. No structural issues were flagged. It listed 724 families
   and omitted 1,027 singletons. Of 331 aspect pairs, 325 had reciprocal
   OpenRussian evidence.
+- [x] Compare the second VPS snapshot `20261226T125748900607Z.json`
+  at `376bcee` with `20261226T125033909474Z.json`. Integrity passed.
+  All tracked fingerprints matched. The same 90 entries remained unlinked
+  with no changes to their recorded details.
+- [x] Classify the 50 repeated gloss groups. All differed in wording.
+  Retain them for editorial review. No identical teaching records were
+  detected in those groups. No repeated pattern or example groups appeared.
 - [ ] Reconcile entry IDs, senses, forms, examples, patterns, expression
   components and references against the source pages. Triage the initial
-  50 repeated gloss groups, 34 held findings, six uncorroborated aspect pairs
+  34 held findings, six aspect records without reciprocal evidence
   and seven family flags using the [comparison report](BOOK_PROCESSING.md#compare-two-baselines).
   Findings may overlap. Record accepted exceptions and reasons.
 - [ ] Review the queue backlog separately from existing links. The baseline
@@ -79,6 +86,20 @@ navigation link. Preserve existing review history in every case.
 - [ ] Compare before and after IDs, citations and provenance. Validate integrity,
   keep notes and completed reviews, and repeat the audit to demonstrate that
   no automatic repairs remain. Assign each held issue a disposition.
+
+### M1 decisions awaiting server verification
+
+- Keep the six aspect rows across five verb pairs. Rows 521 and 522 both
+  connect захоранивать and захоронить. Check their sense IDs before treating
+  them as duplicates. Compare textbook glossary evidence separately from
+  reciprocal declarations. No structural conflict was reported.
+- Compare the two notations for пре-по- as a single prefix chain. Leave the
+  four missing branches and the с-/со- and о-/о- + по- differences for review.
+- Run the [offline dictionary audit](BOOK_PROCESSING.md#check-the-whole-dictionary-after-an-upgrade)
+  and compare the result with `20261226T125748900607Z.json`. Inspect any
+  newly unlinked IDs, especially entries affected by reassigned grammatical
+  readings. Keep the two missing conjunction glosses (только, ли) open
+  until supported. A clean structural result alone does not close M1.
 
 ## M2 · Book membership and set operations
 

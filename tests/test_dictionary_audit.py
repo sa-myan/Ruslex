@@ -260,6 +260,7 @@ class DictionaryAuditTests(unittest.TestCase):
             families.install(db)
             db.executescript("""
                 UPDATE lexemes SET notes='private' WHERE id=1;
+                INSERT INTO pages VALUES(31,1,31,31,'дава́ть / дать (*что?*) *to give*','fixture');
                 INSERT INTO word_families(family_key,label) VALUES('a','A');
                 INSERT INTO family_members(family_id,lexeme_id,branch,prefix) VALUES
                     (1,1,'дать','за-'),(1,2,'дать','по-'),(1,3,'','на-');
@@ -274,6 +275,7 @@ class DictionaryAuditTests(unittest.TestCase):
         self.assertIn("relationships", result["comparison"]["changed"])
         self.assertEqual(len(result["focus"]["branches"]), 2)
         self.assertIn("дать → давать", result["focus"]["aspects"][0])
+        self.assertIn("glossary pages [31]", result["focus"]["aspects"][0])
         self.assertEqual(result["repeated_glosses"], dict(partial_repeat=1,usage_differs=1,identical_content=1))
         report = json.loads(Path(result["report"]).read_text())
         self.assertEqual(next(x for x in report["sense_comparison"] if x["entry_id"]==8)["identical_sets"], [[20,50]])
@@ -1452,6 +1454,78 @@ class DictionaryAuditTests(unittest.TestCase):
         self.assertEqual(preview["repairs"], result["repairs"])
         self.assertNotIn(32, result["newly_unlinked_ids"])
         self.assertEqual(self.run_audit(True)["repairs"], {})
+
+    def test_paradigm_quote_requires_same_verb_and_respects_review(self):
+        quote = "пожáлуйста, помогí мне решíть задáчу."
+        table = "помог(-ла, -ли) Помоги(те)!"
+        with write_database(self.live) as db:
+            db.execute("INSERT INTO lexemes(id,lemma,pos,human_status) VALUES(31,'помочь','VERB','kept')")
+            for pid, text in [(31, table), (32, table), (33, "помог(-ла, -ли) Скажи(те)!")]:
+                db.execute("INSERT INTO pages VALUES(?,1,?,?,?,'fixture')", (pid, pid, pid, text + " Пáпа, " + quote))
+                db.execute("INSERT INTO lexeme_pages VALUES(31,?,'помог',?,1)", (pid, quote))
+            db.execute("INSERT INTO _rx_evidence VALUES(31,32,'помог','abc','human_keep','','human')")
+        self.run_audit(True)
+        with read_database(self.live) as db:
+            self.assertEqual(
+                dict(db.execute("SELECT page_id,context FROM lexeme_pages WHERE lexeme_id=31 AND surface='помог'")),
+                {31: table, 32: quote, 33: quote},
+            )
+        self.assertEqual(self.run_audit(True)["repairs"], {})
+
+    def test_single_repetition_instruction_preserves_other_readings(self):
+        with write_database(self.live) as db:
+            db.execute("INSERT INTO lexemes(id,lemma,pos) VALUES(31,'ещё','PRCL'),(32,'ещё','ADVB')")
+            for pid, text in enumerate([
+                "Прочитайте эту историю ещё раз и ответьте на вопросы.",
+                "Я ещё не видел его.",
+                "Прочитайте ещё раз. Ещё один вопрос.",
+                "Послушайте ещё раз текст.",
+            ], 31):
+                db.execute("INSERT INTO pages VALUES(?,1,?,?,?,'fixture')", (pid, pid, pid, text))
+                for wid in (31, 32):
+                    db.execute("INSERT INTO lexeme_pages VALUES(?,?,'ещё',?,1)", (wid, pid, text))
+            db.execute("INSERT INTO _rx_evidence VALUES(31,34,'ещё','abc','human_keep','','human')")
+        self.run_audit(True)
+        with read_database(self.live) as db:
+            claims = {tuple(r) for r in db.execute("SELECT lexeme_id,page_id FROM lexeme_pages WHERE lexeme_id>=31")}
+        self.assertEqual(claims, {(wid, pid) for wid in (31, 32) for pid in range(31, 35)} - {(31, 31)})
+        self.assertEqual(self.run_audit(True)["repairs"], {})
+
+    def test_comparative_component_cannot_establish_book_membership(self):
+        phrase = "лучше поздно, чем никогда"
+        self.assertFalse(word_usage.compatible("хорошо", "ADVB", "лучше"))
+        self.assertEqual(word_usage.component_lemma(
+            "хорошо", "ADVB", "лучше", expression=phrase, position=1
+        ), "хорошо")
+        self.assertIsNone(word_usage.component_lemma(
+            "хорошо", "ADVB", "лучше", expression=phrase, position=2
+        ))
+        self.assertEqual(word_usage.quantity_reading(
+            "сколько", "Сколько?\n| 100 – сто | 800 – восемьсот |"
+        ), "NUMR")
+
+    def test_fixed_expression_with_distinct_descriptions_is_reversible(self):
+        from processing import expression_identity
+
+        with write_database(self.live) as db:
+            db.executescript("""
+                INSERT INTO lexemes(id,lemma,pos,entry_type) VALUES
+                    (31,'друг друга','OTHER','expression'), (32,'друг друга','NPRO','expression');
+                INSERT INTO senses(id,lexeme_id,meaning,description) VALUES
+                    (41,31,'each other','reciprocal'), (42,32,'each other','mutual action');
+            """)
+            db.execute("SAVEPOINT extra")
+            db.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(32,'another sense')")
+            self.assertNotIn(31, expression_identity.proposals(db, lexical.entries(db), set()))
+            db.execute("ROLLBACK TO extra")
+            db.execute("RELEASE extra")
+        self.run_audit(True)
+        with read_database(self.live) as db:
+            self.assertEqual(lexical.active(db)[31], (32, "duplicate"))
+            self.assertEqual(
+                dict(db.execute("SELECT id,description FROM senses WHERE id IN (41,42)")),
+                {41: "reciprocal", 42: "mutual action"},
+            )
 
     def test_rekey_uses_actual_inflection_in_excerpt_only(self):
         with write_database(self.live) as db:

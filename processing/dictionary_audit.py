@@ -146,6 +146,11 @@ class Audit:
             word, expr = self.words[wid], self.words[eid]
             if not surface or usage.compatible(word["lemma"], word["pos"], surface):
                 continue
+            if expr["entry_type"] == "expression" and usage.comparative_component(
+                word["lemma"], word["pos"], surface, expr["lemma"], position
+            ):
+                self.scanned["comparative_components"] += 1
+                continue
             token = usage.spelling(surface)
             parts = usage.spelling(expr["lemma"]).split()
             targets = self.groups.get(token, [])
@@ -531,6 +536,10 @@ class Audit:
                                 )
                                 on_page[wid].add(tuple(book_refs.surface_tokens(form)))
                                 continue
+                        if not corrected and pos == "VERB" and key not in competing:
+                            corrected = citation_repair.paradigm_excerpt(
+                                page, surface, context, lemma, parse
+                            )
                     if corrected:
                         self.actions.append(
                             dict(
@@ -558,6 +567,7 @@ class Audit:
                     continue
                 if usage.context_conflict(lemma, pos, page if count == 1 else context):
                     expected = {
+                        "PRCL": "ADVB" if lemma in ("ещё", "еще") else None,
                         "PRED": "PRCL" if lemma == "нет" else "ADVB",
                         "NUMR": "ADVB",
                         "ADVB": "PRCL" if lemma == "хорошо" else "NUMR",
@@ -766,6 +776,11 @@ class Audit:
                 f"{a['lemma']} · page {a['page_id']} · {a['surface']} → {a['actual']}"
                 for a in self.actions
                 if a["action"] == "correct_surface"
+            ],
+            excerpt_corrections=[
+                f"{a['lemma']} · page {a['page_id']} · {a['surface']}"
+                for a in self.actions
+                if a["action"] == "extend_excerpt"
             ],
             expression_groups=[
                 f"{a['lemma']} · {a['source']} → {a['target']}"

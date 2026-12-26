@@ -325,6 +325,9 @@ class FamilyTests(unittest.TestCase):
             self.assertIn("different prefixes", rows[1]["reason"])
             self.assertEqual(db.execute("SELECT count(*) FROM family_members").fetchone()[0], 2)
             self.assertEqual(core.prefix_key("за-"), core.prefix_key("За"))
+            self.assertEqual(core.prefix_key("пре-по-"), core.prefix_key("пре- + по-"))
+            self.assertNotEqual(core.prefix_key("с-"), core.prefix_key("со-"))
+            self.assertNotEqual(core.prefix_key("о- + по-"), core.prefix_key("о-"))
             first = rows[0]
             core.apply_proposal(db, json.loads(first["source_snapshot"]), json.loads(first["payload"]),
                                 first["model"], reviewed=True)

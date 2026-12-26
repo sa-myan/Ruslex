@@ -95,7 +95,11 @@ def validate_additions(db, changes):
             )
 
     for c in additions("expression_components"):
-        check(c["word_id"], c["surface"])
+        lemma, pos = words[c["word_id"]]
+        if not word_usage.comparative_component(
+            lemma, pos, c["surface"], words[c["expression_id"]][0], c["position"]
+        ):
+            check(c["word_id"], c["surface"])
     pages = {}
     claims = []
     for table in ("lexeme_pages", "lexeme_book_checks"):
