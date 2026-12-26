@@ -811,8 +811,12 @@ two workers. Use `--workers 1` to reduce peak memory.
    Grouping retains both entry IDs. Each write stage commits separately.
    An error rolls back that stage. Restart with the same command.
 5. The final scan checks database integrity, foreign keys and remaining
-   automatic repairs. New evidence can trigger up to two further review
-   rounds. The short result reports `held` separately from `not_from_book`.
+   automatic repairs. A lost last citation triggers a targeted search before the
+   next dictionary scan. The recovery list survives interruption in
+   `dictionary-recovery/pending.json` under the selected workspace.
+   Recovery checks only those entries that are still unlinked and unchanged
+   in identity. It excludes discarded pages and pages claimed by another
+   reading. The workflow allows up to six iterations including recovery. The short result reports `held` separately from `not_from_book`.
    A shared translation can be legitimate. A word without a verified page
    remains unlinked even when the textbook contains its aspect partner.
 

@@ -1016,7 +1016,14 @@ def _compact(result, audit):
 
 
 def run(
-    live, backups, *, confirmed=False, details=False, compact=False, converge=False
+    live,
+    backups,
+    *,
+    confirmed=False,
+    details=False,
+    compact=False,
+    converge=False,
+    on_verified=None,
 ):
     russian_text.analyzer()
     with write_database(live) if confirmed else read_database(live) as db:
@@ -1045,6 +1052,8 @@ def run(
         if after.actions:
             raise RuntimeError("Repairs did not converge. Rolled back.")
         _check(db)
+        if on_verified:
+            on_verified(audit, after)
         result = dict(
             result,
             live_mutation="backup_guarded_repair",

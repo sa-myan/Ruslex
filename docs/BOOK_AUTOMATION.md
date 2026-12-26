@@ -170,6 +170,12 @@ The optional `--workers 3` affects only its AI analysis stages.
    uses its own shared checkpoints and can include older books. It does
    not repeat OCR or reopen completed import stages. The detailed report
    is stored under `processing/audits/dictionary-review/latest.json`.
+9. If cleanup removes the last citation for an entry, the same command
+   searches for independent evidence before finishing. It skips the removed
+   pages and those already supporting another reading of the same lemma.
+   Only newly unlinked entries enter this pass. The search uses the same
+   workspace and model, then the dictionary is checked again. Inconclusive
+   entries remain visible in **Not from a book**.
 
 New and unfinished book workspaces use versioned finish requirements.
 A book with no new word entries completes paronyms with zero AI calls.

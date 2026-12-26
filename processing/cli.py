@@ -161,6 +161,7 @@ def main(argv=None):
     resolve_dictionary.add_argument("step",choices=["prepare","run","apply"])
     resolve_dictionary.add_argument("--model")
     resolve_dictionary.add_argument("--reuse")
+    resolve_dictionary.add_argument("--recovery-workspace")
     resolve_dictionary.add_argument("--workers",type=int,choices=range(1,MAX_WORKERS+1),default=2)
     resolve_dictionary.add_argument("--confirm",action="store_true")
     adverbs = commands.add_parser("adverb-repair", help="Audit comparative components and quantity senses offline")
@@ -816,13 +817,23 @@ def main(argv=None):
                 parser.error("Only prepare and apply require --confirm")
             if args.model:
                 context_meanings._model(args.model)
+            root = workspace_dir(args.recovery_workspace) if args.recovery_workspace else work
             if args.step == "prepare":
                 gaps = workspace_dir(args.reuse) if args.reuse else None
-                result = dictionary_finish.prepare(LIVE_DB,BACKUP_ROOT,gaps)
-            elif args.step == "run":
-                result = dictionary_review.run(LIVE_DB,work,args.model,args.workers)
+                result = dictionary_finish.prepare(LIVE_DB,BACKUP_ROOT,gaps,recovery_root=root)
             else:
-                result = dictionary_finish.finish(LIVE_DB,BACKUP_ROOT,work,args.model)
+                # Recover first, then rebuild grammatical questions against the
+                # new membership snapshot on the next iteration.
+                result = dictionary_finish.recover(
+                    LIVE_DB, BACKUP_ROOT, root, apply=args.step=="apply",
+                    model=args.model, workers=args.workers,
+                )
+                if result is not None:
+                    result["follow_up"] = True
+                elif args.step == "run":
+                    result = dictionary_review.run(LIVE_DB,work,args.model,args.workers)
+                else:
+                    result = dictionary_finish.finish(LIVE_DB,BACKUP_ROOT,work,args.model,recovery_root=root)
         elif args.command == "dictionary-audit":
             from .dictionary_audit import run as dictionary_audit
             result = dictionary_audit(LIVE_DB, BACKUP_ROOT, confirmed=args.confirm, details=args.details, compact=args.compact)

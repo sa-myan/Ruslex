@@ -1,5 +1,6 @@
 """Convergent, backup-guarded server-side dictionary maintenance."""
 
+import json
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
@@ -15,14 +16,74 @@ from . import (
     context_meanings,
     dictionary_audit,
     dictionary_review,
+    gap_review,
     identity_audit,
     quality,
 )
 from .pronunciations import _backup, _check
+from .provider import opencode
 from .storage import atomic_json, write_database
 
 
-def prepare(live, backups, gaps=None):
+def _remember_losses(root, before, after):
+    """Persist the scope before commit. A rollback leaves no eligible IDs."""
+    lost = after.unlinked - before.unlinked
+    if not lost:
+        return
+    directory = root / "dictionary-recovery"
+    with quality.lock(directory):
+        path = directory / "pending.json"
+        pending = json.loads(path.read_text()) if path.exists() else {}
+        for wid, pid, _ in before.links:
+            if wid in lost:
+                word = after.words[wid]
+                identity = [word["lemma"], word["pos"], word["entry_type"]]
+                key = str(wid)
+                if pending.get(key, {}).get("identity") != identity:
+                    pending[key] = dict(identity=identity, pages=[])
+                if pid not in pending[key]["pages"]:
+                    pending[key]["pages"].append(pid)
+        if pending:
+            atomic_json(path, pending)
+
+
+def recover(live, backups, root, *, apply, model=None, workers=1, provider=opencode):
+    """Resume a narrow first-link search independently of the import receipt."""
+    path = root / "dictionary-recovery" / "pending.json"
+    if not path.exists():
+        return None
+    with quality.lock(path.parent):
+        if not path.exists():
+            return None
+        pending = json.loads(path.read_text())
+        ids = sorted(int(i) for i in pending)
+        if not ids:
+            raise ValueError("Empty dictionary recovery scope")
+        report = gap_review.execute(
+            live,
+            root,
+            backups,
+            action="apply" if apply else "run",
+            imported=False,
+            selected={f"entry-{i}" for i in ids},
+            model=None if apply else model,
+            workers=1 if apply else workers,
+            max_items=None,
+            details=False,
+            confirmed=apply,
+            provider=provider,
+            recovery=pending,
+            require_complete=bool(model),
+        )
+        if apply:
+            atomic_json(
+                path.parent / "latest.json", dict(ids=sorted(ids), result=report)
+            )
+            path.unlink()
+        return dict(recovery_ids=sorted(ids), **report)
+
+
+def prepare(live, backups, gaps=None, *, recovery_root=None):
     """Reuse current membership decisions before considering new AI work."""
     result = {}
     if gaps:
@@ -41,7 +102,17 @@ def prepare(live, backups, gaps=None):
             )
             if k in existing
         }
-    report = dictionary_audit.run(live, backups, confirmed=True, converge=True)
+    report = dictionary_audit.run(
+        live,
+        backups,
+        confirmed=True,
+        converge=True,
+        on_verified=(
+            (lambda a, b: _remember_losses(recovery_root, a, b))
+            if recovery_root
+            else None
+        ),
+    )
     result["offline"] = {
         k: report[k]
         for k in (
@@ -235,7 +306,7 @@ def _report(audit):
     )
 
 
-def finish(live, backups, work, model=None):
+def finish(live, backups, work, model=None, *, recovery_root=None):
     """Offline promotion only. Never load executable actions from a checkpoint."""
     if model:
         context_meanings._model(model)
@@ -248,6 +319,7 @@ def finish(live, backups, work, model=None):
                 raise RuntimeError(
                     "The offline plan changed. Resume dictionary-finish."
                 )
+            original = audit
             before = audit.unlinked
             actions, definitions, checks = (
                 _choices(audit, work, model) if model else ([], {}, [])
@@ -276,8 +348,12 @@ def finish(live, backups, work, model=None):
                 if model and changes
                 else 0
             )
+            if recovery_root and changes:
+                _remember_losses(recovery_root, original, audit)
             report.update(
-                follow_up=bool(remaining),
+                follow_up=bool(
+                    remaining or (recovery_root and audit.unlinked - before)
+                ),
                 backup=backup,
                 applied=dict(Counter(a["action"] for a in changes)),
                 newly_unlinked=sorted(audit.unlinked - before),

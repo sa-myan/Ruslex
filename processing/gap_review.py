@@ -231,7 +231,7 @@ def _editor_card(db, wid, passages, reason):
         return (wid, pid, surface, snapshot, json.dumps(quotes, ensure_ascii=False), message)
 
 
-def _plan(db, root, work, selected, scope, details):
+def _plan(db, root, work, selected, scope, details, *, recovery=None):
     if not book_refs.has_table(db, book_refs.ATTESTATIONS):
         raise ValueError("Deploy core version 10 first")
     _, gaps = search.exclusion_snapshot(db)
@@ -240,6 +240,19 @@ def _plan(db, root, work, selected, scope, details):
         if any(not re.fullmatch(r"entry-[1-9][0-9]*", k) for k in selected):
             raise ValueError("Expected --case entry-ID")
         ids &= {int(k[6:]) for k in selected}
+    skip_pages = set()
+    if recovery is not None:
+        # Read identities and existing owners in the same snapshot as the plan.
+        # A rollback, edit or manual relink makes a queued item ineligible.
+        ids = {i for i in ids if str(i) in recovery and recovery[str(i)]["identity"] ==
+               [gaps[i][k] for k in ("lemma", "pos", "entry_type")]}
+        for i in ids:
+            skip_pages.update((i, pid) for pid in recovery[str(i)]["pages"])
+            skip_pages.update((i, pid) for pid, in db.execute("""
+                SELECT o.page_id FROM lexeme_book_occurrences o
+                JOIN lexemes l ON l.id=o.lexeme_id WHERE l.lemma=?
+                UNION SELECT page_id FROM _rx_book_attestations WHERE lexeme_id=?
+                """, (gaps[i]["lemma"], i)))
     grouped = lexical.active(db)
     recorded = {
         r[0] for r in db.execute("SELECT DISTINCT lexeme_id FROM lexeme_book_refs")
@@ -254,7 +267,7 @@ def _plan(db, root, work, selected, scope, details):
     direct = {}
     if eligible:
         direct = book_attribution._scan(
-            db, paradigms.analyzer(), None, set(), eligible
+            db, paradigms.analyzer(), None, set(), eligible, skip_pages=skip_pages
         )[0]
     closed = book_attribution.closed_forms(db)
     uncertain = {
@@ -311,12 +324,15 @@ def _plan(db, root, work, selected, scope, details):
         if c["lemma"] == "деньга":
             contextual = [p for p in contextual if p["surface"] not in lexical.MONEY]
         available = [
-            p for p in contextual if (wid, p["page_id"], p["surface"]) not in closed
+            p for p in contextual
+            if (wid, p["page_id"]) not in skip_pages
+            and (wid, p["page_id"], p["surface"]) not in closed
         ]
         if not available:
             held[key] = "already_decided_or_no_context" if hits else "no_hit"
             unresolved = [
-                p for p in contextual if (wid, p["page_id"], p["surface"]) in uncertain
+                p for p in contextual if (wid, p["page_id"]) not in skip_pages
+                and (wid, p["page_id"], p["surface"]) in uncertain
             ]
             if unresolved:
                 card = _editor_card(db, wid, unresolved, "Earlier membership check was uncertain.")
@@ -431,6 +447,8 @@ def execute(
     details,
     confirmed,
     provider,
+    recovery=None,
+    require_complete=False,
 ):
     if action not in {"plan", "status", "run", "apply"} or confirmed != (
         action == "apply"
@@ -454,7 +472,7 @@ def execute(
         with (write_database if confirmed else read_database)(live) as db:
             version = db.execute("PRAGMA data_version").fetchone()[0]
             report, pending, proofs, labels, cards, background = _plan(
-                db, root, work, selected, scope, details
+                db, root, work, selected, scope, details, recovery=recovery
             )
             if action == "run":
                 count = (
@@ -473,6 +491,8 @@ def execute(
                 )
             if not confirmed:
                 return report
+            if pending and require_complete:
+                raise ValueError("First-link evidence changed. Resume the same finish command.")
             if imported and pending:
                 raise ValueError("Finish the imported gap review first")
             if proofs or labels or cards:

@@ -1526,3 +1526,57 @@ class DictionaryAuditTests(unittest.TestCase):
 
         result = review.run(self.live, self.work, self.model, 1, resume)
         self.assertEqual((result["reused"], result["new_checks"]), (1, 2))
+
+    def test_finish_recovers_only_newly_lost_reading_from_independent_page(self):
+        from processing import dictionary_finish as finish, dictionary_review as review
+        import json
+
+        self.prepare_finish()
+        with write_database(self.live) as db:
+            db.executescript("""
+                INSERT INTO pages VALUES(73,1,73,73,'Здесь ли он живёт?','fixture'),
+                  (74,1,74,74,'Он спросил, есть ли билет.','fixture');
+                INSERT INTO lexeme_pages SELECT 72,74,'ли',markdown,1 FROM pages WHERE id=74;
+            """)
+        book = self.root / "future"
+        review.run(self.live, self.work, self.model, 1, self.review_provider)
+        result = finish.finish(
+            self.live, self.backups, self.work, self.model, recovery_root=book
+        )
+        self.assertIn(71, result["newly_unlinked"])
+        self.assertTrue(result["follow_up"])
+
+        def recover(apply, provider):
+            return finish.recover(
+                self.live,
+                self.backups,
+                book,
+                apply=apply,
+                model=self.model,
+                provider=provider,
+            )
+
+        def replacement(prompt, *args):
+            case = json.loads(prompt.split("INPUT:\n")[-1])
+            self.assertEqual(case["id"], 71)
+            self.assertEqual([p["page_id"] for p in case["passages"]], [73])
+            return dict(
+                case=case["case"],
+                decision="ordinary",
+                confidence="high",
+                passage=0,
+                quote=case["passages"][0]["raw"],
+                meaning="question particle",
+                reason="Question particle in a direct question.",
+                exclusive=False,
+            )
+
+        self.assertEqual(recover(False, replacement)["new_checks"], 1)
+        self.assertEqual(recover(False, self.fail)["new_checks"], 0)
+        self.assertEqual(recover(True, self.fail)["applied_pairs"], 1)
+        self.assertIsNone(recover(True, self.fail))
+        with read_database(self.live) as db:
+            self.assertEqual(
+                {p for w, p, s in dictionary_audit._links(db) if w == 71}, {73}
+            )
+        self.assertTrue((book / "dictionary-recovery" / "latest.json").exists())

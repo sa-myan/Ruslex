@@ -87,20 +87,21 @@ finish_dictionary() {
   finish_model=$1
   finish_workers=$2
   finish_reuse=$3
+  finish_scope=${4:-$finish_reuse}
   set --
   if [ -n "$finish_model" ]; then
     ensure_state
     set -- --model "$finish_model"
   fi
-  if [ -n "$finish_reuse" ]; then
-    if [ -n "$finish_model" ]; then
-      compose run --rm --no-deps worker python -m processing.cli identity-audit run "$finish_reuse" --scope gaps "$@" --workers "$finish_workers"
-    fi
-    compose run --rm --no-deps promoter python -m processing.cli dictionary-resolve prepare --confirm "$@" --reuse "$finish_reuse"
-  else
-    compose run --rm --no-deps promoter python -m processing.cli dictionary-resolve prepare --confirm "$@"
+  if [ -n "$finish_reuse" ] && [ -n "$finish_model" ]; then
+    compose run --rm --no-deps worker python -m processing.cli identity-audit run "$finish_reuse" --scope gaps "$@" --workers "$finish_workers"
   fi
-  for round in 1 2 3; do
+  if [ -n "$finish_scope" ]; then
+    set -- "$@" --recovery-workspace "$finish_scope"
+  fi
+  compose run --rm --no-deps promoter python -m processing.cli dictionary-resolve prepare --confirm "$@" ${finish_reuse:+--reuse "$finish_reuse"}
+  # Allow one narrow first-link pass between full scans.
+  for round in 1 2 3 4 5 6; do
     if [ -n "$finish_model" ]; then
       compose run --rm --no-deps worker python -m processing.cli dictionary-resolve run "$@" --workers "$finish_workers"
     fi
@@ -111,7 +112,7 @@ finish_dictionary() {
       *) return 0 ;;
     esac
   done
-  echo 'More evidence became eligible after three rounds. Saved decisions are retained.' >&2
+  echo 'More evidence became eligible after six rounds. Saved decisions are retained.' >&2
   return 1
 }
 
@@ -431,7 +432,7 @@ case "$command" in
       compose run --rm --no-deps worker python -m processing.cli identity-audit run "$name" --scope imported-gaps --model "$reference_model" "$@"
       compose run --rm --no-deps promoter python -m processing.cli identity-audit apply "$name" --scope imported-gaps --confirm
     fi
-    finish_dictionary "$reference_model" "${2:-2}" ""
+    finish_dictionary "$reference_model" "${2:-2}" "" "$name"
     echo 'Book finish succeeded. Full audit saved in /work/audits/dictionary-review/latest.json.'
     ;;
   book-aftercare)
