@@ -222,11 +222,28 @@ def _possessive_group(raw):
         morph = analyzer()
     except ImportError:
         return False
+    # An appositive place may follow the noun (наша_столица_Москва).
+    # Require the entire construction, including nominative agreement.
+    place = (
+        len(parts) >= 3
+        and parts[-1].istitle()
+        and any(
+            p.is_known
+            and "Geox" in p.tag
+            and p.tag.case == "nomn"
+            and p.tag.number == "sing"
+            and p.tag.POS == "NOUN"
+            for p in morph.parse(parts[-1])
+        )
+    )
+    if place:
+        parts = parts[:-1]
     heads = [
         p.tag
         for p in morph.parse(parts[0])
         if p.is_known
         and p.tag.POS == "ADJF"
+        and (not place or (p.tag.case == "nomn" and p.tag.number == "sing"))
         and p.normal_form in {"мой", "твой", "наш", "ваш", "свой", "чей"}
     ]
     for i, part in enumerate(parts[1:], 1):
@@ -266,11 +283,24 @@ def pronunciation_groups(text):
     return _STRESS_GROUP.sub(_read_group, text)
 
 
+def textbook_groups(text):
+    text = pronunciation_groups(text)
+    # Pre-reform съ with an instrumental pronoun. Keep character offsets
+    # and leave internal hard signs, identifiers and acronyms intact.
+    if "ъ" in text:
+        text = re.sub(
+            r"(?<![\w‑-])([Сс])ъ(?=[ \t]+(?:тобой|тобою|нами|вами|ним|ней|нею|ними|собой|собою)(?![\w‑-]))",
+            r"\1 ",
+            text,
+        )
+    return text
+
+
 def citation_text(text):
     # Footnotes must be separated before OCR repair, otherwise the mixed
     # token словáрь¹ cannot be recognized. Ignore unstressed identifiers.
     text = _MARKUP.sub(lambda m: " " * len(m[0]), text)
-    return ocr_stress(pronunciation_groups(text))
+    return ocr_stress(textbook_groups(text))
 
 
 def mixed_tokens(text):

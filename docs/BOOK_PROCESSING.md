@@ -810,14 +810,34 @@ labels are entry IDs and page numbers are database page IDs. Shared
 translations alone never trigger a merge. A single spelling claimed by
 multiple entries includes a short window from the original page.
 
+The audit and post-import book screen can group a multiword expression
+filed under OTHER with its sole classified twin. Both spellings and the
+complete sets of active meanings must agree. Conflicting descriptions,
+removed senses, a reviewed or annotated source, a name label or a conflicting
+group block automatic grouping. The report lists new links in
+`expression_groups`. A link keeps both IDs, all senses and the original
+page ownership. It can be undone through the existing lexical grouping
+workflow. The audit rechecks the senses before treating a pair as a single
+destination for another citation. A matching translation on two ordinary
+words such as ещё never qualifies.
+
+Enrichment processes classified expressions before generic proposals for
+the same spelling. It reuses an unambiguous classified entry only when it
+covers every incoming gloss. Older staged batches can be read unchanged.
+
 Unstressed pronunciation groups like мой_друг and моя_комната are read
 as separate words when the local dictionary confirms agreement. The
 reader used for matching preserves original offsets. It leaves unrelated
-identifiers like ток_макс intact. Stored OCR and prior checks stay unchanged.
+identifiers like ток_макс intact. It also recognizes an agreeing group
+followed by a place name (Вот_наша_столица_Москва) and historical съ before
+an instrumental pronoun (съ тобой). Stored OCR and prior checks stay unchanged.
 
 The audit recognizes direct participles and two-word verbal expressions
 with an inverted noun or себя, such as идёт речь and себя чувствовала.
-Pronoun and aspect substitutions still count as different expressions.
+For принимать решение and принимать меры it recognizes finite passive
+forms when the subject and verb agree, as in принимаются решения. Other
+reflexive verbs cannot be substituted by dropping -ся. Pronoun and aspect
+substitutions still count as different expressions.
 When a single passage supports a unique existing destination, the audit
 can retire the old reference and record an exact witness on that entry.
 It skips protected sources and disputed destinations. The report includes
@@ -826,7 +846,9 @@ The `new_witnesses` count includes each new verified quotation.
 A repeated expression needs one unambiguous verbatim passage. If a
 different verb or pronoun points to an absent entry, the audit can retire
 that citation only with independent literal evidence for the original
-expression on another page of the same book. `expression_changes` reports
+expression on another page of the same book. This includes earlier repairs
+that still have published membership and a unique, literal occurrence.
+`expression_changes` reports
 the retained page or the destination entry. No new expression is invented.
 
 When an expression loses its last citation to a different expression,

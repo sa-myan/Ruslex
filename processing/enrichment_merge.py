@@ -6,7 +6,8 @@ Newly discovered relationships are reported as suggestions for manual review.
 
 from __future__ import annotations
 
-from lexicon_core import repair
+from lexicon_core import lexical, repair
+from . import expression_identity
 
 import json
 from pathlib import Path
@@ -195,7 +196,11 @@ def apply_enrichment(workspace: Path) -> dict:
                     relation = dict(relation, source_sense_index=indices[index])
                 suggestions.append({"lexeme_id": entry_id, **relation})
         from lexicon_core.book_refs import contains_surface, surface_tokens
-        for (lemma, pos), expression in sorted(expressions.items()):
+        aliases = expression_identity.aliases(db, lexical.entries(db))
+        # Insert classified expressions first so generic proposals in the same
+        # batch can reuse them even when OTHER sorts before VERB.
+        for lemma, pos in sorted(expressions, key=lambda k: (k[0], k[1] == "OTHER", k[1])):
+            expression = expressions[lemma, pos]
             attestations = [
                 a for a in expression["attestations"]
                 if word_usage.compatible(lemma, pos, a["surface"])
@@ -207,21 +212,15 @@ def apply_enrichment(workspace: Path) -> dict:
             if not attestations:
                 continue
             row = db.execute(
-                "SELECT id,entry_type FROM lexemes WHERE lemma=? AND pos=?",
+                "SELECT id,entry_type,human_status FROM lexemes WHERE lemma=? AND pos=?",
                 (lemma, pos),
             ).fetchone()
-            if not row and repair.suppressed(db, lemma, pos):
+            if (row and row["human_status"] == "hidden") or repair.suppressed(db, lemma, pos):
                 continue
-            if not row and pos == "OTHER":
-                # Reuse an unambiguous, already classified expression with a matching gloss.
-                meanings = {s["meaning"].strip().casefold() for s in expression["senses"]}
-                compatible = {r["id"]: r for r in db.execute(
-                    """SELECT l.id,l.entry_type,s.meaning FROM lexemes l JOIN senses s
-                       ON s.lexeme_id=l.id WHERE l.lemma=? AND l.entry_type='expression'
-                       AND l.human_status!='hidden' AND s.active=1""", (lemma,)
-                ) if r["meaning"].strip().casefold() in meanings}
-                if len(compatible) == 1:
-                    row = next(iter(compatible.values()))
+            if pos == "OTHER":
+                row = expression_identity.classified_owner(
+                    db, lemma, expression["senses"], row, aliases, removed
+                )
             if row and row["entry_type"] != "expression":
                 raise ValueError(
                     f"Expression conflicts with a word entry: {lemma}/{pos}"

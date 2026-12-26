@@ -205,7 +205,10 @@ def closed_forms(db):
     }
 
 
-def _scan(db, morph, book_id, new_entries, entry_ids, *, losing_last=(), skip_pages=()):
+def _scan(
+    db, morph, book_id, new_entries, entry_ids, *,
+    losing_last=(), skip_pages=(), planned_aliases=None,
+):
     existing = set(
         map(
             tuple,
@@ -220,6 +223,9 @@ def _scan(db, morph, book_id, new_entries, entry_ids, *, losing_last=(), skip_pa
     books = {r[0] for r in db.execute("SELECT id FROM books")}
     labels = book_refs.name_kinds(db)
     grouped = lexical.active(db)
+    # During preview, use the same canonical identities as the post-write scan.
+    if planned_aliases:
+        grouped.update({src: (dst, "duplicate") for src, dst in planned_aliases.items()})
     words = lexical.entries(db)
     keys = Counter(
         search.key(review.normalize(w["lemma"]))

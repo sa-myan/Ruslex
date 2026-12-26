@@ -182,13 +182,17 @@ def extend_excerpt(page, surface, context):
 
 
 class Destinations:
-    def __init__(self, db, words, links):
+    def __init__(self, db, words, links, aliases=()):
         self.words = words
         self.links = links
         self.owners = defaultdict(list)
         for wid, w in words.items():
+            if wid in aliases:
+                continue
             self.owners[usage.key(w["lemma"])].append(wid)
-        self.excluded = set(lexical.active(db)) | set(book_refs.name_kinds(db))
+        self.excluded = (
+            set(aliases) | set(lexical.active(db)) | set(book_refs.name_kinds(db))
+        )
         self.reserved = {
             tuple(k)
             for k in db.execute("SELECT lexeme_id,page_id FROM _rx_book_attestations")
@@ -220,15 +224,20 @@ class Destinations:
             return
         if not _expression_span(page, data["surface"], context):
             return
-        for pid, surface, excerpt, markdown in db.execute(
-            """SELECT p.id,e.surface,e.context,p.markdown
-            FROM lexeme_pages e JOIN pages p ON p.id=e.page_id
+        # Use only published membership (including recovered attestations),
+        # never a raw import or a stale checkpoint. Require the exact phrase
+        # independently on the other page, with no competing occurrence.
+        for pid, surface, markdown in db.execute(
+            """SELECT p.id,e.surface,p.markdown
+            FROM lexeme_book_occurrences e JOIN pages p ON p.id=e.page_id
             WHERE e.lexeme_id=? AND p.book_id=? AND p.id!=? ORDER BY p.id""",
             (wid, data["book_id"], data["page_id"]),
         ):
-            if usage.key(lemma) != usage.key(surface) or (wid, pid) in self.closed:
+            if (wid, pid) in self.closed:
                 continue
-            if _expression_span(markdown, surface, excerpt):
+            if book_refs.surface_tokens(lemma) == book_refs.surface_tokens(
+                surface
+            ) and _span(markdown, lemma):
                 return dict(supported_page=pid, other_expression=owner)
 
     def find(self, wid, data, page, reason, *, repeated_quote=None):

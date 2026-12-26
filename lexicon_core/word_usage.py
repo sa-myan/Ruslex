@@ -98,6 +98,41 @@ def reversible_pair(parts):
     )
 
 
+# Productive reflexives can also have unrelated meanings. Permit a passive
+# only for reviewed verb/object pairs with an agreeing nominative subject.
+PASSIVE_HEADS = {"принимать решение": "приниматься", "принимать меры": "приниматься"}
+
+
+def passive_pair(lemma, tokens):
+    head = PASSIVE_HEADS.get(lemma)
+    if not head or len(tokens) != 2:
+        return False
+    subject = lemma.split()[1]
+    for verb, noun in (tokens, tokens[::-1]):
+        if readings(verb) != {(head, "VERB")} or not (
+            readings(subject) & readings(noun)
+        ):
+            continue
+        verbs = [
+            t
+            for t in _known_tags(verb)
+            if t.POS == "VERB"
+            and t.mood == "indc"
+            and (t.person == "3per" or t.tense == "past")
+        ]
+        if any(
+            n.POS == "NOUN"
+            and n.case == "nomn"
+            and n.animacy == "inan"
+            and v.number == n.number
+            and (not v.gender or v.gender == n.gender)
+            for v in verbs
+            for n in _known_tags(noun)
+        ):
+            return True
+    return False
+
+
 def expression_parts(text):
     return key(citation_text(text)).strip(" .?!,;:«»").split()
 
@@ -118,6 +153,8 @@ def conflict(lemma, pos, surface):
             not _slot_matches(a, b) and _different(a, None, b)
             for a, b in zip(parts, tokens)
         ):
+            if passive_pair(base, tokens):
+                return None
             if reversible_pair(parts) and all(
                 _slot_matches(a, b) for a, b in zip(parts, reversed(tokens))
             ):
@@ -222,6 +259,16 @@ _TIME_UNITS = {"лет", "часов", "минут", "дней", "недель",
 def quantity_role(lemma, before, after, *, mass=False):
     """Classify one use, given stress-free text on either side of the token."""
     if lemma == "сколько":
+        # Number practice tables, not "Сколько стоит?" price lists.
+        table = re.match(
+            r"[ \t]*\?[ \t]*\|[ \t]*\d+[ \t]+[–—-][ \t]+([а-яё]+)"
+            r"[ \t]*\|[ \t]*\d+[ \t]+[–—-][ \t]+([а-яё]+)\b",
+            after,
+        )
+        if table and all(
+            any(t.POS == "NUMR" for t in _known_tags(word)) for word in table.groups()
+        ):
+            return "NUMR"
         price = _PRICE.match(after)
         if price:
             # Сколько стоит билет? vs Сколько стоит книг на полке?
@@ -245,6 +292,20 @@ def quantity_role(lemma, before, after, *, mass=False):
         after = re.sub(r"^[ \t]+(?:здесь|там)(?=[ \t])", "", after)
     elif lemma not in QUANTITY:
         return
+    elif re.match(r"[ \t]*[.!?]", after):
+        # Fronted genitive with a parenthetical, e.g. Работы, как всегда, много.
+        # Do not extend this to free word order with a governing verb.
+        topic = re.search(
+            r"(?:^|[.!?\n—])[ \t]*([а-яё]+),[ \t]+как[ \t]+всегда,[ \t]+$", before
+        )
+        if topic:
+            tags = _known_tags(topic[1])
+            if (
+                tags
+                and all(t.POS == "NOUN" for t in tags)
+                and any(t.case == "gent" for t in tags)
+            ):
+                return "NUMR"
     first = re.match(r"[ \t]+([а-яё]+)(?![\w-])", after)
     if not first:
         return
@@ -327,8 +388,61 @@ def _plural_count(after):
     )
 
 
+def _reply_particle(lemma, text):
+    """A standalone acceptance followed by a first-person commitment."""
+    if lemma != "хорошо" or not isinstance(text, str):
+        return False
+    passage = spelling(text)
+    return len(re.findall(r"(?<![\w-])хорошо(?![\w-])", passage)) == 1 and bool(
+        re.search(
+            r"(?:^|[\n.!?:])[ \t]*[—–-][ \t]*хорошо(?:[,.!])[ \t]+(?:я[ \t]+)?(?:жду|буду|приду|согласен|согласна)\b",
+            passage,
+        )
+    )
+
+
+def _linking_particle(lemma, text):
+    """Nominal identification: Плёс — это мой родной город."""
+    if lemma != "это" or not isinstance(text, str):
+        return False
+    passage = spelling(text)
+    if len(re.findall(r"(?<![\w-])это(?![\w-])", passage)) != 1:
+        return False
+    pair = re.search(
+        r"\b([а-яё]+)[ \t]+[–—][ \t]+это[ \t]+"
+        r"([а-яё]+)[ \t]+(?:([а-яё]+)[ \t]+)?([а-яё]+)[.!?]",
+        passage,
+    )
+    if not pair or not any(
+        t.POS == "NOUN" and t.case == "nomn" for t in _known_tags(pair[1])
+    ):
+        return False
+    if not any(base in {"мой", "твой", "наш", "ваш"} for base, _ in readings(pair[2])):
+        return False
+
+    def agreement(word, pos):
+        return {
+            (t.number, t.gender)
+            for t in _known_tags(word)
+            if t.POS == pos and t.case == "nomn"
+        }
+
+    heads = agreement(pair[2], "ADJF") & agreement(pair[4], "NOUN")
+    if pair[3]:
+        heads &= agreement(pair[3], "ADJF")
+    return bool(heads)
+
+
 def context_conflict(lemma, pos, quote, *, page=None, english=""):
     """Mixed passages cannot disqualify an independently supported reading."""
+    if pos == "NPRO" and (
+        _linking_particle(lemma, quote) or _linking_particle(lemma, page)
+    ):
+        return True
+    if pos == "ADVB" and (
+        _reply_particle(lemma, quote) or _reply_particle(lemma, page)
+    ):
+        return True
     if quantity_conflict(lemma, pos, quote, english=english):
         return True
     # Short quotes can omit a governing word or a textbook equation.

@@ -8,6 +8,7 @@ from contextlib import nullcontext
 from lexicon_core import book_refs, lexical, repair, russian_text
 from lexicon_core.reference_review import normalize
 from . import context_meanings as cm, identity_audit as audit, identity_cases, quality
+from . import expression_identity
 from .storage import read_database, write_database
 
 
@@ -124,7 +125,12 @@ def book_screen(db, bid, morph=None):
             (bid, bid),
         )
     }
-    return dict(_structural(db, ids, cm.removed_sense_ids(db), morph))
+    removed = cm.removed_sense_ids(db)
+    changes = dict(_structural(db, ids, removed, morph))
+    groups = expression_identity.proposals(db, lexical.entries(db), removed, scope=ids)
+    for src, dst in groups.items():
+        changes[src] = dict(role="duplicate", target=dst)
+    return changes
 
 
 def apply_screen(db, bid, changes):

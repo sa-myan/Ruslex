@@ -15,6 +15,8 @@ from . import (
     adverb_repair,
     book_attribution,
     citation_repair,
+    expression_identity,
+    context_meanings,
     paradigms,
     quantity_repair,
 )
@@ -96,11 +98,25 @@ class Audit:
         self.links = _links(db)
         self.unlinked = set(book_gaps.exclusion_snapshot(db)[1])
         self.protected = _protected(db)
-        self.destinations = citation_repair.Destinations(db, self.words, self.links)
+        groups = expression_identity.proposals(
+            db, self.words, context_meanings.removed_sense_ids(db)
+        )
+        self.aliases = expression_identity.aliases(db, self.words) | groups
+        self.destinations = citation_repair.Destinations(
+            db, self.words, self.links, self.aliases
+        )
         self.replacement_search = {}
         self.bound_citations = []
         self.excluded_forms = []
-        self.actions = []
+        self.actions = [
+            dict(
+                action="group_expression",
+                source=src,
+                target=dst,
+                lemma=self.words[src]["lemma"],
+            )
+            for src, dst in sorted(groups.items())
+        ]
         self.held = []
         self.scanned = Counter(
             forms=0,
@@ -247,6 +263,7 @@ class Audit:
                         self.issue(wid, "homograph_without_gloss", entries=ids)
         self.scanned["senses"] = len(active)
         for (_, meaning), owners in glosses.items():
+            owners = {self.aliases.get(i, i) for i in owners}
             if len(owners) > 1:
                 self.issue(
                     min(owners), "shared_gloss", entries=sorted(owners), meaning=meaning
@@ -497,7 +514,8 @@ class Audit:
                     expected = {
                         "PRED": "PRCL" if lemma == "нет" else "ADVB",
                         "NUMR": "ADVB",
-                        "ADVB": "NUMR",
+                        "ADVB": "PRCL" if lemma == "хорошо" else "NUMR",
+                        "NPRO": "PRCL" if lemma == "это" else None,
                     }.get(pos)
                     sibling = any(
                         i != wid
@@ -553,7 +571,7 @@ class Audit:
                         **data,
                     )
                 if count == 1 and len(self.groups[lemma]) > 1:
-                    owners[lemma, target].add(wid)
+                    owners[lemma, target].add(self.aliases.get(wid, wid))
             for (_, target), ids in owners.items():
                 if len(ids) > 1:
                     self.issue(
@@ -621,6 +639,7 @@ class Audit:
             set(),
             scope,
             losing_last=losses & scope,
+            planned_aliases=self.aliases,
             skip_pages=wrong | self.destinations.reserved,
         )
         for wid in sorted(scope):
@@ -697,6 +716,11 @@ class Audit:
                 for c in self.bound_citations
             ],
             excluded_quantity_forms=len(self.excluded_forms),
+            expression_groups=[
+                f"{a['lemma']} · {a['source']} → {a['target']}"
+                for a in self.actions
+                if a["action"] == "group_expression"
+            ],
             repairs=dict(Counter(x["action"] for x in self.actions)),
             reassigned_references=sum(
                 "target" in a and a["action"] == "retire_reference"
@@ -806,6 +830,12 @@ class Audit:
                         "SELECT markdown FROM pages WHERE id=?", (page,)
                     ).fetchone()[0]
                     text = _nearby(source, h["surface"])
+                elif reason == "surface_missing_from_excerpt":
+                    source = self.db.execute(
+                        "SELECT markdown FROM pages WHERE id=?", (page,)
+                    ).fetchone()[0]
+                    around = _nearby(source, " ".join(_tokens(h["surface"])))
+                    text = f"{h['surface']} · saved {' '.join(h['excerpt'].split())[:90]} · page text {around} · hits {h['occurrences']}"
                 elif reason == "different_expression":
                     owner = citation_repair.expression_owner(lemma, h["surface"])
                     targets = self.destinations.owners.get(owner, [])
@@ -857,6 +887,10 @@ class Audit:
                 (r["lexeme_id"], r["page_id"], r["surface"]) for r in proofs
             )
         for a in self.actions:
+            if a["action"] == "group_expression":
+                lexical.link(
+                    self.db, a["source"], a["target"], "duplicate", "dictionary-audit"
+                )
             if a["action"] == "extend_excerpt":
                 changed = self.db.execute(
                     """UPDATE lexeme_pages SET context=?

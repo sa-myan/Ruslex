@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lexicon_core import book_refs, repair, word_usage
+from lexicon_core import book_refs, lexical, repair, word_usage
 from processing import dictionary_audit, occurrence_guard, promotion, paradigms
 from processing.storage import read_database, write_database
 
@@ -215,6 +215,9 @@ class DictionaryAuditTests(unittest.TestCase):
             ("ввести в действие", "введена в действие"),
             ("выйти из строя", "вышедшие из строя"),
             ("принимать меры", "принимаемых мерах"),
+            ("принимать решение", "принимаются решения"),
+            ("принимать решение", "решение принималось"),
+            ("принимать меры", "принимаются меры"),
             ("подходить по смыслу", "подходящими по смыслу"),
             ("и так далее", "и т.д."),
             ("как вас зовут", "Как вас_{з}зову́т?"),
@@ -230,12 +233,26 @@ class DictionaryAuditTests(unittest.TestCase):
             ("принять решение", "принимает решение", "принимать решение"),
             ("представить себе", "представлял себе", "представлять себе"),
             ("менять деньги", "поменять деньги", "поменять деньги"),
-            ("принимать решение", "принимаются решения", None),
+            ("принимать решение", "принимаются решение", None),
+            ("принять решение", "принимаются решения", None),
+            ("принимать решение", "принимаешься решение", None),
         ]:
             with self.subTest(surface=surface):
                 self.assertFalse(word_usage.compatible(lemma, "VERB", surface))
                 self.assertEqual(expression_owner(lemma, surface), owner)
         self.assertFalse(word_usage.compatible("если бы", "OTHER", "бы если"))
+        decisions = Phrases({1: dict(lemma="принимать решение")}, paradigms.analyzer())
+        self.assertEqual(
+            set(
+                matches(
+                    "Принимаются решения. Принимается решения. Решение принималось.",
+                    {},
+                    {},
+                    decisions,
+                )
+            ),
+            {(1, "принимаются решения"), (1, "решение принималось")},
+        )
         phrases = Phrases({1: dict(lemma="принимать меры")}, paradigms.analyzer())
         found = matches("Меры принимают. О принимаемых мерах.", {}, {}, phrases)
         self.assertEqual(set(found), {(1, "меры принимают"), (1, "принимаемых мерах")})
@@ -1040,3 +1057,268 @@ class DictionaryAuditTests(unittest.TestCase):
         self.assertIn("10-ADVB/11-PRED", rows[0])
         self.assertIn("shared well", rows[0])
         self.assertIn("page 5 Это хорошо.", rows[0])
+
+    def expression_twins(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+                INSERT INTO lexemes(id,lemma,pos,entry_type) VALUES
+                (31,'задавать вопрос','OTHER','expression'),
+                (32,'задать вопрос','OTHER','expression'),
+                (33,'задать вопрос','VERB','expression'),
+                (34,'представлять себе','OTHER','expression'),
+                (35,'представлять себе','VERB','expression'),
+                (36,'представить себе','VERB','expression');
+                INSERT INTO senses(id,lexeme_id,meaning) VALUES
+                (40,32,'To ask a question'),(41,33,'to ask a question'),
+                (42,34,'to imagine'),(43,35,'to imagine');
+                INSERT INTO pages VALUES
+                (31,1,31,31,'Задайте вопросы.','fixture'),
+                (32,1,32,32,'Он представлял себе лето.','fixture'),
+                (33,2,33,33,'Можно задать вопрос?','fixture');
+                INSERT INTO lexeme_pages VALUES
+                (31,31,'Задайте вопросы','Задайте вопросы.',1),
+                (36,32,'представлял себе','Он представлял себе лето.',1),
+                (32,33,'задать вопрос','Можно задать вопрос?',1),
+                (33,33,'задать вопрос','Можно задать вопрос?',1);
+            """)
+
+    def test_reversible_twins_resolve_references_without_copying_other_pages(self):
+        self.expression_twins()
+        with write_database(self.live) as db:
+            lexical.link(db, 34, 35, "duplicate", "earlier")
+        preview = self.run_audit()
+        self.assertEqual(preview["expression_groups"], ["задать вопрос · 32 → 33"])
+        self.assertFalse(self.backups.exists())
+        result = self.run_audit(True)
+        self.assertEqual(result["expression_groups"], preview["expression_groups"])
+        self.assertEqual(self.run_audit(True)["repairs"], {})
+        with read_database(self.live) as db:
+            self.assertEqual(
+                lexical.active(db), {32: (33, "duplicate"), 34: (35, "duplicate")}
+            )
+            self.assertEqual(
+                {
+                    tuple(r)
+                    for r in db.execute(
+                        "SELECT lexeme_id,page_id FROM lexeme_book_occurrences WHERE lexeme_id>=31"
+                    )
+                },
+                {(33, 31), (35, 32), (32, 33), (33, 33)},
+            )
+            self.assertEqual(
+                db.execute("SELECT count(*) FROM senses WHERE id>=40").fetchone()[0], 4
+            )
+            self.assertFalse(
+                any(
+                    r["entry_id"] >= 31 and r["reason"].startswith("shared")
+                    for r in result["review"]
+                )
+            )
+
+    def test_expression_safeguards_and_import_screen(self):
+        from processing import identity_cleanup, expression_identity
+
+        self.expression_twins()
+        with write_database(self.live) as db:
+            self.assertNotIn(32, identity_cleanup.book_screen(db, 1))
+            screen = identity_cleanup.book_screen(db, 2)
+            self.assertEqual(screen[32], dict(role="duplicate", target=33))
+            self.assertNotIn(34, screen)
+            self.assertNotIn(
+                32, expression_identity.proposals(db, lexical.entries(db), {33})
+            )
+            for sql in (
+                "UPDATE lexemes SET notes='editor' WHERE id=32",
+                "UPDATE lexemes SET human_status='kept' WHERE id=32",
+                "UPDATE senses SET active=0 WHERE id=41",
+                "UPDATE senses SET description=id WHERE id IN (40,41)",
+                "INSERT INTO senses(lexeme_id,meaning) VALUES(33,'another reading')",
+                "INSERT INTO lexemes(lemma,pos,entry_type) VALUES('задать вопрос','ADVB','expression')",
+            ):
+                db.execute("SAVEPOINT test")
+                db.execute(sql)
+                self.assertNotIn(32, identity_cleanup.book_screen(db, 2), sql)
+                db.execute("ROLLBACK TO test")
+                db.execute("RELEASE test")
+            identity_cleanup.apply_screen(db, 2, screen)
+            self.assertEqual(identity_cleanup.book_screen(db, 2), {})
+            row = db.execute("SELECT * FROM lexemes WHERE id=32").fetchone()
+
+            def owner(*values):
+                senses = [dict(meaning=s) for s in values]
+                return expression_identity.classified_owner(
+                    db, "задать вопрос", senses, row, {32: 33}, set()
+                )["id"]
+
+            self.assertEqual(owner("to ask a question"), 33)
+            self.assertEqual(owner("to ask a question", "another reading"), 32)
+
+    def test_same_batch_prefers_classified_expression(self):
+        import shutil
+        from processing import enrichment_merge
+
+        page = "Задайте вопросы."
+        with write_database(self.live) as db:
+            db.execute("INSERT INTO pages VALUES(31,1,31,31,?,'fixture')", (page,))
+        shutil.copyfile(self.live, self.root / "candidate.db")
+        shutil.copyfile(self.live, self.root / "baseline.db")
+        phrase = dict(
+            components=[],
+            senses=[
+                dict(meaning="to ask a question", tags={}, patterns=[], examples=[])
+            ],
+            attestations=[dict(page_id=31, surface="Задайте вопросы")],
+        )
+        batch = {("задать вопрос", pos): phrase for pos in ("OTHER", "VERB")}
+        with (
+            patch.object(enrichment_merge, "checked_workspace", return_value=self.live),
+            patch.object(enrichment_merge, "_staged_lexemes", return_value=({}, {})),
+            patch.object(
+                enrichment_merge,
+                "_staged_expressions",
+                return_value=({31: page}, batch),
+            ),
+        ):
+            report = enrichment_merge.apply_enrichment(self.root)
+        self.assertEqual(report["new_expressions"], 1)
+        self.assertEqual(report["expression_attestations"], 1)
+        with read_database(self.root / "candidate.db") as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT pos FROM lexemes WHERE lemma='задать вопрос'"
+                ).fetchone()[0],
+                "VERB",
+            )
+
+    def test_textbook_apposition_and_old_preposition(self):
+        from processing import ocr
+
+        for raw, target in (
+            ("Вот_наша_столица_Москва.", "столица"),
+            ("Хочу встрѣтиться съ тобой сѣгодня.", "с"),
+        ):
+            self.assertEqual(book_refs.exact_proof(raw, target, raw), raw)
+            self.assertIn(target, [k for k, _ in ocr.tokenize(raw)])
+            self.assertEqual(len(book_refs.citation_text(raw)), len(raw))
+        for raw in (
+            "наш_столица_Москва",
+            "наша_столица_Москвы",
+            "наша_столица_Файл",
+            "съезд",
+            "СЪ тобой",
+            "съ файл",
+        ):
+            self.assertEqual(book_refs.citation_text(raw), raw)
+
+    def test_specific_singleton_roles_and_ambiguous_counterexamples(self):
+        self.assertTrue(
+            word_usage.context_conflict("это", "NPRO", "Плёс — это мой родной город.")
+        )
+        self.assertTrue(
+            word_usage.context_conflict("это", "NPRO", "Москва — это наша столица.")
+        )
+        self.assertFalse(
+            word_usage.context_conflict("это", "NPRO", "Плёс — это моя родной город.")
+        )
+        self.assertFalse(
+            word_usage.context_conflict("это", "PRCL", "Плёс — это мой родной город.")
+        )
+        self.assertFalse(
+            word_usage.context_conflict(
+                "это", "NPRO", "Что это? Плёс — это мой родной город."
+            )
+        )
+        self.assertFalse(
+            word_usage.context_conflict("это", "NPRO", "— Это мой родной город.")
+        )
+        cases = [
+            ("много", "NUMR", "Что нового? — Работы, как всегда, много."),
+            ("сколько", "NUMR", "д) Ско́лько? | 100 – сто | 800 – восемьсо́т |"),
+            ("хорошо", "PRCL", "— Через полчаса. — Хорошо, жду вас."),
+            ("хорошо", "PRCL", "— Хорошо. Я буду ждать тебя в 8.30."),
+        ]
+        with write_database(self.live) as db:
+            db.executescript("""
+              INSERT INTO lexemes(id,lemma,pos) VALUES
+              (31,'много','ADVB'),(32,'много','NUMR'),(33,'сколько','ADVB'),
+              (34,'сколько','NUMR'),(35,'хорошо','PRCL');
+            """)
+            for pid, ((lemma, pos, page), ids) in enumerate(
+                zip(cases, [(31, 32), (33, 34), (10, 35), (10, 35)]), 40
+            ):
+                self.assertTrue(
+                    word_usage.context_conflict(lemma, "ADVB", lemma, page=page)
+                )
+                self.assertFalse(word_usage.context_conflict(lemma, pos, page))
+                db.execute(
+                    "INSERT INTO pages VALUES(?,1,?,?,?,'fixture')",
+                    (pid, pid, pid, page),
+                )
+                for wid in ids:
+                    db.execute(
+                        "INSERT INTO lexeme_pages VALUES(?,?,?,?,1)",
+                        (wid, pid, lemma, page),
+                    )
+        self.run_audit(True)
+        with read_database(self.live) as db:
+            self.assertEqual(
+                {
+                    tuple(r)
+                    for r in db.execute(
+                        "SELECT lexeme_id,page_id FROM lexeme_book_occurrences WHERE page_id>=40"
+                    )
+                },
+                {(32, 40), (34, 41), (35, 42), (35, 43)},
+            )
+        for quote in (
+            "— Хорошо жду.",
+            "Хорошо, буду ждать.",
+            "— Хорошо. Я буду читать хорошо.",
+            "— Хорошо, что ты пришёл.",
+        ):
+            self.assertFalse(word_usage.context_conflict("хорошо", "ADVB", quote))
+        for lemma, text in (
+            ("сколько", "Сколько?"),
+            ("много", "Они работали, как всегда, много."),
+            ("много", "Работы, как всегда, много. Он много читает."),
+        ):
+            self.assertIsNone(word_usage.quantity_reading(lemma, text))
+
+    def test_existing_restored_proof_can_protect_book_membership(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+              INSERT INTO lexemes(id,lemma,pos,entry_type) VALUES (31,'как его зовут','OTHER','expression');
+              INSERT INTO pages VALUES
+                (61,1,61,61,'Как его зовут?','fixture'),
+                (62,1,62,62,'Как её зовут? Ирина.','fixture');
+              INSERT INTO lexeme_pages VALUES(31,62,'Как её зовут?','Как её зовут? Ирина.',1);
+              INSERT INTO _rx_book_attestations SELECT 31,61,1,'как его зовут','OTHER',
+                'expression','как его зовут',markdown,0,'Как его зовут','expression' FROM pages WHERE id=61;
+            """)
+        result = dictionary_audit.run(self.live, self.backups, confirmed=True)
+        self.assertIn("retained on page ID 61", result["expression_changes"][0])
+        with read_database(self.live) as db:
+            self.assertEqual(
+                {p for w, p, s in dictionary_audit._links(db) if w == 31}, {61}
+            )
+
+    def test_replacement_search_sees_a_group_planned_in_the_same_transaction(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+              INSERT INTO lexemes(id,lemma,pos,entry_type) VALUES
+                (31,'писать диктант','OTHER','expression'),
+                (32,'писать диктант','VERB','expression'),
+                (33,'написать диктант','VERB','expression');
+              INSERT INTO senses(lexeme_id,meaning) VALUES
+                (31,'to write a dictation'),(32,'to write a dictation');
+              INSERT INTO pages VALUES
+                (61,1,61,61,'Напишите диктант.','fixture'),
+                (62,1,62,62,'Мы писали диктант.','fixture');
+              INSERT INTO lexeme_pages VALUES(32,61,'напишите диктант','Напишите диктант.',1);
+            """)
+        preview = self.run_audit()
+        self.assertEqual(preview["replacement_search"]["32"]["pages"], [62])
+        result = self.run_audit(True)
+        self.assertEqual(preview["repairs"], result["repairs"])
+        self.assertNotIn(32, result["newly_unlinked_ids"])
+        self.assertEqual(self.run_audit(True)["repairs"], {})

@@ -12,6 +12,7 @@ class Phrases:
 
     def __init__(self, words, morph):
         self.starts = defaultdict(list)
+        self.passive = defaultdict(list)
         if not morph:
             return
 
@@ -43,6 +44,11 @@ class Phrases:
             parts = review.normalize(word["lemma"]).split()
             if len(parts) >= 2:
                 slots = tuple(forms(part) for part in parts)
+                lemma = " ".join(parts)
+                head = word_usage.PASSIVE_HEADS.get(lemma)
+                if head:
+                    for first in forms(head) | slots[1]:
+                        self.passive[first].append((wid, lemma))
                 for first in slots[0]:
                     self.starts[first].append((wid, slots))
                 if word_usage.reversible_pair(parts) and slots[0].isdisjoint(slots[1]):
@@ -50,6 +56,10 @@ class Phrases:
                         self.starts[first].append((wid, slots[::-1]))
 
     def find(self, keys, n):
+        if n + 1 < len(keys):
+            for wid, lemma in self.passive.get(keys[n], ()):
+                if word_usage.passive_pair(lemma, keys[n:n+2]):
+                    yield wid, n + 1
         for wid, slots in self.starts.get(keys[n], ()):
             if n + len(slots) <= len(keys) and all(
                 keys[n + i] in slot for i, slot in enumerate(slots[1:], 1)
