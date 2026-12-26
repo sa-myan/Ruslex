@@ -101,7 +101,7 @@ prepared. The workspace writer lock refuses overlapping book commands.
 Do not change the checkout or rebuild images while a processing command is
 actively running. Existing containers do not gain new code mid-run. To use
 a new version, first let the current invocation finish or stop it cleanly,
-then rebuild and resume with the same workspace/model. Parallel requests can
+then rebuild and resume with the same workspace. Parallel requests can
 still hit shared provider quotas; timing is not guaranteed to scale linearly.
 
 **Before changing live data**, examine the `plan` output and backup requirements. Once accepted:
@@ -110,6 +110,28 @@ still hit shared provider quotas; timing is not guaranteed to scale linearly.
 ./process.sh book-finish book3 --confirm
 ./process.sh book-status book3 --book 'Book Three'
 ```
+
+To review unresolved references during finish, choose any available full
+provider/model ID supported by `book-run`. For example, after reviewing the
+plan, use this **instead of** the offline reference option above.
+
+```sh
+./process.sh models
+./process.sh book-finish book3 --confirm --model openai/gpt-6.2-sol --workers 3
+```
+
+Here `--model` (also `--reference-model`) selects only the reference and
+dictionary reviewer for this invocation. It takes precedence over
+`RUSLEX_REFERENCE_MODEL` in the shell, then the project's `.env`. Leave both
+unset to choose per invocation. With no selection, reference processing uses
+offline checks only. The main import, stress, family and paronym stages keep
+their saved model settings.
+
+To switch reviewers after an interruption, repeat the command with the
+same workspace and a different `--model`. Completed steps stay complete.
+The worker reuses validated checks for unchanged evidence, including
+abstentions, and records the original reviewer on each decision. A switch
+alone does not request a second opinion or invalidate older checkpoints.
 
 On core schema version 3 or later, `book-finish` runs these steps in order.
 The optional `--workers 3` affects only its AI analysis stages.
@@ -139,10 +161,7 @@ The optional `--workers 3` affects only its AI analysis stages.
    and check exact glossary rows. Require independent proof for expressions. Stage unresolved passages in **Review inbox → Book
    references**. The offline scan has its own receipt. Previously finished
    workspaces keep their original requirements.
-6. To have Astra check unresolved passages during future imports, set
-   `RUSLEX_REFERENCE_MODEL=openai/gpt-6.3-astra` in the server's `.env` or
-   export it before running the usual `book-finish` command. Leave it unset
-   for offline reconciliation alone. After lexical association the configured
+6. If a reference model was selected, after lexical association the
    worker checks possible names and titles with hits in the new book against
    existing contexts. The promoter applies guarded usage labels separately.
    The final scan reuses newly reviewed place passages before building the
@@ -153,9 +172,9 @@ The optional `--workers 3` affects only its AI analysis stages.
    eligible entry and book from this import, stopping at a confirmed witness.
    The offline promoter rechecks the queue and applies saved decisions.
    Uncertainty stays in the inbox. Resume an interrupted pass with the same
-   workspace and model. Existing finish receipts without a review scope
+   workspace. Existing finish receipts without a review scope
    cannot trigger a new paid review.
-7. With the same optional Astra setting, finish checks for
+7. With the same optional reference model, finish checks for
    [remaining first links](BOOK_PROCESSING.md#resolve-first-links-in-the-remaining-filter-results)
    after the staged review. Only recorded gaps scoped to the current
    import that still lack every book link qualify. The worker reuses
@@ -279,6 +298,28 @@ A book is automatically processed only when `book-status` shows:
 - `aftercare_complete: true`
 - `headword_ai_complete: true`
 - `all_automatic_stages_complete: true`
+
+To review unresolved references during finish, choose any available full
+provider/model ID supported by `book-run`. For example, after reviewing the
+plan, use this **instead of** the offline reference option above.
+
+```sh
+./process.sh models
+./process.sh book-finish book3 --confirm --model openai/gpt-6.2-sol --workers 3
+```
+
+Here `--model` (also `--reference-model`) selects only the reference and
+dictionary reviewer for this invocation. It takes precedence over
+`RUSLEX_REFERENCE_MODEL` in the shell, then the project's `.env`. Leave both
+unset to choose per invocation. With no selection, reference processing uses
+offline checks only. The main import, stress, family and paronym stages keep
+their saved model settings.
+
+To switch reviewers after an interruption, repeat the command with the
+same workspace and a different `--model`. Completed steps stay complete.
+The worker reuses validated checks for unchanged evidence, including
+abstentions, and records the original reviewer on each decision. A switch
+alone does not request a second opinion or invalidate older checkpoints.
 
 On core schema version 3 or later, also check `stages.word_families: complete`. This
 indicates that the family stage finished and applied its results. Unresolved

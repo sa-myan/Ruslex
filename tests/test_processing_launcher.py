@@ -314,6 +314,27 @@ class ProcessingLauncherTest(unittest.TestCase):
         self.assertIn("absolute path", result.stderr)
         self.assertEqual(self.log_lines(), [])
 
+    def test_model_flag_only_affects_reference_work_and_overrides_environment(self):
+        self.env["RUSLEX_REFERENCE_MODEL"] = "openai/previous-astra"
+        config = self.project / ".env"
+        before = config.read_bytes()
+        for bad in ("", "missing-provider", "openai/", "name//id", "a/b c"):
+            self.assertNotEqual(self.run_command("book-finish","test_book","--confirm","--model",bad).returncode,0)
+        self.assertEqual(self.log_lines(),[])
+        model = "openrouter/catalog/model:free"
+        result = self.run_command("book-finish", "test_book","--confirm","--workers","3","--model",model)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(config.read_bytes(),before)
+        runs = [s for s in self.log_lines() if "worker python" in s]
+        self.assertEqual(sum(model in s for s in runs),4)
+        self.assertFalse(any("previous-astra" in s for s in self.log_lines()))
+        for s in runs:
+            if "book-stress" in s or "book-families" in s or "book-paronyms" in s:
+                self.assertNotIn("--model",s)
+        result = self.run_command("dictionary-finish","--confirm","--model","antigravity/custom")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("--model antigravity/custom", self.log_lines()[-1])
+
     def test_reference_model_is_scoped_to_import_and_uses_separate_promoter(self):
         self.env["RUSLEX_REFERENCE_MODEL"] = "openai/test-astra"
         result = self.run_command(

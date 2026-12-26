@@ -81,6 +81,16 @@ setup_media() {
   compose run --rm --no-deps media-init
 }
 
+# Validate before starting a promotion. Keep nested provider catalogs and tags.
+check_reference_model() {
+  case "$1" in
+    -*|/*|*/|*//*|*[[:space:]]*) ;;
+    */*) return 0 ;;
+  esac
+  echo 'Use a full provider/model ID for reference review.' >&2
+  exit 2
+}
+
 # A worker only sees a read-only database. All writes and the final rescan
 # happen offline. Only genuinely new evidence can trigger another round.
 finish_dictionary() {
@@ -214,7 +224,7 @@ case "$command" in
     ;;
   dictionary-finish)
     if [ "${1:-}" != --confirm ]; then
-      echo 'Usage: ./process.sh dictionary-finish --confirm [--model openai/...-astra] [--workers 1|2|3] [--reuse NAME]' >&2
+      echo 'Usage: ./process.sh dictionary-finish --confirm [--model PROVIDER/MODEL] [--workers 1|2|3] [--reuse NAME]' >&2
       exit 2
     fi
     shift
@@ -224,7 +234,7 @@ case "$command" in
     while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || exit 2
       case "$1:$2" in
-        --model:openai/*-astra*) finish_ai=$2 ;;
+        --model:*) check_reference_model "$2"; finish_ai=$2 ;;
         --workers:1|--workers:2|--workers:3) finish_parallel=$2 ;;
         --reuse:?*)
           case "$2" in *[!a-zA-Z0-9_-]*) exit 2 ;; esac
@@ -397,17 +407,34 @@ case "$command" in
     case "$name" in
       ''|*[!a-zA-Z0-9_-]*) echo 'Provide a workspace name (letters, digits, _ or -).' >&2; exit 2 ;;
     esac
-    if [ "$confirm" != "--confirm" ] || { [ "$#" -ne 2 ] && [ "$#" -ne 4 ]; }; then
-      echo 'Usage: ./process.sh book-finish NAME --confirm [--workers 1|2|3]' >&2
+    if [ "$confirm" != "--confirm" ]; then
+      echo 'Usage: ./process.sh book-finish NAME --confirm [--model PROVIDER/MODEL] [--workers 1|2|3]' >&2
       echo 'Review ./process.sh plan NAME first.' >&2
       exit 2
     fi
     shift 2
-    if [ "$#" -ne 0 ]; then
-      case "${1:-}:${2:-}" in --workers:1|--workers:2|--workers:3) ;; *)
-        echo 'Workers must be 1, 2 or 3.' >&2; exit 2 ;;
+    reference_model=''
+    finish_limit=''
+    while [ "$#" -gt 0 ]; do
+      [ "$#" -ge 2 ] || exit 2
+      case "$1:$2" in
+        --model:*|--reference-model:*)
+          [ -z "$reference_model" ] || exit 2
+          check_reference_model "$2"
+          reference_model=$2 ;;
+        --workers:1|--workers:2|--workers:3)
+          [ -z "$finish_limit" ] || exit 2
+          finish_limit=$2 ;;
+        *) echo 'Use --model PROVIDER/MODEL and/or --workers 1|2|3.' >&2; exit 2 ;;
       esac
+      shift 2
+    done
+    if [ -z "$reference_model" ]; then
+      reference_model=${RUSLEX_REFERENCE_MODEL-$(sed -n 's/^RUSLEX_REFERENCE_MODEL=//p' .env | tail -n 1)}
+      if [ -n "$reference_model" ]; then check_reference_model "$reference_model"; fi
     fi
+    # Do not override the independent models recorded by book-run.
+    if [ -n "$finish_limit" ]; then set -- --workers "$finish_limit"; fi
     setup_media
     compose run --rm --no-deps promoter python -m processing.cli book-promote "$name" --confirm
     ensure_state
@@ -418,12 +445,11 @@ case "$command" in
     compose run --rm --no-deps promoter python -m processing.cli book-families-apply "$name" --confirm
     compose run --rm --no-deps worker python -m processing.cli book-paronyms-run "$name" "$@"
     compose run --rm --no-deps promoter python -m processing.cli book-paronyms-apply "$name" --confirm
-    reference_model=${RUSLEX_REFERENCE_MODEL-$(sed -n 's/^RUSLEX_REFERENCE_MODEL=//p' .env | tail -n 1)}
     if [ -n "$reference_model" ]; then
       compose run --rm --no-deps worker python -m processing.cli identity-audit run "$name" --scope imported --model "$reference_model" "$@"
       compose run --rm --no-deps promoter python -m processing.cli identity-audit apply "$name" --scope imported --confirm
     else
-      echo 'Offline reference scan only. Name and passage checks require RUSLEX_REFERENCE_MODEL.'
+      echo 'Offline reference scan only. Name and passage checks require --model or RUSLEX_REFERENCE_MODEL.'
     fi
     compose run --rm --no-deps promoter python -m processing.cli book-reconcile-new "$name" --confirm
     if [ -n "$reference_model" ]; then
@@ -442,7 +468,8 @@ case "$command" in
     compose run --rm --no-deps promoter python -m processing.cli promote "$@"
     ;;
   help|-h|--help)
-    echo 'Server workflow: dictionary-finish --confirm [--reuse NAME] [--model openai/...-astra] [--workers 1|2|3]'
+    echo 'book-finish NAME --confirm [--model PROVIDER/MODEL] [--workers 1|2|3]'
+    echo 'Server workflow: dictionary-finish --confirm [--reuse NAME] [--model PROVIDER/MODEL] [--workers 1|2|3]'
     ensure_state
     compose run --rm --no-deps worker python -m processing.cli --help
     ;;

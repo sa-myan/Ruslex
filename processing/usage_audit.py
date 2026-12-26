@@ -46,7 +46,7 @@ def _saved(work, c):
         return None
     model = json.loads((work / "manifest.json").read_text())["model"]
     audit.cm._model(model)
-    return audit._read(work, c, model, False), model
+    return audit._decision(work, c, model, False)
 
 
 def _classify(c, r, occurrences, *, allow_old_objection=False):

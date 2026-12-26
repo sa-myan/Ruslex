@@ -303,8 +303,8 @@ def _plan(db, root):
     context_holds = {}
     for manual, scope in ((True, "rejects"), (False, "entries")):
         folder = root / "identity-audit" / scope
-        model = _model(folder)
-        if not model:
+        current = _model(folder)
+        if not current:
             continue
         cases = identity_cases.collect(db, root, scope, set(), tolerate_stale=True)
         saved_keys = {f.stem.rsplit("-", 1)[0] for f in folder.glob("*.json")}
@@ -319,7 +319,7 @@ def _plan(db, root):
                 continue
             wid = c.get("id")
             try:
-                r = audit._read(folder, c, model, manual)
+                r, model = audit._decision(folder, c, current, manual)
             except ValueError:
                 skipped["stale_identity"] += 1
                 if wid:
@@ -437,13 +437,13 @@ def _plan(db, root):
                 ):
                     blocked.pop(wid, None)
     folder = root / "context-meanings"
-    model = _model(folder)
-    if model:
+    current = _model(folder)
+    if current:
         saved_ids = {p.stem.split("-", 1)[0] for p in folder.glob("*.json")}
         for wid, item in cm._candidates(db, ()).items():
             key = f"entry-{wid}"
             try:
-                value = cm._read(folder, item, model)
+                value, model = cm._decision(folder, item, current)
             except ValueError:
                 value = None
             if not value:

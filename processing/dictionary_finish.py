@@ -149,6 +149,7 @@ def _choices(audit, work, model):
                 dict(
                     action="group_expression",
                     source=case["source"],
+                    model=reply["model"],
                     target=dst,
                     lemma=word["lemma"],
                 )
@@ -180,11 +181,12 @@ def _choices(audit, work, model):
                             lemma=word["lemma"],
                             reason="shared_single_occurrence",
                             winner=dst,
+                            model=reply["model"],
                             explanation=reply["reason"],
                         )
                     )
         if reply["meaning"]:
-            definitions[dst].append(reply["meaning"])
+            definitions[dst].append((reply["meaning"], reply["model"]))
     return actions, definitions, checks
 
 
@@ -224,7 +226,7 @@ def _define(db, wid, glosses, model):
     return result
 
 
-def _resolve(db, audit, actions, definitions, model):
+def _resolve(db, audit, actions, definitions):
     changes = []
     if actions:
         audit.actions = actions
@@ -248,7 +250,7 @@ def _resolve(db, audit, actions, definitions, model):
                 dict(
                     decision="rejected", confidence="high", reason=change["explanation"]
                 ),
-                model,
+                change["model"],
             )
             db.execute(
                 "INSERT INTO lexeme_book_checks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -261,10 +263,16 @@ def _resolve(db, audit, actions, definitions, model):
         }:
             raise RuntimeError("A decision changed unrelated book links. Rolled back.")
     definitions_done = {}
-    for wid, glosses in definitions.items():
+    for wid, proposals in definitions.items():
+        # Record the author of the exact gloss inserted. All corroborating
+        # responses retain their own provenance in the decision report.
+        glosses = [text for text, _ in proposals]
+        model = proposals[0][1]
         definitions_done[wid] = _define(db, wid, glosses, model)
         if definitions_done[wid] == "added":
-            changes.append(dict(action="add_gloss", entry_id=wid, meaning=glosses[0]))
+            changes.append(
+                dict(action="add_gloss", entry_id=wid, meaning=glosses[0], model=model)
+            )
     # A duplicate decision can unlock a previously ambiguous destination.
     # Resolve the entire chain under one backup and writer lock.
     for _ in range(4):
@@ -335,9 +343,7 @@ def finish(live, backups, work, model=None, *, recovery_root=None):
                     raise RuntimeError(
                         "Concurrent dictionary change. Resume dictionary-finish."
                     )
-                audit, changes, outcomes = _resolve(
-                    db, audit, actions, definitions, model
-                )
+                audit, changes, outcomes = _resolve(db, audit, actions, definitions)
             _check(db)
             report, gaps = _report(audit)
             remaining = (

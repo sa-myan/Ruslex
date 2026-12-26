@@ -221,7 +221,7 @@ def main(argv=None):
     meanings = commands.add_parser("context-meanings", help="Recover missing English meanings from textbook passages")
     meanings.add_argument("action", choices=("plan","status","run","apply"))
     add_workspace(meanings)
-    meanings.add_argument("--model", help="Exact OpenCode Astra model for run")
+    meanings.add_argument("--model", help="Full provider/model ID for run")
     meanings.add_argument("--workers", type=int, choices=(1,2,3), default=1)
     meanings.add_argument("--max-items", type=int)
     meanings.add_argument("--entry-id", type=int, action="append", default=[])
@@ -232,7 +232,7 @@ def main(argv=None):
     ref_review = commands.add_parser("book-reference-review", help="Review only unresolved book membership")
     ref_review.add_argument("action", choices=("run","plan","status","apply"))
     ref_review.add_argument("name")
-    ref_review.add_argument("--model", default="openai/gpt-6.2-sol")
+    ref_review.add_argument("--model", help="Provider/model ID, defaults to the saved reviewer on resume")
     ref_review.add_argument("--workers", type=int, choices=(1,2,3), default=1)
     ref_review.add_argument("--max-items", type=int)
     ref_review.add_argument("--confirm", action="store_true")
@@ -246,11 +246,11 @@ def main(argv=None):
     ref_scope.add_argument("--review-teaching-material", action="store_true",
                            help="Review only legacy teaching-format removals for book membership")
     ref_scope.add_argument("--review-staged", action="store_true",
-                           help="Use Astra only on unresolved, staged passages")
+                           help="Review only unresolved, staged passages")
     ref_scope.add_argument("--review-import", action="store_true",
-                           help="Limit staged Astra review to the current import receipt")
+                           help="Limit staged review to the current import receipt")
     ref_scope.add_argument("--review-new-ocr", action="store_true",
-                           help="Use Astra on fresh OCR pages for entries with unconfirmed sources")
+                           help="Check fresh OCR pages for entries with unconfirmed sources")
     media = commands.add_parser(
         "source-media", help="Attach local OCR images and original PDF"
     )
@@ -942,8 +942,17 @@ def main(argv=None):
                                   (args.action == "run" and not (args.review_teaching_material or args.review_new_ocr or staged))):
                 raise ValueError("--entry-id requires plan, status, or a teaching-material, fresh OCR or staged run")
             if args.action == "run":
+                reviewer = args.model
+                if reviewer is None:
+                    manifest = work / "manifest.json"
+                    if manifest.is_file():
+                        reviewer = json.loads(manifest.read_text())["model"]
+                    elif staged or args.review_new_ocr:
+                        raise ValueError("Use --model PROVIDER/MODEL for the first reference review")
+                    else:
+                        reviewer = "openai/gpt-6.2-sol"
                 result = book_membership.run(
-                    LIVE_DB, work, model=args.model, workers=args.workers, max_items=args.max_items,
+                    LIVE_DB, work, model=reviewer, workers=args.workers, max_items=args.max_items,
                     teaching=args.review_teaching_material, fresh=args.review_new_ocr, staged=staged, scope=scope, entry_ids=args.entry_id,
                 )
             elif args.action in ("plan", "status"):

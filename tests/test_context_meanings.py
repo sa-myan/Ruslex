@@ -80,13 +80,17 @@ class ContextMeaningTests(unittest.TestCase):
                 book_refs.prior_row((1, 2, "кошек"), "fp", "remove", reason, actor),
             )
 
-    def test_book_gaps_uses_current_checkpoints_without_quoting_or_calling_provider(self):
+    def test_book_gaps_uses_current_checkpoints_without_quoting_or_calling_provider(
+        self,
+    ):
         from processing import book_gaps
 
         self.command("run")
         before = self.live.read_bytes()
         files = {f: f.read_bytes() for f in self.work.glob("*.json")}
-        result = book_gaps.audit(self.live, self.backups, meanings=self.work.parent, details=True)
+        result = book_gaps.audit(
+            self.live, self.backups, meanings=self.work.parent, details=True
+        )
         self.assertEqual(result["breakdown"], {"missing_meaning": 1})
         review = result["missing_meaning_review"]
         self.assertEqual(review["states"], {"supported": 1})
@@ -98,7 +102,9 @@ class ContextMeaningTests(unittest.TestCase):
         with write_database(self.live) as db:
             db.execute("UPDATE pages SET markdown=markdown||' Новое.' WHERE id=2")
         result = book_gaps.audit(self.live, self.backups, meanings=self.work.parent)
-        self.assertEqual(result["missing_meaning_review"]["states"], {"awaiting_astra": 1})
+        self.assertEqual(
+            result["missing_meaning_review"]["states"], {"awaiting_astra": 1}
+        )
         self.assertEqual(result["ai_calls"], 0)
 
     @unittest.skipUnless(importlib.util.find_spec("pymorphy3"), "needs morphology")
@@ -111,16 +117,26 @@ class ContextMeaningTests(unittest.TestCase):
         self.assertEqual(result["applied_pairs"], 1)
         self.assertEqual(self.command("run", provider=None)["new_checks"], 0)
         self.assertEqual(self.command()["references_ready"], 0)
-        self.assertEqual(self.command("apply", confirmed=True)["applied"],
-                         {"senses": 1, "references": 0})
+        self.assertEqual(
+            self.command("apply", confirmed=True)["applied"],
+            {"senses": 1, "references": 0},
+        )
         with read_database(self.live) as db:
-            self.assertEqual(db.execute("SELECT kind FROM lexeme_book_occurrences").fetchone()[0], "attestation")
+            self.assertEqual(
+                db.execute("SELECT kind FROM lexeme_book_occurrences").fetchone()[0],
+                "attestation",
+            )
 
     def test_recover_inflection_in_another_book_and_resume(self):
         before = self.live.read_bytes()
         self.assertEqual(self.command()["remaining_ai_entries"], 1)
         self.assertEqual(self.command("run", workers=3)["new_checks"], 1)
-        self.assertEqual(self.command("run", provider=None)["new_checks"], 0)
+        self.assertEqual(
+            self.command("run", model="local/other:latest", provider=self.fail)[
+                "new_checks"
+            ],
+            0,
+        )
         self.assertEqual(self.live.read_bytes(), before)
         self.assertEqual(self.command()["proposals"][0]["senses"][0]["page_id"], 2)
         with self.assertRaises(ValueError):
@@ -381,7 +397,7 @@ class ContextMeaningTests(unittest.TestCase):
 
     def test_concurrent_edit_during_backup_and_model_restriction(self):
         with self.assertRaises(ValueError):
-            self.command("run", model="openai/other")
+            self.command("run", model="openai/")
         self.command("run")
 
         def change(*args):

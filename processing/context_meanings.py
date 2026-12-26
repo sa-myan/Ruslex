@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from lexicon_core import book_refs, reference_review, repair, russian_text
 from . import book_reference_scan, morphology_references, quality, reference_material
 from .lexical_pos import is_infinitive_shape
-from . import vocabulary_lists
+from . import vocabulary_lists, review_models
 from .parallel import process_batches
 from .progress import AIProgress
 from .pronunciations import _backup, _check
@@ -83,8 +83,10 @@ def removed_sense_ids(db):
     """Empty after an editorial deletion is different from never defined."""
     return {
         item["values"]["lexeme_id"]
-        for (snapshot,) in db.execute("""SELECT snapshot FROM _rx_recovery WHERE subject='senses'
-                AND status='available' AND actor!='quality-audit'""")
+        for (snapshot,) in db.execute(
+            """SELECT snapshot FROM _rx_recovery WHERE subject='senses'
+                AND status='available' AND actor!='quality-audit'"""
+        )
         for item in json.loads(snapshot).get("senses", [])
     }
 
@@ -104,7 +106,9 @@ def _candidates(db, entry_ids, *, review_lists=False, exclusions=None):
     )
     associated = {
         r[0]
-        for r in db.execute("SELECT DISTINCT lexeme_id FROM lexeme_book_occurrences WHERE kind!='attestation'")
+        for r in db.execute(
+            "SELECT DISTINCT lexeme_id FROM lexeme_book_occurrences WHERE kind!='attestation'"
+        )
     }
     associated.update(book_refs.set_aside(db))
     associated.update(removed_sense_ids(db))
@@ -382,14 +386,8 @@ def _validate(item, value):
     }
 
 
-def _model(model):
-    if not isinstance(model, str) or not re.fullmatch(
-        r"openai/[a-zA-Z0-9._-]+[._-]astra(?:[._-][a-zA-Z0-9._-]+)?", model, re.I
-    ):
-        raise ValueError(
-            "Specify an exact openai/...-astra model from ./process.sh models"
-        )
-    return model
+# Kept for callers that validate the model in an existing audit manifest.
+_model = review_models.model_id
 
 
 def _checkpoint(work, item):
@@ -397,25 +395,26 @@ def _checkpoint(work, item):
 
 
 def _read(work, item, model):
+    return _decision(work, item, model)[0]
+
+
+def _decision(work, item, model):
     path = _checkpoint(work, item)
     if not path.is_file():
-        return None
+        return None, None
     saved = json.loads(path.read_text())
-    if saved["model"] != _model(model) or saved["fingerprint"] != repair.fingerprint(
-        [VERSION, item]
-    ):
+    if not review_models.registered(work, _model(model), saved["model"]) or saved[
+        "fingerprint"
+    ] != repair.fingerprint([VERSION, item]):
         raise ValueError("Context checkpoint mismatch")
-    return _validate(item, saved["result"])
+    return _validate(item, saved["result"]), saved["model"]
 
 
 def _run(work, items, model, workers, max_items, provider):
     config = {"model": _model(model), "version": VERSION}
-    manifest = work / "manifest.json"
-    if manifest.exists() and json.loads(manifest.read_text()) != config:
-        raise ValueError("Use the original model or a new audit name")
     if max_items is not None and max_items < 1:
         raise ValueError("max-items must be positive")
-    atomic_json(manifest, config)
+    review_models.resume(work, config)
     tasks = [
         item for item in items.values() if item["passages"] and not _glossary(item)
     ]
@@ -490,9 +489,14 @@ def _run(work, items, model, workers, max_items, provider):
 
 
 def _linked(db):
-    return set(map(tuple, db.execute("""
+    return set(
+        map(
+            tuple,
+            db.execute("""
         SELECT DISTINCT o.lexeme_id,p.book_id FROM lexeme_book_occurrences o
-        JOIN pages p ON p.id=o.page_id WHERE o.kind='attestation'""")))
+        JOIN pages p ON p.id=o.page_id WHERE o.kind='attestation'"""),
+        )
+    )
 
 
 def _plan(work, items, details, linked=()):
@@ -512,7 +516,7 @@ def _plan(work, items, details, linked=()):
         if value:
             value = _validate(item, value)
         else:
-            value = _read(work, item, model)
+            value, source = _decision(work, item, model)
         if not item["passages"]:
             state = "protected" if item["excluded"] else "no_usable_context"
         elif not value:
@@ -533,6 +537,7 @@ def _plan(work, items, details, linked=()):
                 "state": state,
             }
             if value:
+                row["model"] = source
                 row["reason"] = value["reason"]
                 row["senses"] = []
                 for sense in value["senses"]:
@@ -573,7 +578,11 @@ def _plan(work, items, details, linked=()):
                     item["passages"][sense["passage"]]["book_id"]
                     for sense in value["senses"]
                     if sense["membership"] == "present"
-                    and (item["entry"]["id"], item["passages"][sense["passage"]]["book_id"]) not in linked
+                    and (
+                        item["entry"]["id"],
+                        item["passages"][sense["passage"]]["book_id"],
+                    )
+                    not in linked
                 }
             )
             for item, value, _ in accepted
@@ -608,9 +617,15 @@ def _insert(db, accepted, audit):
             )
             records.append({"id": sid, **record})
             added += 1
-        witnessed = {r[0] for r in db.execute("""
+        witnessed = {
+            r[0]
+            for r in db.execute(
+                """
             SELECT DISTINCT p.book_id FROM lexeme_book_occurrences o
-            JOIN pages p ON p.id=o.page_id WHERE o.lexeme_id=?""", (wid,))}
+            JOIN pages p ON p.id=o.page_id WHERE o.lexeme_id=?""",
+                (wid,),
+            )
+        }
         for sense in value["senses"]:
             p = item["passages"][sense["passage"]]
             if (

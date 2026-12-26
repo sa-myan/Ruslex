@@ -1172,7 +1172,7 @@ class MorphologyTests(unittest.TestCase):
                 search.exclusion_report(db)["visible_after_excluding_all_books"], 5
             )
 
-    def test_staged_astra_is_scoped_resumable_and_abstention_stays_reviewable(self):
+    def test_staged_review_is_scoped_resumable_and_abstention_stays_reviewable(self):
         import json
         from processing import book_membership as membership
 
@@ -1202,11 +1202,20 @@ class MorphologyTests(unittest.TestCase):
         options = dict(
             model="openai/test-astra", staged=True, provider=provider, scope=scope
         )
-        with self.assertRaisesRegex(ValueError, "Astra"):
-            membership.run(
-                self.live, work, staged=True, model="openai/test-sol", max_items=2
-            )
-        self.assertEqual(membership.run(self.live, work, **options)["new_checks"], 3)
+        with self.assertRaisesRegex(ValueError, "provider/model"):
+            membership.run(self.live, work, staged=True, model="bad/", max_items=2)
+        self.assertEqual(
+            membership.run(self.live, work, max_items=1, **options)["new_checks"], 1
+        )
+        saved = {
+            p: p.read_bytes() for p in work.glob("*.json") if p.name != "manifest.json"
+        }
+        self.assertEqual(len(saved), 1)
+        options["model"] = "antigravity/other-reviewer"
+        with self.assertRaisesRegex(ValueError, "settings changed"):
+            membership.run(self.live, work, **dict(options, scope={(1, 1)}))
+        self.assertEqual(membership.run(self.live, work, **options)["new_checks"], 2)
+        self.assertEqual({p: p.read_bytes() for p in saved}, saved)
         self.assertEqual(membership.run(self.live, work, **options)["new_checks"], 0)
         self.assertEqual(sorted(calls), [1, 3, 3])
         with self.assertRaises(ValueError):
@@ -1223,10 +1232,42 @@ class MorphologyTests(unittest.TestCase):
         )
         self.assertEqual(report["applied"], {"present": 1, "uncertain": 2})
         with read_database(self.live) as db:
+            self.assertEqual(
+                dict(
+                    db.execute(
+                        "SELECT model, count(*) FROM lexeme_book_checks GROUP BY model"
+                    )
+                ),
+                {"openai/test-astra": 1, "antigravity/other-reviewer": 2},
+            )
             self.assertEqual(queue.counts(db), {"pending": 1})
             item = queue.next_item(db, "pending", 0)
             self.assertFalse(item["stale"])
         self.assertEqual(membership.run(self.live, work, **options)["new_checks"], 0)
+
+    def test_staged_resume_uses_saved_model_if_omitted(self):
+        import contextlib
+        import io
+        import json
+        from processing import cli, book_membership
+
+        with patch.multiple(cli, WORK_ROOT=self.root, LIVE_DB=self.live), patch.object(
+            book_membership, "run", return_value={}
+        ) as run, contextlib.redirect_stdout(io.StringIO()):
+            work = cli.workspace_dir("saved") / "staged-reference-review"
+            work.mkdir(parents=True)
+            (work / "manifest.json").write_text(json.dumps({"model": "provider/saved"}))
+            cli.main(
+                [
+                    "book-reference-review",
+                    "run",
+                    "saved",
+                    "--review-staged",
+                    "--max-items",
+                    "2",
+                ]
+            )
+            self.assertEqual(run.call_args.kwargs["model"], "provider/saved")
 
     def test_import_second_pass_uses_receipt_and_will_not_restart(self):
         import contextlib

@@ -4,7 +4,7 @@ import json
 import re
 
 from lexicon_core import book_refs, lexical, repair, russian_text
-from . import identity_audit as audit, identity_cases, context_meanings as cm
+from . import identity_audit as audit, identity_cases, context_meanings as cm, review_models
 
 
 def _witness(folder, model, event, case):
@@ -17,7 +17,7 @@ def _witness(folder, model, event, case):
         saved = json.loads(path.read_text())
         result = saved["result"]
         if (
-            saved["model"] != model
+            not review_models.registered(folder, model, saved["model"])
             or result.get("case") != key
             or result.get("confidence") != "high"
             or result.get("decision") != "reconsider"
@@ -48,12 +48,12 @@ def _witness(folder, model, event, case):
             ):
                 continue
             matches.setdefault((p["page_id"], quote), []).append(
-                (p["surface"] != case["lemma"], i, quote)
+                (p["surface"] != case["lemma"], i, quote, saved["model"])
             )
     if len(matches) != 1 or len(reviewed_quotes) != 1:
         return None
-    _, i, quote = min(next(iter(matches.values())))
-    return i, quote
+    _, i, quote, source = min(next(iter(matches.values())))
+    return i, quote, source
 
 
 def plan(db, root, requests, fresh):
@@ -119,7 +119,7 @@ def plan(db, root, requests, fresh):
         if not witness:
             held[key] = "no unique current match for the saved passage"
             continue
-        index, quote = witness
+        index, quote, source = witness
         p = c["passages"][index]
         # Require a geographical analysis for inflections. Exact names absent
         # from the morphology dictionary still need an explicit reviewed quote.
@@ -150,7 +150,7 @@ def plan(db, root, requests, fresh):
             meaning=gloss,
             event=f"undo-{event}",
             confidence="high",
-            reason=f"Reviewed place use only: {gloss}. Quote from {model} undo-{event}.",
+            reason=f"Reviewed place use only: {gloss}. Quote from {source} undo-{event}.",
         )
         actions = audit._actions(db, c, result, reviewed_place=True)
         if actions != ["meaning", "reference"]:

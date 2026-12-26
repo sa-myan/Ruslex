@@ -650,7 +650,7 @@ contextual lines containing an exact headword on previously unreviewed pages.
 The scope only covers entries with recorded provenance and no confirmed book
 source. It prioritizes pages with existing provenance, with at most two
 candidate pages per entry and book in a run's initial scan. Run requires
-`--max-items` and an exact Astra model ID from the available OpenCode models.
+`--max-items` and a full provider/model ID for the first run.
 The provider stays on that model. Inspect `positive_proposals` and their
 verbatim quotes with `plan --review-new-ocr` before any confirmed apply.
 Run and plan leave the live dictionary untouched.
@@ -724,7 +724,7 @@ entry with a link to any book is already out of scope. Run this after
 
 ```sh
 ./process.sh identity-audit plan gaps_v1 --scope gaps
-./process.sh identity-audit run gaps_v1 --scope gaps --model openai/gpt-6.3-astra --workers 2
+./process.sh identity-audit run gaps_v1 --scope gaps --model openai/gpt-6.2-sol --workers 2
 ./process.sh identity-audit plan gaps_v1 --scope gaps --details
 ./process.sh identity-audit apply gaps_v1 --scope gaps --confirm
 ./process.sh book-gaps
@@ -779,10 +779,10 @@ itself to credit a book.
 For an existing dictionary with the saved `gaps_v1` workspace, run
 
 ```bash
-./process.sh dictionary-finish --confirm --reuse gaps_v1 --model openai/gpt-6.3-astra
+./process.sh dictionary-finish --confirm --reuse gaps_v1 --model openai/gpt-6.2-sol
 ```
 
-Use the same workspace and model on a restart. Omit `--reuse gaps_v1` to
+Keep the workspace on restart. You can change `--model` for unfinished work. Omit `--reuse gaps_v1` to
 skip first-link work. Omit `--model` to run offline, applying only validated
 local repairs and any requested saved first-link decisions. The default is
 two workers. Use `--workers 1` to reduce peak memory.
@@ -796,13 +796,15 @@ two workers. Use `--workers 1` to reduce peak memory.
    inflection of the same noun or verb, it can correct the indexed form while
    retaining the quotation and archiving the old record. Two plausible
    forms, a conflicting reading or protected evidence prevent this repair.
-3. With Astra enabled, the read-only worker asks about competing grammatical
+3. With a model selected, the read-only worker asks about competing grammatical
    readings of one occurrence, missing homograph definitions with evidence,
    and possible duplicate expressions with matching glosses but different
    explanations. Entry information and source passages go to the provider.
    The SQLite file stays on the server. The worker saves decisions including
    abstentions under `processing/audits/dictionary-review/checks` by model
-   and evidence revision. An interruption leaves completed checks reusable.
+   and evidence revision. On restart, the worker also looks up checks from
+   previous reviewers, including checkpoints saved before model switching
+   was supported. It preserves the original reviewer for each result.
 4. The network-disabled promoter reconstructs the proposals, verifies exact
    quotations for occurrence and definition decisions, and checks that the
    chosen reading already owns the disputed occurrence. It records rejected
@@ -979,8 +981,8 @@ examples, components and senses. A single occurrence claimed for competing
 grammatical readings is withheld during candidate review. Promotion rechecks
 additions against the database, including older prepared workspaces, and stops
 on a conflict. Every successful `book-finish` now runs the verified dictionary
-cleanup after the final reference stage. Only a configured
-`RUSLEX_REFERENCE_MODEL` enables the additional ambiguity review. A clean
+cleanup after the final reference stage. Use `book-finish NAME --confirm --model PROVIDER/MODEL`
+for additional ambiguity review. `RUSLEX_REFERENCE_MODEL` remains optional. A clean
 automatic pass cannot establish every translation or resolve every homograph.
 
 ### Check comparative components and quantity senses
@@ -1197,7 +1199,7 @@ A matching meaning proposal is still subject to identity review.
 Historical checks in `other_unconfirmed_history` can overlap and may concern
 older versions of a page. No entry is hidden or modified by this report.
 
-### Optional Astra review of staged references
+### Optional model review of staged references
 
 After confirming the offline scan, check only the remaining eligible pairs.
 Use a dedicated audit name. A run writes checkpoints in the processing
@@ -1206,12 +1208,16 @@ workspace. Preview the proposed passages before applying.
 ```sh
 ./process.sh book-reference-review plan staged_refs_v1 --review-staged
 ./process.sh book-reference-review run staged_refs_v1 --review-staged \
-  --model openai/gpt-6.3-astra --workers 2 --max-items 20
+  --model openai/gpt-6.2-sol --workers 2 --max-items 20
 ./process.sh book-reference-review plan staged_refs_v1 --review-staged
 ./process.sh book-reference-review apply staged_refs_v1 --review-staged --confirm
 ```
 
-Repeat the run with the same name and model to continue. The staged audit
+Repeat the run with the same name and scope to continue. Omit `--model` on
+resume to use the last reviewer, or supply a different provider/model ID from
+`./process.sh models` or `./process.sh antigravity models`. Existing results
+keep their original model IDs. Only unfinished or changed evidence needs
+new checks. The staged audit
 can search beyond two pages for each unresolved entry and book, stopping
 at the first positive witness. The item limit counts new checks. Add
 `--compact` to omit the list of positive quotations. New positives require
@@ -1256,11 +1262,11 @@ After deploying core version 9, use the workspace containing your existing
 identity audit. This pass has separate checkpoints and never edits senses,
 notes, prior rejections or accepted examples. It reuses current identity
 decisions before requesting additional name checks. Plan and apply work
-offline. Run uses the requested Astra model.
+offline. Run uses the requested model.
 
 ```sh
 ./process.sh identity-audit plan gaps_v1 --scope usage
-./process.sh identity-audit run gaps_v1 --scope usage --model openai/gpt-6.3-astra --workers 2
+./process.sh identity-audit run gaps_v1 --scope usage --model openai/gpt-6.2-sol --workers 2
 ./process.sh identity-audit plan gaps_v1 --scope usage --details
 ./process.sh identity-audit apply gaps_v1 --scope usage --confirm
 ./process.sh book-reconcile --all-books --compact
@@ -1297,7 +1303,7 @@ no repeat import, promotion, or quality audit.
 ~~~sh
 ./process.sh context-meanings plan gaps_v1
 ./process.sh context-meanings plan gaps_v1 --entry-id 1505 --details
-./process.sh models | grep -i astra
+./process.sh models
 ~~~
 
 The offline plan includes proposals, quotes, page numbers, and separate
@@ -1309,21 +1315,21 @@ The scanner looks for headwords and inflections in all saved pages. It
 prefers different pages and structured material, retaining up to 12 passages
 per entry. An explicit, uncontested bilingual infinitive row such as
 `бежать – to run` can supply the translation directly. AI is optional.
-If `remaining_ai_entries` is positive, use the exact OpenCode Astra model ID
+If `remaining_ai_entries` is positive, use a full provider/model ID
 from the list above for contextual disambiguation.
 
 ~~~sh
-read -r -p 'Enter the full Astra model ID from OpenCode > ' ASTRA
-./process.sh context-meanings run gaps_v1 --model "$ASTRA" --max-items 5
+read -r -p 'Enter the full provider/model ID > ' REVIEW_MODEL
+./process.sh context-meanings run gaps_v1 --model "$REVIEW_MODEL" --max-items 5
 ./process.sh context-meanings plan gaps_v1
-./process.sh context-meanings run gaps_v1 --model "$ASTRA" --workers 2
+./process.sh context-meanings run gaps_v1 --model "$REVIEW_MODEL" --workers 2
 ./process.sh context-meanings plan gaps_v1
 ~~~
 
 Run uses the read-only worker and disables provider fallback. Each new
 item is one entry, with one retry for an invalid answer. A limit applies to
-new AI items only. The same name and model reuse unchanged checkpoints,
-including abstentions. A different model requires another audit name.
+new AI items only. Keep the name and scope to reuse unchanged checkpoints,
+including abstentions, even if you choose another model.
 The command also supports `background` and `status`. The audit stores
 private results under `/work/NAME/context-meanings/`.
 
@@ -1377,12 +1383,12 @@ analyses, editor decisions and other objections stay excluded on that page.
 The model must quote the item with neighbours and can abstain. Even a supported
 meaning leaves the example rejection and book-membership block in place.
 
-Use the exact Astra ID from OpenCode and the same flag throughout this
+Use a full provider/model ID and the same scope flag throughout this
 separate pass. Check the plan before applying. For example, to review one
 entry while preserving the main audit, use the following commands.
 
 ~~~sh
-./process.sh context-meanings run gaps_v1 --review-lists --entry-id 1341 --model "$ASTRA"
+./process.sh context-meanings run gaps_v1 --review-lists --entry-id 1341 --model "$REVIEW_MODEL"
 ./process.sh context-meanings plan gaps_v1 --review-lists --entry-id 1341
 ./process.sh context-meanings apply gaps_v1 --review-lists --entry-id 1341 --confirm
 ~~~
@@ -1396,24 +1402,24 @@ Deploy core version 7 before using this audit. Use the name of your earlier
 context-meanings workspace in place of `gaps_v1`. Current saved decisions are
 read as background. The new checks are separate and leave old results intact.
 A different original name works too. With no context manifest the identity audit
-runs without those proposals. Check the predicted workload before calling Astra.
+runs without those proposals. Check the predicted workload before calling the model.
 
 ```bash
 ./process.sh identity-audit status gaps_v1 --scope rejects
 ./process.sh identity-audit status gaps_v1 --scope geography
 ./process.sh identity-audit status gaps_v1
-ASTRA=openai/gpt-6.3-astra
-./process.sh identity-audit run gaps_v1 --scope rejects --model "$ASTRA" --workers 2
+REVIEW_MODEL=openai/gpt-6.2-sol
+./process.sh identity-audit run gaps_v1 --scope rejects --model "$REVIEW_MODEL" --workers 2
 ./process.sh identity-audit plan gaps_v1 --scope rejects
-./process.sh identity-audit run gaps_v1 --scope geography --model "$ASTRA" --workers 2
+./process.sh identity-audit run gaps_v1 --scope geography --model "$REVIEW_MODEL" --workers 2
 ./process.sh identity-audit plan gaps_v1 --scope geography
-./process.sh identity-audit run gaps_v1 --model "$ASTRA" --workers 2
+./process.sh identity-audit run gaps_v1 --model "$REVIEW_MODEL" --workers 2
 ./process.sh identity-audit plan gaps_v1
 ```
 
 - `rejects` checks manual OCR exclusions from the web and CLI, recoverable
   vocabulary and sense deletions (including previously hidden entries), and
-  rejected textbook references. Astra sees relevant excerpts and comparable
+  rejected textbook references. The selected model sees relevant excerpts and comparable
   admissions where available. Private editor notes and reviewer IDs stay local.
   Look for `reconsider`. Use `--details` to include upheld items and source text.
   Unmatched cases stay at `no_context`. This scope cannot write any decisions.
@@ -1435,10 +1441,10 @@ ASTRA=openai/gpt-6.3-astra
   alternative reference requires an existing target, an exact headword in
   context and an active meaning. Applying it preserves the original entry.
   The audit never merges entries or rewrites an existing definition or POS.
-- `run` uses the specified Astra model, without fallback. Add `--max-items 5`
+- `run` uses the specified model, without fallback. Add `--max-items 5`
   to sample, then repeat without the limit. Reports and original quotations
   are private. `status` gives counts. `plan` shows decisions and proposed actions.
-  A changed case requires a fresh check. Use the same audit name and model to
+  A changed case requires a fresh check. Use the same audit name and scope to
   resume. Stop other writers and finish import promotion before applying.
 
 To inspect one case, substitute a case from your plan. Apply only after

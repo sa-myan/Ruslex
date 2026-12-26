@@ -280,6 +280,17 @@ class IdentityTests(unittest.TestCase):
                 self.task("run", scope="imported-gaps", provider=None)["new_checks"], 0
             )
 
+    def test_resume_with_another_model_keeps_prior_identity_sources(self):
+        self.assertEqual(self.task("run", selected=["entry-2"])["new_checks"], 1)
+        other = "other/catalog/flash"
+        self.assertEqual(self.task("run", model=other)["new_checks"], 2)
+        self.assertEqual(self.task("run", model=MODEL, provider=self.fail)["new_checks"], 0)
+        self.assertEqual(self.task("run", scope="gaps", model=other, provider=self.fail)["new_checks"], 0)
+        self.task("apply", selected=["entry-1","entry-2"],confirmed=True)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(dict(db.execute("SELECT lexeme_id,model FROM lexeme_names")), {1:other,2:MODEL})
+            self.assertEqual(db.execute("SELECT model FROM lexeme_book_checks WHERE lexeme_id=2").fetchone()[0],MODEL)
+
     def test_place_and_organization(self):
         before = self.path.read_bytes()
         self.assertEqual(self.task("run", scope="geography")["new_checks"], 1)

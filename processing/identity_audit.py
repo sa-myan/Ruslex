@@ -1,10 +1,10 @@
-"""Checkpointed Astra identity audit. Manual reversals are never executable."""
+"""Checkpointed identity audit. Manual reversals are never executable."""
 
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from lexicon_core import book_refs, repair, russian_text
-from . import context_meanings as cm, identity_cases, quality
+from . import context_meanings as cm, identity_cases, quality, review_models
 from .parallel import process_batches
 from .progress import AIProgress
 from .provider import opencode, requested_model_only, response_model, ModelResponseError
@@ -114,10 +114,7 @@ def validate(case, value, manual):
 
 def _review(cases, work, manual, model, workers, limit, provider, *, background=None):
     config = {"version": VERSION, "model": cm._model(model)}
-    path = work / "manifest.json"
-    if path.exists() and json.loads(path.read_text()) != config:
-        raise ValueError("Use the original model or a new audit name")
-    atomic_json(path, config)
+    review_models.resume(work, config)
     tasks = [c for c in cases.values() if c["passages"]]
     pending = []
     for c in tasks:
@@ -219,17 +216,21 @@ def checkpoint(work, c):
 
 
 def _read(work, case, model, manual):
+    return _decision(work, case, model, manual)[0]
+
+
+def _decision(work, case, model, manual):
     path = checkpoint(work, case)
     if not path.exists():
-        return None
+        return None, None
     saved = json.loads(path.read_text())
     if (
         not model
         or saved["revision"] != repair.fingerprint(case)
-        or saved["model"] != model
+        or not review_models.registered(work, model, saved["model"])
     ):
         raise ValueError("Audit checkpoint mismatch")
-    return validate(case, saved["result"], manual)
+    return validate(case, saved["result"], manual), saved["model"]
 
 
 def _can_link(db, wid, p):
@@ -409,7 +410,7 @@ def _plan(db, work, cases, manual, details):
     proposals = []
     ready = []
     for c in cases.values():
-        r = _read(work, c, model, manual)
+        r, source = _decision(work, c, model, manual)
         row = {
             "case": c["case"],
             "lemma": c["lemma"],
@@ -420,8 +421,8 @@ def _plan(db, work, cases, manual, details):
         if r:
             actions = [] if manual else _actions(db, c, r)
             if actions:
-                ready.append((c, r, actions))
-            row.update(r, actions=actions)
+                ready.append((c, r, actions, source))
+            row.update(r, actions=actions, model=source)
             if c.get("earlier_review") and c["earlier_review"].get("senses"):
                 row["previous_proposal"] = [
                     s["meaning"] for s in c["earlier_review"]["senses"]
@@ -447,9 +448,13 @@ def _plan(db, work, cases, manual, details):
         for item in ready
         if item[2] in (["person"], ["organization"], ["geography"])
     ]
+    # Preserve pending approval tokens from single-model workspaces.
+    label_sources = {item[3] for item in labels}
+    signature = ([labels[0][3], [item[:3] for item in labels]]
+                 if len(label_sources) == 1 else labels)
     return {
         "labels_only": len(labels),
-        "labels_token": repair.fingerprint([model, labels])[:24] if labels else None,
+        "labels_token": repair.fingerprint(signature)[:24] if labels else None,
         "by_decision": dict(counts),
         "cases": len(cases),
         "ready": len(ready),
@@ -643,7 +648,12 @@ def execute(
                     )
                 }
             else:
-                applied = _apply(db, ready, report["model"], root.name)
+                by_model = defaultdict(list)
+                for c, r, actions, source in ready:
+                    by_model[source].append((c, r, actions))
+                applied = Counter()
+                for source, batch in by_model.items():
+                    applied.update(_apply(db, batch, source, root.name))
             return {
                 "backup": str(backup),
                 "applied": applied,

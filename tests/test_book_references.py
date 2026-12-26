@@ -85,10 +85,10 @@ class BookReferenceTests(unittest.TestCase):
         self.assertEqual(again["live_mutation"], "none")
         self.assertEqual(again["proposed_references"], [])
 
-    def test_fresh_ocr_review_only_sends_new_context_to_astra(self):
+    def test_fresh_ocr_review_only_sends_new_context_to_reviewer(self):
         from processing.provider import models_for
 
-        astra = "openai/test-astra"
+        reviewer = "openrouter/vendor/model:free"
         with sqlite3.connect(self.live) as db:
             db.executemany("INSERT INTO lexemes(id,lemma,pos) VALUES(?,?,?)",
                            [(6, "том", "NOUN"), (7, "деньги", "NOUN")])
@@ -105,11 +105,11 @@ class BookReferenceTests(unittest.TestCase):
             db.execute("INSERT INTO lexeme_book_prior VALUES(?,?,?,?,?,?,?,?)",
                        book_refs.prior_row((6, 4, "том"), "previous", "remove",
                                            "The demonstrative form.", "legacy"))
-        work = self.root / "astra-fresh"
+        work = self.root / "reviewer-fresh"
         calls = []
 
         def provider(prompt, model, executable, timeout):
-            self.assertEqual(models_for(model), (astra,))
+            self.assertEqual(models_for(model), (reviewer,))
             data = json.loads(prompt.split("INPUT:\n", 1)[1])
             self.assertEqual(data["page"], "Она копит деньги на ремонт квартиры.")
             calls.extend(entry["word"]["id"] for entry in data["entries"])
@@ -123,20 +123,20 @@ class BookReferenceTests(unittest.TestCase):
         self.assertEqual(book_membership.plan(
             self.live, work, fresh=True, entry_ids=ids,
         )["eligible_missing_pairs"], 1)
-        with self.assertRaisesRegex(ValueError, "Astra"):
-            book_membership.run(self.live, work, model="openai/test-sol",
+        with self.assertRaisesRegex(ValueError, "provider/model"):
+            book_membership.run(self.live, work, model="missing-provider",
                                 fresh=True, max_items=1, provider=provider)
         with patch.dict(os.environ, {
-            "RUSLEX_AI_PRIMARY_MODEL": astra,
+            "RUSLEX_AI_PRIMARY_MODEL": reviewer,
             "RUSLEX_AI_FALLBACK_MODEL": "antigravity/something-else",
         }):
-            result = book_membership.run(self.live, work, model=astra, fresh=True,
+            result = book_membership.run(self.live, work, model=reviewer, fresh=True,
                                          max_items=2, entry_ids=ids, provider=provider)
-            book_membership.run(self.live, work, model=astra, fresh=True,
+            book_membership.run(self.live, work, model="openai/other", fresh=True,
                                 max_items=2, entry_ids=ids, provider=provider)
         self.assertEqual(calls, [7])
         self.assertEqual(result["positive_proposals"][0]["page_id"], 5)
-        self.assertEqual(result["positive_proposals"][0]["model"], astra)
+        self.assertEqual(result["positive_proposals"][0]["model"], reviewer)
 
         with self.assertRaisesRegex(ValueError, "same fresh OCR option"):
             book_membership.apply(self.live, work, self.root / "backups", confirmed=True)

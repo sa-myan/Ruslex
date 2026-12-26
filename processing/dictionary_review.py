@@ -9,7 +9,13 @@ import json
 import re
 
 from lexicon_core import book_refs, lexical, repair, word_usage
-from . import citation_repair, context_meanings, expression_identity, quality
+from . import (
+    citation_repair,
+    context_meanings,
+    expression_identity,
+    quality,
+    review_models,
+)
 from .dictionary_audit import Audit
 from .occurrence_guard import tokens
 from .parallel import process_batches
@@ -228,18 +234,38 @@ def _path(work, model, case):
 
 
 def saved(work, model, case):
-    path = _path(work, model, case)
-    if not path.exists():
-        return None
-    record = json.loads(path.read_text())
-    if record["model"] != model or record["revision"] != path.stem:
-        raise ValueError("Dictionary review revision mismatch")
-    return validate(case, record["response"])
+    # Old filenames include the reviewer. Verify against the original ID
+    # rather than rewriting the checkpoint under a replacement model.
+    for source in _reviewers(work, model):
+        path = _path(work, source, case)
+        if not path.is_file():
+            continue
+        record = json.loads(path.read_text())
+        if record["model"] != source or record["revision"] != path.stem:
+            raise ValueError("Dictionary review revision mismatch")
+        return dict(validate(case, record["response"]), model=source)
+    return None
+
+
+def _reviewers(work, model):
+    index = work / "reviewers.json"
+    if index.is_file():
+        previous = json.loads(index.read_text())
+    else:
+        # Discover pre-upgrade checks once, even when interrupted mid-run.
+        previous = sorted(
+            {
+                json.loads(p.read_text())["model"]
+                for p in (work / "checks").glob("*.json")
+            }
+        )
+    return list(dict.fromkeys([model, *(review_models.model_id(m) for m in previous)]))
 
 
 def run(live, work, model, workers, provider=opencode):
     context_meanings._model(model)
     with quality.lock(work):
+        atomic_json(work / "reviewers.json", _reviewers(work, model))
         with read_database(live) as db:
             db.execute("BEGIN")
             audit = Audit(db).scan()

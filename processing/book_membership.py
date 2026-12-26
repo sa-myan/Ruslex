@@ -5,13 +5,12 @@ pair. Teaching-format removals can be reviewed separately. Workers never write
 the live DB.
 """
 import json
-import re
 from collections import Counter, defaultdict, deque
 from contextlib import nullcontext
 
 from lexicon_core import book_refs, repair
 from lexicon_core.reference_review import TEACHING_FORMAT, EXAMPLE_LIMITATION, LEXICAL_REJECTION
-from . import book_reference_scan, quality, reference_material, staged_references
+from . import book_reference_scan, quality, reference_material, staged_references, review_models
 from .storage import atomic_json, read_database, write_database
 from .pronunciations import _backup, _check
 from .provider import opencode, ModelResponseError, ContextLimit, response_model, requested_model_only
@@ -236,14 +235,13 @@ def reuse(db, root):
 
 def run(source, work, *, model, workers=1, max_items=None, provider=opencode,
         timeout=240, teaching=False, fresh=False, staged=False, scope=None, entry_ids=()):
-    if (fresh or staged) and not re.search(r"(?:^|[-._])astra(?:$|[-._])", model.rsplit("/", 1)[-1], re.I):
-        raise ValueError("Fresh OCR review requires the full ID of an Astra model")
+    if fresh or staged:
+        review_models.model_id(model)
     if (fresh or staged) and max_items is None and scope is None:
         raise ValueError("Set --max-items to bound the fresh OCR review")
     if not 1 <= workers <= MAX_WORKERS or (max_items is not None and max_items < 1):
         raise ValueError("Invalid workers or item limit")
     with quality.lock(work):
-        manifest = work / "manifest.json"
         settings = {"model": model, "version": 1}
         if teaching:
             settings["review_teaching_material"] = True
@@ -255,9 +253,7 @@ def run(source, work, *, model, workers=1, max_items=None, provider=opencode,
             settings["review_staged"] = True
             settings["entry_ids"] = sorted(set(entry_ids))
             settings["scope"] = repair.fingerprint(sorted(scope)) if scope is not None else None
-        if manifest.exists() and json.loads(manifest.read_text()) != settings:
-            raise ValueError("Review settings changed; use a new review name")
-        atomic_json(manifest, settings)
+        review_models.resume(work, settings)
         with read_database(source) as db:
             policy = staged_references.ReviewPolicy.current(db, staged)
             groups, blocked, _ = candidates(db, teaching=teaching, fresh=fresh, staged=staged, scope=scope, entry_ids=entry_ids)
@@ -516,7 +512,7 @@ def apply(source, work, backups, *, confirmed, holds=(), teaching=False, fresh=F
                 ).rowcount
                 changes[row[4]] += changed
                 if staged and changed:
-                    if row[12] != settings["model"]:
+                    if row[12] not in review_models.sources(settings):
                         raise ValueError("Staged membership model changed")
                     staged_references.apply_check(db, item, row)
                 if teaching and row[4] == "present" and changed:

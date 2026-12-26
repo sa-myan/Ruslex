@@ -1428,10 +1428,15 @@ class DictionaryAuditTests(unittest.TestCase):
         self.prepare_finish()
         result = review.run(self.live, self.work, self.model, 2, self.review_provider)
         self.assertEqual(result["by_kind"], dict(owner=2, definition=1, duplicate=1))
+        # An older server only has model-specific files and no reviewer index.
+        (self.work / "reviewers.json").unlink()
+        old = {p: p.read_bytes() for p in (self.work / "checks").glob("*.json")}
+        other = "openrouter/another/large:free"
         self.assertEqual(
-            review.run(self.live, self.work, self.model, 1, self.fail)["new_checks"], 0
+            review.run(self.live, self.work, other, 1, self.fail)["new_checks"], 0
         )
-        report = finish.finish(self.live, self.backups, self.work, self.model)
+        self.assertEqual({p: p.read_bytes() for p in old}, old)
+        report = finish.finish(self.live, self.backups, self.work, other)
         self.assertEqual(report["remaining_automatic_repairs"], 0)
         self.assertEqual(
             report["applied"], dict(add_gloss=2, retire_reference=2, group_expression=1)
