@@ -313,12 +313,16 @@ class Audit:
     def _reassign(self, key, data, page, reason, count, context=None):
         if key in self.protected:
             return False
-        if count != 1 and (not context or reason != "reference_grammar"):
+        if not count or (count > 1 and not context):
             return False
         wid = key[0]
         dest = self.destinations.find(
             wid, data, page, reason, repeated_quote=context if count > 1 else None
         )
+        if not dest and reason == "different_expression":
+            dest = self.destinations.independent_expression(
+                self.db, wid, data, page, context
+            )
         if not dest:
             return False
         self.actions.append(
@@ -398,7 +402,12 @@ class Audit:
                 context = contexts.get(key, "")
                 if reason:
                     if reason == "different_expression" and self._reassign(
-                        key, data, page, reason, count
+                        key,
+                        data,
+                        page,
+                        reason,
+                        count,
+                        context if key not in competing else None,
                     ):
                         continue
                     if (
@@ -418,7 +427,13 @@ class Audit:
                             )
                         )
                     else:
-                        self.issue(wid, reason, protected=key in self.protected, **data)
+                        self.issue(
+                            wid,
+                            reason,
+                            protected=key in self.protected,
+                            occurrences=count,
+                            **data,
+                        )
                     continue
                 if not count:
                     if key not in self.protected and _embedded_only(
@@ -722,6 +737,16 @@ class Audit:
                 )
                 for a in list(sample.values())[:6]
             ]
+            result["expression_changes"] = [
+                f"page ID {a['page_id']} · {a['lemma']} ≠ {a['surface']} · "
+                + (
+                    f"retained on page ID {a['supported_page']}"
+                    if "supported_page" in a
+                    else f"moved to entry {a['target']}"
+                )
+                for a in self.actions
+                if a.get("reason") == "different_expression"
+            ][:12]
             result["grammar_changes"] = [
                 (
                     f"page ID {a['page_id']} · {a['lemma']} · entry {a['entry_id']} → "
@@ -756,6 +781,54 @@ class Audit:
                 )
             )[:8]
         return result
+
+    def compact_review(self):
+        """One row per spelling. Only include brief, relevant source text."""
+        rows = defaultdict(list)
+        for h in self.held:
+            reason, wid, lemma = h["reason"], h["entry_id"], h["lemma"]
+            ids = h.get("entries", [wid])
+            key = (
+                lemma
+                + " "
+                + "/".join(f"{i}-{self.words[i]['pos']}" for i in sorted(ids))
+            )
+            if reason == "shared_gloss":
+                info = "shared " + h["meaning"][:50]
+            elif reason == "homograph_without_gloss":
+                info = f"{wid} lacks a gloss"
+            elif reason == "component_mismatch":
+                info = f"{h['surface']} in {h['expression']}"
+            elif "page_id" in h:
+                page = h["page_id"]
+                if reason == "shared_single_occurrence":
+                    source = self.db.execute(
+                        "SELECT markdown FROM pages WHERE id=?", (page,)
+                    ).fetchone()[0]
+                    text = _nearby(source, h["surface"])
+                elif reason == "different_expression":
+                    owner = citation_repair.expression_owner(lemma, h["surface"])
+                    targets = self.destinations.owners.get(owner, [])
+                    status = (
+                        "ambiguous"
+                        if not owner
+                        else ("no entry" if not targets else str(targets))
+                    )
+                    text = f"{h['surface']} → {owner or '?'} ({status})"
+                else:
+                    text = h.get("surface", "")
+                    if h.get("excerpt"):
+                        text += " · " + " ".join(h["excerpt"].split())[:72]
+                info = f"page {page} {text}"
+                if h.get("protected"):
+                    info += " [protected]"
+            else:
+                info = str(
+                    h.get("text") or h.get("detail") or h.get("surface") or reason
+                )[:90]
+            if info not in rows[key]:
+                rows[key].append(info)
+        return [key + " · " + " | ".join(rows[key]) for key in sorted(rows)]
 
     def apply(self):
         components = [a for a in self.actions if a["action"] == "component"]
@@ -814,7 +887,30 @@ class Audit:
             raise RuntimeError("Unexpected change to book references. Rolled back.")
 
 
-def run(live, backups, *, confirmed=False, details=False):
+def _nearby(page, surface):
+    """Keep the contested occurrence in the window even on a long page."""
+    tokens = list(book_gaps.TOKEN.finditer(book_refs.citation_text(page)))
+    keys = [usage.key(t[0]) for t in tokens]
+    parts = surface.split()
+    for i, token in enumerate(tokens):
+        if keys[i : i + len(parts)] == parts:
+            start, end = token.start(), tokens[i + len(parts) - 1].end()
+            return " ".join(page[max(0, start - 34) : end + 44].split())
+    return surface
+
+
+def _compact(result, audit):
+    omit = {"sample", "grammar_sample", "quantity_holds"}
+    if "held_after" in result:
+        omit.add("held")
+    report = {
+        key: value for key, value in result.items() if key not in omit and value != []
+    }
+    report["open_by_lemma"] = audit.compact_review()
+    return report
+
+
+def run(live, backups, *, confirmed=False, details=False, compact=False):
     russian_text.analyzer()
     with write_database(live) if confirmed else read_database(live) as db:
         db.execute("BEGIN")
@@ -822,7 +918,7 @@ def run(live, backups, *, confirmed=False, details=False):
         audit = Audit(db).scan()
         result = audit.summary(details)
         if not confirmed or not audit.actions:
-            return result
+            return _compact(result, audit) if compact else result
         db.rollback()
         backup = _backup(live, backups, "dictionary-audit")
         db.execute("BEGIN IMMEDIATE")
@@ -833,7 +929,7 @@ def run(live, backups, *, confirmed=False, details=False):
         if after.actions:
             raise RuntimeError("Repairs did not converge. Rolled back.")
         _check(db)
-        return dict(
+        result = dict(
             result,
             live_mutation="backup_guarded_repair",
             backup=str(backup),
@@ -846,3 +942,4 @@ def run(live, backups, *, confirmed=False, details=False):
             verified_remaining_repairs=len(after.actions),
             held_after=after.summary(False)["held"],
         )
+        return _compact(result, after) if compact else result

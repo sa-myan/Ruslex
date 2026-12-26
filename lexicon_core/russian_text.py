@@ -206,18 +206,71 @@ _STRESS_GROUP = re.compile(
 )
 
 
+@lru_cache(maxsize=2048)
+def _possessive_group(raw):
+    """Recognize textbook groups like мой_друг and моя_подруга.
+
+    A bare underscore also occurs in identifiers. Require a Russian
+    possessive or чей plus a noun agreeing in gender, case and number.
+    """
+    parts = raw.split("_")
+    if parts[0].casefold() in {"это", "вот"}:
+        parts = parts[1:]
+    if not 2 <= len(parts) <= 4 or any(part.isupper() for part in parts):
+        return False
+    try:
+        morph = analyzer()
+    except ImportError:
+        return False
+    heads = [
+        p.tag
+        for p in morph.parse(parts[0])
+        if p.is_known
+        and p.tag.POS == "ADJF"
+        and p.normal_form in {"мой", "твой", "наш", "ваш", "свой", "чей"}
+    ]
+    for i, part in enumerate(parts[1:], 1):
+        if not heads:
+            return False
+        pos = "NOUN" if i == len(parts) - 1 else "ADJF"
+        tags = [p.tag for p in morph.parse(part) if p.is_known and p.tag.POS == pos]
+        heads = [
+            h
+            for h in heads
+            if any(
+                h.case == t.case
+                and h.number == t.number
+                and (h.number == "plur" or h.gender == t.gender)
+                for t in tags
+            )
+        ]
+    return bool(heads)
+
+
+def _read_group(match):
+    raw = match[0]
+    if any(c in ACCENTED or c in "\u0300\u0301" for c in raw):
+        return raw.replace("_", " ")
+    # Avoid recognizing an isolated part of a URL, path or identifier.
+    text = match.string
+    if (match.start() and text[match.start() - 1] in "/\\@#`-") or re.match(
+        r"(?:[/\\`-]|\.\w)", text[match.end() :]
+    ):
+        return raw
+    return raw.replace("_", " ") if _possessive_group(raw) else raw
+
+
+def pronunciation_groups(text):
+    if "_" not in text:
+        return text
+    return _STRESS_GROUP.sub(_read_group, text)
+
+
 def citation_text(text):
     # Footnotes must be separated before OCR repair, otherwise the mixed
     # token словáрь¹ cannot be recognized. Ignore unstressed identifiers.
     text = _MARKUP.sub(lambda m: " " * len(m[0]), text)
-    if "_" in text:
-        text = _STRESS_GROUP.sub(
-            lambda m: m[0].replace("_", " ")
-            if any(c in ACCENTED or c in "\u0300\u0301" for c in m[0])
-            else m[0],
-            text,
-        )
-    return ocr_stress(text)
+    return ocr_stress(pronunciation_groups(text))
 
 
 def mixed_tokens(text):

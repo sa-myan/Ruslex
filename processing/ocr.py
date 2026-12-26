@@ -42,7 +42,7 @@ def tokenize(markdown: str) -> list[tuple[str, str]]:
     clean = re.sub(r"!\[[^]]*\]\([^)]*\)", " ", clean)
     clean = re.sub(r"\[([^]]+)\]\([^)]*\)", r"\1", clean)
     clean = re.sub(r"https?://\S+|<[^>]+>", " ", clean)
-    clean = russian_text.ocr_reading(clean)
+    clean = russian_text.ocr_reading(russian_text.pronunciation_groups(clean))
     result = []
     dotted_spans = []
     for match in DOTTED_MATCH.finditer(clean):

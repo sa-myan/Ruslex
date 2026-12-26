@@ -803,6 +803,18 @@ word and a literal match in the expression. Original imports and model
 checkpoints remain intact. Stored forms that conflict with a headword
 remain available for inspection and are excluded from inflection lookup.
 
+Use `./process.sh dictionary-audit --compact` for a grouped list of open
+findings. Add `--confirm` to apply verified repairs and see the remaining
+findings after verification. In `open_by_lemma`, numbers before grammatical
+labels are entry IDs and page numbers are database page IDs. Shared
+translations alone never trigger a merge. A single spelling claimed by
+multiple entries includes a short window from the original page.
+
+Unstressed pronunciation groups like мой_друг and моя_комната are read
+as separate words when the local dictionary confirms agreement. The
+reader used for matching preserves original offsets. It leaves unrelated
+identifiers like ток_макс intact. Stored OCR and prior checks stay unchanged.
+
 The audit recognizes direct participles and two-word verbal expressions
 with an inverted noun or себя, such as идёт речь and себя чувствовала.
 Pronoun and aspect substitutions still count as different expressions.
@@ -811,6 +823,11 @@ can retire the old reference and record an exact witness on that entry.
 It skips protected sources and disputed destinations. The report includes
 these transfers in both `retire_reference` and `reassigned_references`.
 The `new_witnesses` count includes each new verified quotation.
+A repeated expression needs one unambiguous verbatim passage. If a
+different verb or pronoun points to an absent entry, the audit can retire
+that citation only with independent literal evidence for the original
+expression on another page of the same book. `expression_changes` reports
+the retained page or the destination entry. No new expression is invented.
 
 When an expression loses its last citation to a different expression,
 `replacement_search` checks all books for independent evidence. It also

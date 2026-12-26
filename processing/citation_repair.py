@@ -106,6 +106,22 @@ def _quotation_bounds(page, quote):
     return offset, offset + len(quote)
 
 
+def _expression_span(page, surface, context):
+    """Disambiguate a repeated phrase by a single verbatim source passage."""
+    try:
+        quote = book_refs.exact_proof(page, surface, context)
+    except ValueError:
+        return
+    bounds = _quotation_bounds(page, quote)
+    if not bounds:
+        return
+    span = _span(quote, surface)
+    if span:
+        start = bounds[0] + span[0]
+        if _usable_position(page, start):
+            return start, span[1]
+
+
 def _quantity_span(page, surface, context, lemma, pos):
     """Verify the actual excerpt when a page contains several uses."""
     if usage.spelling(surface) != lemma:
@@ -189,6 +205,32 @@ class Destinations:
             )
         }
 
+    def independent_expression(self, db, wid, data, page, context):
+        """Allow retirement when a different verb or pronoun has no entry.
+
+        Keep the same book membership, backed by a literal citation to the
+        requested expression on another page. Never create the missing lemma.
+        """
+        word = self.words[wid]
+        lemma = word["lemma"]
+        if wid in self.excluded or word["entry_type"] != "expression":
+            return
+        owner = expression_owner(lemma, data["surface"])
+        if not owner or owner in self.owners or not context:
+            return
+        if not _expression_span(page, data["surface"], context):
+            return
+        for pid, surface, excerpt, markdown in db.execute(
+            """SELECT p.id,e.surface,e.context,p.markdown
+            FROM lexeme_pages e JOIN pages p ON p.id=e.page_id
+            WHERE e.lexeme_id=? AND p.book_id=? AND p.id!=? ORDER BY p.id""",
+            (wid, data["book_id"], data["page_id"]),
+        ):
+            if usage.key(lemma) != usage.key(surface) or (wid, pid) in self.closed:
+                continue
+            if _expression_span(markdown, surface, excerpt):
+                return dict(supported_page=pid, other_expression=owner)
+
     def find(self, wid, data, page, reason, *, repeated_quote=None):
         w = self.words[wid]
         pid, surface = data["page_id"], data["surface"]
@@ -219,7 +261,9 @@ class Destinations:
             or usage.context_conflict(dst["lemma"], dst["pos"], page)
         ):
             return
-        if repeated_quote is not None:
+        if repeated_quote is not None and reason == "different_expression":
+            span = _expression_span(page, surface, repeated_quote)
+        elif repeated_quote is not None:
             span = _quantity_span(
                 page, surface, repeated_quote, dst["lemma"], dst["pos"]
             )

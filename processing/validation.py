@@ -8,6 +8,18 @@ def normalized(text: str) -> str:
     return re.sub(r"\s+", " ", russian_text.corrected(text)).strip().casefold()
 
 
+def attested(surface, page):
+    # Preserve the original text for validation of saved batches. A joined
+    # pronunciation group may also be transcribed as ordinary words.
+    form = normalized(surface)
+    if form in normalized(page):
+        return True
+    if "_" not in page:
+        return False
+    reading = normalized(russian_text.pronunciation_groups(page))
+    return bool(re.search(r"(?<![\w‑-])" + re.escape(form) + r"(?![\w‑-])", reading))
+
+
 def require_string(value, label, max_len=1000, allow_empty=False):
     if not isinstance(value, str) or len(value) > max_len or not (value.strip() or allow_empty):
         raise ValueError(f"Invalid {label}")
@@ -125,7 +137,7 @@ def validate_pages(response, requested):
             for att in attestations:
                 page = requested.get(att.get("page_id"))
                 surface = require_string(att.get("surface"), "attested surface", 150)
-                if page is None or normalized(surface) not in normalized(page):
+                if page is None or not attested(surface, page):
                     raise ValueError("Expression must actually occur on referenced page")
         except ValueError as exc:
             raise ValueError(f"Expression {entry.get('lemma', '?')!r}: {exc}") from exc

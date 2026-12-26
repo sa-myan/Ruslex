@@ -21,7 +21,7 @@ from .storage import (
 )
 from .taxonomy import seed_tags
 from lexicon_core import russian_text, word_usage
-from .validation import validate_lexemes, validate_pages, normalized
+from .validation import attested, validate_lexemes, validate_pages
 from .workflow import find_or_add_word, insert_senses
 
 
@@ -262,7 +262,7 @@ def apply_enrichment(workspace: Path) -> dict:
                 if (
                     not current
                     or current[0] != pages[page_id]
-                    or normalized(surface) not in normalized(current[0])
+                    or not attested(surface, current[0])
                 ):
                     raise RuntimeError(
                         "Expression attestation changed since model analysis"

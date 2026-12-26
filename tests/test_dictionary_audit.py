@@ -625,8 +625,10 @@ class DictionaryAuditTests(unittest.TestCase):
                 reason="Name",
             )
             self.assertEqual(book_refs.check_row(item, answer, "model")[4], "uncertain")
-            clipped = dict(answer,excerpt="много + ступеней")
-            self.assertEqual(book_refs.check_row(item, clipped, "model")[4], "uncertain")
+            clipped = dict(answer, excerpt="много + ступеней")
+            self.assertEqual(
+                book_refs.check_row(item, clipped, "model")[4], "uncertain"
+            )
             self.assertEqual(
                 quality.validate(item, dict(answer, decision="keep"), "evidence")[
                     "decision"
@@ -755,7 +757,11 @@ class DictionaryAuditTests(unittest.TestCase):
             """)
         report = dictionary_audit.run(self.live, self.backups)
         self.assertEqual(
-            [line for line in report["grammar_changes"] if "сколько" in line or "много" in line],
+            [
+                line
+                for line in report["grammar_changes"]
+                if "сколько" in line or "много" in line
+            ],
             [
                 "page ID 109 · сколько · entry 35 → entry 34",
                 "page ID 525 · сколько · entry 35 → entry 34",
@@ -911,3 +917,126 @@ class DictionaryAuditTests(unittest.TestCase):
               UPDATE pages SET markdown='Сколько стои́т книг на полке?' WHERE id=53;
             """)
             self.assertFalse(scan())
+
+    def test_unstressed_pronunciation_groups_survive_import_and_audit(self):
+        from processing import ocr, validation
+        from processing.morphology_references import matches
+
+        raw = "мой_город моя_комната. Мой_друг моя_подруга. Моё_имя. Чьи_часы? Вот_наша_столица."
+        reading = raw.replace("_", " ")
+        self.assertEqual(book_refs.citation_text(raw), reading)
+        self.assertEqual(ocr.tokenize(raw), ocr.tokenize(reading))
+        self.assertTrue(validation.attested("моя комната", raw))
+        self.assertEqual(
+            book_refs.exact_proof(raw, "комната", "моя_комната"), "моя_комната"
+        )
+        found = matches(
+            raw, {"комната": {("комната",): {31: {"комната": "headword"}}}}, {}
+        )
+        self.assertEqual(
+            list(found[31, "комната"]),
+            [(raw.index("комната"), raw.index("комната") + 7)],
+        )
+        with write_database(self.live) as db:
+            db.execute("INSERT INTO lexemes(id,lemma,pos) VALUES (31,'комната','NOUN')")
+            db.execute("INSERT INTO pages VALUES(21,1,21,21,?,'fixture')", (raw,))
+            db.execute(
+                "INSERT INTO lexeme_pages VALUES(31,21,'комната','мой_город моя_комната',1)"
+            )
+        audit = self.run_audit(True)
+        self.assertNotIn("surface_missing_from_excerpt", audit["held_after"])
+        with read_database(self.live) as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT context FROM lexeme_pages WHERE page_id=21"
+                ).fetchone()[0],
+                "мой_город моя_комната",
+            )
+            self.assertEqual(
+                db.execute("SELECT markdown FROM pages WHERE id=21").fetchone()[0], raw
+            )
+
+    def test_underscored_identifiers_and_disagreement_stay_intact(self):
+        for raw in (
+            "ток_макс",
+            "пример_имя",
+            "наш_код2",
+            "x_мой_дом",
+            "ш_к",
+            "моя_город",
+            "наше_газета",
+            "МОЙ_ДОМ",
+            "/мой_дом",
+            "мой_дом.png",
+            "наш__клуб",
+            "_наша_школа_",
+        ):
+            self.assertEqual(book_refs.citation_text(raw), raw)
+
+    def test_independent_exact_expression_preserves_book_and_import(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+              INSERT INTO lexemes(id,lemma,pos,entry_type) VALUES (31,'дать возможность','VERB','expression');
+              INSERT INTO pages VALUES
+                (61,1,61,61,'давать — дать возможность кому? (3) что (с)делать?','fixture'),
+                (62,1,62,62,'которая даёт возможность обычному человеку полететь в космос','fixture'),
+                (63,2,63,63,'Он даёт возможность учиться.','fixture'),
+                (64,1,64,64,'Это даёт возможность учиться.','fixture');
+              INSERT INTO lexeme_pages SELECT 31,id,CASE WHEN id=61 THEN 'дать возможность'
+                ELSE 'даёт возможность' END,markdown,1 FROM pages WHERE id>=61;
+              INSERT INTO _rx_evidence VALUES (31,64,'даёт возможность','old','human_keep','','human');
+            """)
+        report = dictionary_audit.run(self.live, self.backups, confirmed=True)
+        self.assertEqual(len(report["expression_changes"]), 1)
+        self.assertIn("retained on page ID 61", report["expression_changes"][0])
+        with read_database(self.live) as db:
+            self.assertEqual(
+                {p for w, p, s in dictionary_audit._links(db) if w == 31}, {61, 63, 64}
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT COUNT(*) FROM lexeme_book_refs WHERE lexeme_id=31"
+                ).fetchone()[0],
+                4,
+            )
+        self.assertEqual(self.run_audit(True)["repairs"], {})
+
+    def test_repeated_expression_requires_a_unique_anchor(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+              INSERT INTO lexemes(id,lemma,pos,entry_type) VALUES
+                (31,'как его зовут','OTHER','expression'),(32,'как её зовут','OTHER','expression');
+              INSERT INTO pages VALUES
+                (61,1,61,61,'Как её зовут? Анна. Как её зовут? Вера.','fixture');
+              INSERT INTO lexeme_pages VALUES(31,61,'Как её зовут?','Как её зовут? Вера.',2);
+            """)
+        self.run_audit(True)
+        with read_database(self.live) as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT start FROM _rx_book_attestations WHERE lexeme_id=32"
+                ).fetchone()[0],
+                len("Как её зовут? Анна. "),
+            )
+        self.assertEqual(self.run_audit(True)["repairs"], {})
+
+    def test_compact_review_uses_remaining_evidence(self):
+        before = dictionary_audit.run(self.live, self.backups, compact=True)
+        self.assertFalse(self.backups.exists())
+        self.assertNotIn("review", before)
+        self.assertIn("held", before)
+        after = dictionary_audit.run(
+            self.live, self.backups, compact=True, confirmed=True
+        )
+        self.assertIn("held_after", after)
+        self.assertEqual(
+            after["open_by_lemma"],
+            dictionary_audit.run(self.live, self.backups, compact=True)[
+                "open_by_lemma"
+            ],
+        )
+        rows = [line for line in after["open_by_lemma"] if line.startswith("хорошо ")]
+        self.assertEqual(len(rows), 1)
+        self.assertIn("10-ADVB/11-PRED", rows[0])
+        self.assertIn("shared well", rows[0])
+        self.assertIn("page 5 Это хорошо.", rows[0])
