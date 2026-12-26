@@ -251,7 +251,7 @@ def main(mode, uid):
         raise ValueError("Invalid job ID")
     output = ROOT / "status" / "intelligent" / uid
     output.mkdir(parents=True, exist_ok=True)
-    workspace = ROOT / ("web_" + uid)
+    workspace = ROOT / ("import_" + uid)
     folder = Path("/incoming")
     if mode == "infer":
         infer(read(folder / "tasks.json"), output, ROOT / "intelligent-cache")

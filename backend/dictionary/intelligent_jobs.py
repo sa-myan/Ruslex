@@ -5,9 +5,9 @@ import fcntl
 import secrets
 import time
 from django.conf import settings
-from django.contrib.auth import get_user_model
+from types import SimpleNamespace
+import os
 from django.core import signing
-from accounts.api import has_edit
 from lexicon_core import repair
 from lexicon_core.intelligent import read, save, RUN
 from . import (
@@ -37,10 +37,11 @@ def output(folder):
     return settings.DATA_DIR / "processing-status" / "intelligent" / folder.name
 
 
-def authorized(user):
-    return (
-        user.is_active and has_edit(user) and user.has_perm("accounts.view_processing")
-    )
+def operator():
+    # One private processing installation, authenticated by the deployment
+    # account on the host. No website account or admin database is needed.
+    name = f"cli:{os.getuid()}"
+    return SimpleNamespace(pk=name, username=name)
 
 
 @contextmanager
@@ -49,18 +50,13 @@ def guarded(folder):
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise ValueError("The runner is updating this review") from exc
+            raise ValueError("Another command is updating this review") from exc
         yield read(folder / "state.json")
 
 
 def update(folder, state, **values):
     state.update(values, updated=time.time())
     save(folder / "state.json", state)
-    flag = folder / "queued"
-    if state["status"] == "queued":
-        flag.touch(mode=0o600)
-    else:
-        flag.unlink(missing_ok=True)
 
 
 def create(user, config, upload=None):
@@ -109,7 +105,7 @@ def preview(folder, state, user):
             db, state["config"], cache, answers, state.get("overrides")
         )
         save(cachepath, cache)
-        # The background runner is the sole cache writer. Legacy reports
+        # The CLI holds the installation writer lock. Legacy reports
         # stay read-only. Only the exact prior vote can acquire a peer proof.
         if state["phase"] == "prepare" and state["config"]["escalate"] and requests:
             config = state["config"]
@@ -300,16 +296,15 @@ def step(uid, event):
             return {}
         if event != "start" and state["status"] != "running":
             return {}
-        user = get_user_model().objects.get(pk=state["owner"])
-        if not authorized(user):
-            raise ValueError("Owner no longer has processing and editing access")
+        user = operator()
+        owner(state, user)
         if event == "failed":
             if phase == "commit" and (folder / "intent.json").exists():
                 raise ValueError(
                     "Interrupted during application. Check the dictionary and backup before rebuilding."
                 )
             raise ValueError(
-                "Processing stopped. Check runner logs and resume from checkpoints."
+                "Processing stopped. Check terminal output and resume from checkpoints."
             )
         if event == "done":
             if phase == "stage":

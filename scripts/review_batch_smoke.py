@@ -468,81 +468,75 @@ def run(check, json_request, anonymous, reviewer, editor):
             "Corrected contrast preserves the original AI text",
         )
         paronym_review.decide(rid, "undo")
-    # Dashboard flow. Only operate on this disposable smoke dictionary.
+    # Exercise the same CLI handlers as the networkless processing container.
     from dictionary import intelligent_jobs as jobs
-    from django.contrib.auth.models import Group, User
-    from lexicon_core.intelligent import read as read_json
+    from dictionary.intelligent_cli import execute
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from lexicon_core.intelligent import read as read_json, save as write_json
 
-    endpoint = "/api/intelligent-review"
-    check(
-        editor.get(endpoint).status_code == 403
-        and reviewer.get(endpoint).status_code == 403,
-        "Processing access and editor permission are both required",
-    )
-    owner = User.objects.get(username="editor")
-    owner.groups.add(Group.objects.get(name="Processing observer"))
+    def cli(action, uid=None, **kwargs):
+        return execute(dict(action=action, uid=uid, **kwargs))
+
+    def refuses(func, message):
+        try:
+            func()
+        except ValueError:
+            check(True, message)
+            return
+        raise AssertionError(message)
+
+    def start_auto(**extra):
+        config = dict(model="fixture/astra", workers=2, **extra)
+        uid = cli("run", config=config)["state"]["id"]
+        staged = cli("resume", uid)
+        check(
+            staged["state"]["status"] == "review" and not staged["next"],
+            "Offline CLI pauses for review",
+        )
+        return uid, cli("show", uid)
+
+    def select(uid, screen, key, action="include"):
+        return cli(
+            "select",
+            uid,
+            base="none",
+            revision=screen["state"]["revision"][:12],
+            **{action: [key]},
+        )
+
+    def apply_one(uid, screen):
+        return cli(
+            "apply", uid, revision=screen["state"]["revision"], confirm="APPLY 1"
+        )
+
     novel = family(word("тестинтеллект"))
     waiting = family(word("тестожидания"))
     save("families", 10, [(novel, "approve"), (waiting, "abstain")])
     original_reports = {x: x.read_bytes() for x in root.glob("*.json")}
-
-    def start_auto(**extra):
-        start = json_request(
-            editor,
-            "post",
-            endpoint,
-            dict(action="start", model="fixture/astra", **extra),
-        )
-        check(start.status_code == 202, "Start background review")
-        uid = start.json()["id"]
-        assert jobs.step(uid, "start") == {}
-        return uid, editor.get(endpoint + "/" + uid + "?report=1").json()
-
     uid, screen = start_auto()
+    key = f"families:{novel}"
     check(
-        screen["status"] == "review"
-        and "approval" not in screen
-        and screen["summary"]["reused"] > 0
-        and f"families:{novel}" in screen["report"]["selected"]
+        screen["state"]["summary"]["reused"]
+        and key in screen["report"]["selected"]
         and db.execute(
             "SELECT status FROM family_review_items WHERE id=?", (novel,)
         ).fetchone()[0]
         == "pending",
-        "Rehearse from existing votes without live changes",
+        "Rehearse from prior votes without touching the original database",
     )
-
-    def submit(job, **extra):
-        return json_request(editor, "post", endpoint + "/" + job, extra)
-
-    check(
-        submit(
-            uid, action="approve", revision=screen["revision"], confirmation="APPLY 0"
-        ).status_code
-        == 400,
-        "Review requires typed count",
+    refuses(
+        lambda: cli(
+            "apply", uid, revision=screen["state"]["revision"], confirm="APPLY 0"
+        ),
+        "Require exact typed count",
     )
-    check(
-        submit(
-            uid,
-            action="select",
-            revision=screen["revision"],
-            keys=[f"families:{novel}"],
-        ).status_code
-        == 202,
-        "Rehearse a changed dashboard selection",
+    refuses(
+        lambda: cli("apply", uid, revision="stale-review", confirm="APPLY 1"),
+        "Require the exact plan revision",
     )
-    jobs.step(uid, "start")
-    screen = editor.get(endpoint + "/" + uid + "?report=1").json()
-    check(
-        screen["count"] == 1
-        and submit(
-            uid, action="approve", revision=screen["revision"], confirmation="APPLY 1"
-        ).status_code
-        == 202,
-        "Queue the exact approved subset",
-    )
-    jobs.step(uid, "start")
-    receipt = editor.get(endpoint + "/" + uid).json()
+    screen = select(uid, screen, key)
+    check(screen["state"]["count"] == 1, "Rehearse the selected subset")
+    receipt = apply_one(uid, screen)["state"]
     check(
         receipt["applied"] == 1
         and receipt["backup"]
@@ -550,14 +544,17 @@ def run(check, json_request, anonymous, reviewer, editor):
             "SELECT status FROM family_review_items WHERE id=?", (novel,)
         ).fetchone()[0]
         == "approved",
-        "Backup and apply the approved subset only",
+        "Backup and apply only the explicit CLI subset",
     )
+    refuses(lambda: apply_one(uid, screen), "Completed CLI approval cannot be replayed")
     uid, screen = start_auto()
-    other = next(
-        r for r in screen["report"]["rows"] if r["key"] == f"families:{waiting}"
-    )
+    key = f"families:{waiting}"
+
+    def row(screen, key):
+        return next(r for r in screen["report"]["rows"] if r["key"] == key)
+
     check(
-        other["source"] == names[-1]
+        row(screen, key)["source"] == names[-1]
         and all(x.read_bytes() == v for x, v in original_reports.items()),
         "Additional family peers retain unchanged votes and all original reports",
     )
@@ -565,50 +562,34 @@ def run(check, json_request, anonymous, reviewer, editor):
         "UPDATE family_review_items SET reason='material change' WHERE id=?", (waiting,)
     )
     uid, screen = start_auto()
-    other = next(
-        r for r in screen["report"]["rows"] if r["key"] == f"families:{waiting}"
-    )
-    check(not other["source"], "A material edit requires fresh assessment")
-
-    key = f"families:{waiting}"
-
-    def rehearsal(action):
-        return submit(
+    check(not row(screen, key)["source"], "A material edit requires fresh assessment")
+    refuses(
+        lambda: cli(
+            "select",
             uid,
-            action="select",
-            revision=screen["revision"],
-            keys=[key],
-            edits={key: action},
-        )
-
-    check(
-        rehearsal("reverse").status_code == 400
-        and rehearsal("reject").status_code == 202,
-        "Editor can propose only offered decisions",
+            base="none",
+            revision=screen["state"]["revision"],
+            reject=[key],
+            include=[key],
+        ),
+        "Block conflicting editor actions",
     )
-    jobs.step(uid, "start")
-    staged = editor.get(endpoint + "/" + uid + "?report=1").json()
+    staged = select(uid, screen, key, "reject")
     check(
-        staged["count"] == 1
-        and next(r for r in staged["report"]["rows"] if r["key"] == key)["operation"]
-        == "reject"
+        staged["state"]["count"] == 1
+        and row(cli("show", uid), key)["operation"] == "reject"
         and db.execute(
             "SELECT status FROM family_review_items WHERE id=?", (waiting,)
         ).fetchone()[0]
         == "pending",
         "Explicit editor choices require a new rehearsal and confirmation",
     )
-    from lexicon_core.intelligent import save as write_json
-
-    uid = json_request(
-        editor,
-        "post",
-        endpoint,
-        dict(action="start", model="fixture/astra", escalate=True),
-    ).json()["id"]
+    uid = cli("ask", uid, config=dict(model="fixture/astra", escalate=True))["state"][
+        "id"
+    ]
     check(
-        jobs.step(uid, "start")["phase"] == "infer",
-        "Only opt-in review requests model work",
+        cli("resume", uid)["next"]["phase"] == "infer",
+        "Only opt-in CLI review requests AI",
     )
     folder = jobs.directory(uid)
     inputs = read_json(folder / "input" / "tasks.json")
@@ -627,23 +608,18 @@ def run(check, json_request, anonymous, reviewer, editor):
         for t in inputs["tasks"]
     }
     write_json(jobs.output(folder) / "answers.json", answers)
-    jobs.step(uid, "done")
+    cli("done", uid)
     uid, screen = start_auto()
     check(
-        next(r for r in screen["report"]["rows"] if r["key"] == key)["advice"][
-            "answer"
-        ]["action"]
-        == "escalate"
-        and screen["remaining"] == 0,
-        "Reuse validated second opinions on a new offline run",
+        row(screen, key)["advice"]["answer"]["action"] == "escalate"
+        and screen["state"]["remaining"] == 0,
+        "Reuse validated second opinions without another model call",
     )
     check(
-        submit(uid, action="rebuild").status_code == 202
-        and jobs.step(uid, "start") == {}
+        not cli("rebuild", uid)["next"]
         and any((jobs.directory(uid) / "history").glob("*.json")),
-        "Rebuild retains the prior rehearsal without requesting AI",
+        "Rebuild retains the prior rehearsal",
     )
-
     child_id = word("тестсвязи")
     rid = family(child_id, parent=a)
     relation = db.execute(
@@ -662,76 +638,53 @@ def run(check, json_request, anonymous, reviewer, editor):
     save("families", 11, [(rid, "approve")])
     uid, screen = start_auto()
     key = f"families:{rid}"
-    row = next(r for r in screen["report"]["rows"] if r["key"] == key)
     check(
-        row["operation"] == "reverse"
-        and row["tier"] == "human"
+        row(screen, key)["operation"] == "reverse"
         and key not in screen["report"]["selected"],
-        "A stored reverse link always requires individual selection",
+        "A stored reverse link requires individual selection",
     )
+    screen = select(uid, screen, key)
     check(
-        submit(
-            uid, action="select", revision=screen["revision"], keys=[key]
-        ).status_code
-        == 202,
-        "Request a reversal rehearsal",
-    )
-    jobs.step(uid, "start")
-    screen = editor.get(endpoint + "/" + uid + "?report=1").json()
-    check(
-        screen["count"] == 1 and direction() == (child_id, a, "original"),
+        screen["state"]["count"] == 1 and direction() == (child_id, a, "original"),
         "Reverse rehearsal leaves original link intact",
     )
-    check(
-        submit(
-            uid, action="approve", revision=screen["revision"], confirmation="APPLY 1"
-        ).status_code
-        == 202,
-        "Confirm reversal",
-    )
-    jobs.step(uid, "start")
+    apply_one(uid, screen)
     check(
         direction() == (a, child_id, "original"),
-        "Reversal preserves the original ID and notes",
+        "Reversal preserves original ID and notes",
     )
     family_api.decide(rid, "undo", "editor")
     check(
         direction() == (child_id, a, "original"),
-        "Family undo restores the exact original direction",
+        "Family undo restores the original direction",
     )
 
-    # Staging a book is independent of the permission to publish it.
-    from django.core.files.uploadedfile import SimpleUploadedFile
+    def book(source):
+        return execute(
+            dict(
+                action="book-import",
+                config=dict(
+                    model="fixture/astra",
+                    book_model="fixture/base",
+                    title="Test OCR",
+                    workers=2,
+                ),
+            ),
+            source,
+        )
 
-    fields = dict(
-        action="start",
-        model="fixture/astra",
-        book_model="fixture/base",
-        title="Test OCR",
-        workers="2",
+    refuses(
+        lambda: book(SimpleUploadedFile("unsafe.zip", b"invalid")),
+        "Reject malformed book archives before processing",
     )
+    result = book(SimpleUploadedFile("text.md", b"Test OCR"))
+    uid = result["state"]["id"]
     check(
-        editor.post(
-            endpoint,
-            dict(**fields, file=SimpleUploadedFile("unsafe.zip", b"invalid")),
-            HTTP_X_CSRFTOKEN=editor.cookies["csrftoken"].value,
-        ).status_code
-        == 400,
-        "Reject malformed book archives before queueing",
+        cli("resume", uid)["next"]["phase"] == "stage"
+        and cli("done", uid)["next"]["phase"] == "rehearse",
+        "All imports pass through the isolated promotion test",
     )
-    result = editor.post(
-        endpoint,
-        dict(**fields, file=SimpleUploadedFile("text.md", b"Test OCR")),
-        HTTP_X_CSRFTOKEN=editor.cookies["csrftoken"].value,
-    )
-    check(result.status_code == 202, "Queue an uploaded book")
-    uid = result.json()["id"]
-    check(
-        jobs.step(uid, "start")["phase"] == "stage"
-        and jobs.step(uid, "done")["phase"] == "rehearse",
-        "All uploads must pass through the isolated promotion test",
-    )
-    book = dict(
+    book_info = dict(
         append_only=True,
         live_matches_baseline=True,
         revision="1" * 64,
@@ -741,37 +694,30 @@ def run(check, json_request, anonymous, reviewer, editor):
         total_new_rows=2,
         uncertain_form_reviews=0,
     )
-    write_json(jobs.output(jobs.directory(uid)) / "book.json", book)
-    check(jobs.step(uid, "done") == {}, "Rehearsal pauses for import approval")
-    staged = editor.get(endpoint + "/" + uid).json()
+    write_json(jobs.output(jobs.directory(uid)) / "book.json", book_info)
+    staged = cli("done", uid)
     check(
-        staged["status"] == "import_review"
-        and submit(
-            uid, action="approve", revision=staged["revision"], confirmation="APPLY 2"
-        ).status_code
-        == 400,
-        "Dictionary approval cannot authorize import",
+        staged["state"]["status"] == "import_review" and not staged["next"],
+        "Rehearsal pauses for import approval",
+    )
+    refuses(
+        lambda: apply_one(uid, staged), "Dictionary approval cannot authorize import"
+    )
+    publish = cli(
+        "promote", uid, revision=staged["state"]["revision"], confirm="IMPORT Test OCR"
     )
     check(
-        submit(
-            uid,
-            action="approve",
-            revision=staged["revision"],
-            confirmation="IMPORT Test OCR",
-        ).status_code
-        == 202
-        and jobs.step(uid, "start")
-        == dict(phase="publish", revision="1" * 64, workers=2),
+        publish["next"] == dict(phase="publish", revision="1" * 64, workers=2),
         "Import permission binds only the rehearsed candidate",
     )
-    jobs.failure(uid, "Simulate interrupted aftercare")
-    check(
-        submit(uid, action="resume").status_code == 400,
-        "Interrupted publication cannot resume without explicit approval",
+    cli("failed", uid)
+    refuses(
+        lambda: cli("resume", uid),
+        "Interrupted publication requires explicit approval again",
     )
-    uid, all_queues = start_auto(all_queues=True)
+    uid, screen = start_auto(all_queues=True)
     check(
-        len(all_queues["config"]["categories"]) == 8
-        and all_queues["status"] == "review",
-        "All eight queues can be checked without a model call",
+        len(screen["state"]["config"]["categories"]) == 8
+        and cli("list")["runs"][0]["id"] == uid,
+        "All eight queues work offline and appear in run history",
     )

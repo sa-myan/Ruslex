@@ -22,6 +22,9 @@ RUN npm install --global --no-audit --no-fund @opencode/cli@2.4.0
 WORKDIR /app
 COPY processing/ /app/processing/
 COPY lexicon_core/ /app/lexicon_core/
-COPY backend/dictionary/paronym_data.py /app/backend/dictionary/paronym_data.py
+COPY backend/dictionary/ /app/backend/dictionary/
+COPY backend/accounts/ /app/backend/accounts/
+COPY backend/siteconf/ /app/backend/siteconf/
+COPY backend/review_cli.py /app/backend/review_cli.py
 LABEL io.ruslex.storage.role="worker"
 CMD ["python", "-m", "processing.cli", "--help"]

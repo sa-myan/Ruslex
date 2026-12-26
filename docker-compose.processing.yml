@@ -102,3 +102,21 @@ services:
         chmod 700 /processing/state /processing/state/config /processing/state/data /processing/state/cache /processing/state/antigravity
         touch /processing/state/.ruslex-ready-${PUID}
         chown "${PUID}:${PGID}" /processing/state/.ruslex-ready-${PUID}
+
+  review: &review
+    <<: *processing
+    network_mode: none
+    environment:
+      TMPDIR: /data/admin/intelligent
+    volumes:
+      - "${DATA_ROOT}/admin/intelligent:/data/admin/intelligent"
+      - "${DATA_ROOT}/processing/status:/data/processing-status:ro"
+      - "${DATA_ROOT}/lexicon:/data/lexicon:ro"
+
+  review-apply:
+    <<: *review
+    # Only an explicit apply or source correction receives write access.
+    volumes:
+      - "${DATA_ROOT}/admin/intelligent:/data/admin/intelligent"
+      - "${DATA_ROOT}/processing/status:/data/processing-status:ro"
+      - "${DATA_ROOT}/lexicon:/data/lexicon"

@@ -3,7 +3,7 @@
   import { onMount } from 'svelte';
   import { request } from '../lib/http';
   import { errorMessage } from '../lib/errors';
-  import { canEdit, canReview, user } from '../lib/session';
+  import { canEdit, canReview } from '../lib/session';
   import FastReview from './Review.svelte';
   import PronunciationReview from './PronunciationReview.svelte';
   import ConstructionReview from './ConstructionReview.svelte';
@@ -118,9 +118,6 @@
           <p class="text-sm opacity-60">{report.deferred} deferred</p>
         </div>
         <div class="flex flex-wrap gap-2">
-          {#if $canEdit && $user?.can_operations}
-            <a href="/operations" class="btn btn-primary btn-sm">Intelligent review</a>
-          {/if}
           {#if $canEdit}
             <button class="btn btn-outline btn-sm" onclick={() => open('ai')}>AI second pass</button
             >

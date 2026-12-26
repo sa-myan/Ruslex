@@ -1,6 +1,6 @@
 # Ruslex textbook workflow (draft PR #13)
 
-For uploads and reviewed promotion in the app, see [Intelligent review](INTELLIGENT_REVIEW.md).
+For CLI imports and reviewed promotion, see [Intelligent review](INTELLIGENT_REVIEW.md).
 The commands below remain available for diagnostics and individual stages.
 
 PR #13 is stacked on PR #11. **Do not merge or deploy either until synthetic and VPS tests pass and the user approves the release.** No existing curated database rows are replaced by AI.

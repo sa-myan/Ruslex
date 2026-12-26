@@ -3,11 +3,12 @@
 All commands run from `/srv/apps/ruslex` over SSH unless otherwise stated.
 Use [VPS_FOUNDATIONS.md](VPS_FOUNDATIONS.md) for the underlying server layout.
 
-## Dashboard processing
+## Command-line processing
 
-See [Intelligent review](INTELLIGENT_REVIEW.md) for the one-time runner setup,
-review permissions, recovery and approval boundaries. Check
-`./manage.sh automation status` and let active work finish before a deployment.
+Run `./process.sh intelligent-review` for an offline rehearsal, or
+`./process.sh intelligent-review list` to find an earlier run.
+See [Intelligent review](INTELLIGENT_REVIEW.md) for imports, optional AI,
+recovery and explicit approvals. Let active work finish before a deployment.
 
 ## Public book reading
 

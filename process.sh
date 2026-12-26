@@ -129,6 +129,9 @@ finish_dictionary() {
 command=${1:-help}
 shift || true
 case "$command" in
+  intelligent-review|book-import)
+    exec python3 -B scripts/intelligent_review.py "$command" "$@"
+    ;;
   intelligent-worker)
     [ "$#" -eq 2 ] && [ "${#1}" -eq 24 ] || exit 2
     case "$1" in *[!a-f0-9]*) exit 2 ;; esac
@@ -478,7 +481,7 @@ case "$command" in
       compose run --rm --no-deps promoter python -m processing.cli identity-audit apply "$name" --scope imported-gaps --confirm
     fi
     if [ -n "${RUSLEX_REVIEWED_BOOK:-}" ]; then
-      echo "Imported book. The dashboard will review pending items separately."
+      echo "Imported book. Preparing the separate inbox review."
       exit 0
     fi
     finish_dictionary "$reference_model" "${2:-2}" "" "$name"
@@ -491,6 +494,8 @@ case "$command" in
     compose run --rm --no-deps promoter python -m processing.cli promote "$@"
     ;;
   help|-h|--help)
+    echo 'intelligent-review [run|list|status|show|select|apply|ask|resume|rebuild|promote|corrections|correct] --help'
+    echo 'book-import OCR --title TITLE --model PROVIDER/MODEL [--workers 1|2|3]'
     echo 'book-finish NAME --confirm [--model PROVIDER/MODEL] [--workers 1|2|3]'
     echo 'Server workflow: dictionary-finish --confirm [--reuse NAME] [--model PROVIDER/MODEL] [--workers 1|2|3]'
     ensure_state

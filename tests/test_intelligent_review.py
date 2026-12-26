@@ -10,7 +10,7 @@ from unittest.mock import patch
 from lexicon_core.intelligent import read, save, fingerprint, validate_answer
 from processing import intelligent_worker as worker
 from processing.promotion import create_workspace
-from scripts import review_runner
+from scripts import intelligent_review as cli
 
 MODEL = "fixture/strong"
 SCHEMA = Path(__file__).parent / "fixtures" / "empty_lexicon_schema.sql"
@@ -143,24 +143,107 @@ class AutomationTests(unittest.TestCase):
             Path(read(self.workspace / "book-import.json")["ocr_source"]).exists()
         )
 
-    def test_dispatch_allows_no_untrusted_command_or_publish_without_receipt(self):
+    def test_offline_default_and_explicit_paid_choices(self):
+        opts, source, machine = cli.parse(["intelligent-review"])
+        self.assertEqual(opts["action"], "run")
+        self.assertFalse(opts["config"]["escalate"] or machine or source)
+        opts, _, _ = cli.parse(["intelligent-review", "--ask", MODEL, "--workers", "3"])
+        self.assertEqual(opts["config"]["model"], MODEL)
+        self.assertEqual(opts["config"]["workers"], 3)
+        self.assertTrue(opts["config"]["escalate"])
+        source = self.root / "book with spaces.md"
+        source.write_text("слово")
+        opts, actual, _ = cli.parse(
+            [
+                "book-import",
+                str(source),
+                "--model",
+                MODEL,
+                "--title",
+                "Book 2",
+                "--shift",
+                "1",
+            ]
+        )
+        self.assertEqual(actual, source)
+        self.assertEqual(opts["config"]["shift"], 1)
+        self.assertFalse(opts["config"]["escalate"])
+
+    def test_cli_uses_offline_processing_and_only_writable_for_approved_commands(self):
+        with patch.object(cli, "run") as run:
+            run.return_value.stdout = "{}"
+            for action in (
+                "resume",
+                "run",
+                "promote",
+                "apply",
+                "correct",
+                "status",
+                "show",
+                "book-import",
+            ):
+                cli.command(
+                    dict(action=action),
+                    self.root / "book 2.md" if action == "book-import" else None,
+                )
+                args = run.call_args.args
+                self.assertNotIn("web", args)
+                self.assertIn("docker-compose.processing.yml", args)
+                self.assertEqual("review-apply" in args, action in ("apply", "correct"))
+                if action == "book-import":
+                    self.assertIn(str(self.root / "book 2.md") + ":/source.md:ro", args)
+
+    def test_cli_dispatch_stops_at_review_and_requires_a_valid_book_receipt(self):
         uid = "a" * 24
+
+        def pending(phase):
+            return dict(state=dict(id=uid), next=dict(phase=phase))
+
+        done = dict(state=dict(id=uid, status="import_review"))
         with patch.object(
-            review_runner,
-            "command",
-            side_effect=[dict(phase="stage"), dict(phase="rehearse"), {}],
-        ), patch.object(review_runner, "run") as run:
-            review_runner.advance(uid)
+            cli, "command", side_effect=[pending("stage"), pending("rehearse"), done]
+        ), patch.object(cli, "run") as run:
+            self.assertEqual(cli.advance(dict(action="resume", uid=uid)), done)
             self.assertEqual(
                 [c.args[-1] for c in run.call_args_list], ["stage", "rehearse"]
             )
-        with patch.object(
-            review_runner,
-            "command",
-            return_value={"phase": "publish", "workers": 1, "revision": "bad"},
-        ), patch.object(review_runner, "run") as run:
+        with patch.object(cli, "run") as run:
             with self.assertRaises(ValueError):
-                review_runner.advance(uid)
+                cli.external(uid, dict(phase="publish", workers=1, revision="bad"))
             with self.assertRaises(ValueError):
-                review_runner.advance("../outside")
+                cli.external("../other", dict(phase="infer"))
             run.assert_not_called()
+            cli.external(uid, dict(phase="publish", workers=1, revision="a" * 64))
+            self.assertEqual(run.call_args.args[2], "import_" + uid)
+            self.assertEqual(
+                run.call_args.kwargs["env"]["RUSLEX_REVIEWED_BOOK"], "a" * 64
+            )
+
+    def test_cli_interrupt_records_failure_without_retrying_paid_work(self):
+        uid = "b" * 24
+        with patch.object(
+            cli,
+            "command",
+            return_value=dict(state=dict(id=uid), next=dict(phase="infer")),
+        ) as command, patch.object(cli, "external", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                cli.advance(dict(action="resume", uid=uid))
+            command.assert_called_with(dict(action="failed", uid=uid))
+
+    def test_selection_file_and_revision(self):
+        uid = "c" * 24
+        path = self.root / "edits.json"
+        save(path, dict(approve=["families:1"], exclude=["paronyms:9"]))
+        options, _, _ = cli.parse(
+            [
+                "intelligent-review",
+                "select",
+                uid,
+                "--revision",
+                "d" * 12,
+                "--file",
+                str(path),
+            ]
+        )
+        self.assertEqual(options["approve"], ["families:1"])
+        self.assertEqual(options["exclude"], ["paronyms:9"])
