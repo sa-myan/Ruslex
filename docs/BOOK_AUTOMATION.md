@@ -280,10 +280,10 @@ stress staging, paronym progress and completed application.
 
 ## The review inbox
 
-After the UI release is deployed, sign in with **Editor** permission and enable
-`Edit & review mode`. Use **Review inbox** for pending vocabulary, OCR forms,
+Sign in and open **Review inbox**. [Review and editing](REVIEW.md) describes
+the permissions for each queue. Editors can review pending vocabulary, OCR forms,
 pronunciation, meanings, relationships, constructions, and word families.
-Editors can select a supplied OCR morphological reading or correct a missing
+Turn on **Edit mode** to admit an OCR reading or correct a missing
 canonical headword with the original textbook evidence visible. New
 constructions require explicit approval. The dedicated [paronym audit](PARONYMS.md)
 runs separately.
@@ -298,28 +298,6 @@ A book is automatically processed only when `book-status` shows:
 - `aftercare_complete: true`
 - `headword_ai_complete: true`
 - `all_automatic_stages_complete: true`
-
-To review unresolved references during finish, choose any available full
-provider/model ID supported by `book-run`. For example, after reviewing the
-plan, use this **instead of** the offline reference option above.
-
-```sh
-./process.sh models
-./process.sh book-finish book3 --confirm --model openai/gpt-6.2-sol --workers 3
-```
-
-Here `--model` (also `--reference-model`) selects only the reference and
-dictionary reviewer for this invocation. It takes precedence over
-`RUSLEX_REFERENCE_MODEL` in the shell, then the project's `.env`. Leave both
-unset to choose per invocation. With no selection, reference processing uses
-offline checks only. The main import, stress, family and paronym stages keep
-their saved model settings.
-
-To switch reviewers after an interruption, repeat the command with the
-same workspace and a different `--model`. Completed steps stay complete.
-The worker reuses validated checks for unchanged evidence, including
-abstentions, and records the original reviewer on each decision. A switch
-alone does not request a second opinion or invalidate older checkpoints.
 
 On core schema version 3 or later, also check `stages.word_families: complete`. This
 indicates that the family stage finished and applied its results. Unresolved

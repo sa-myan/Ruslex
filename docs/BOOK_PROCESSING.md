@@ -438,9 +438,9 @@ Do not disable the live-change checks or copy a candidate DB over the live DB.
 
 ### After importing a book
 
-Newly admitted lexemes begin **unreviewed**. Use the website's Review Mode
-to mark valid words as `kept`, hide bad candidates and adjust linguistic
-information. The website is your final human authority.
+Newly admitted lexemes begin **unreviewed**. Open **Review inbox → Vocabulary**
+to mark valid words as `kept` or reject bad candidates. Editors can turn on
+[Edit mode](REVIEW.md) to adjust linguistic information.
 
 ## 6. Enrich missing senses (optional, separate promotion)
 

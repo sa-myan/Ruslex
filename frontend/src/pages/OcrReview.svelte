@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { editMode } from '../lib/session';
   import EvidenceText from '../components/EvidenceText.svelte';
   import { reviewEvidenceHref } from '../lib/evidence';
   import { readState, writeState } from '../lib/pageState';
@@ -75,7 +76,7 @@
   }
   async function decide(action: 'admit' | 'exclude'): Promise<void> {
     const item = result?.item;
-    if (!item || busy) return;
+    if (!item || busy || (action === 'admit' && !$editMode)) return;
     if (action === 'admit' && !custom && choice === '') {
       error = 'Select a verified dictionary analysis before admitting this form.';
       return;
@@ -155,7 +156,8 @@
                 label: 'Admit form',
                 key: 'a',
                 variant: 'btn-success',
-                disabled: (!custom && choice === '') || (custom && !manualLemma.trim()),
+                disabled:
+                  !$editMode || (!custom && choice === '') || (custom && !manualLemma.trim()),
                 run: () => decide('admit'),
               },
               {
@@ -169,6 +171,11 @@
           : [{ label: 'Next', key: 's', run: skip }]}
       />
       {#if item.status === 'needs_review'}
+        {#if !$editMode}
+          <p class="text-sm">
+            Turn on Edit mode to admit a form. Admission can create a dictionary entry.
+          </p>
+        {/if}
         <label class="field w-full">
           <span>Reason (optional)</span>
           <textarea
@@ -196,7 +203,11 @@
       {#if item.status === 'needs_review'}
         <label class="field w-full">
           <span>Dictionary analysis</span>
-          <select class="select select-bordered w-full" bind:value={choice} disabled={custom}>
+          <select
+            class="select select-bordered w-full"
+            bind:value={choice}
+            disabled={custom && $editMode}
+          >
             <option value="">Select an analysis</option>
             {#each item.analyses as analysis, i}
               <option value={String(i)}>
@@ -205,40 +216,42 @@
             {/each}
           </select>
         </label>
-        <label class="flex gap-2 items-center text-sm">
-          <input type="checkbox" class="checkbox checkbox-sm" bind:checked={custom} />
-          Correct lemma absent: enter a manually verified identity
-        </label>
-        {#if custom}
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label class="field"
-              ><span>Canonical headword</span>
-              <input
-                class="input input-bordered"
-                bind:value={manualLemma}
-                placeholder="Русское слово"
-              /></label
-            >
-            <label class="field"
-              ><span>Dictionary POS</span>
-              <select class="select select-bordered" bind:value={manualPOS}>
-                {#each ['NOUN', 'VERB', 'ADJF', 'ADJS', 'ADVB', 'NPRO', 'NUMR', 'INFN', 'PREP', 'CONJ', 'PRCL', 'INTJ', 'PRED', 'COMP', 'OTHER'] as pos}
-                  <option value={pos}>{pos}</option>
-                {/each}
-              </select></label
-            >
-            <label class="field"
-              ><span>Entry type</span>
-              <select class="select select-bordered" bind:value={manualKind}>
-                <option value="word">Word</option>
-                <option value="abbreviation">Abbreviation</option>
-              </select></label
-            >
-          </div>
-          <p class="text-xs opacity-70">
-            Only use a manual identity when the textbook context confirms it. New words still need
-            vocabulary review.
-          </p>
+        {#if $editMode}
+          <label class="flex gap-2 items-center text-sm">
+            <input type="checkbox" class="checkbox checkbox-sm" bind:checked={custom} />
+            Correct lemma absent: enter a manually verified identity
+          </label>
+          {#if custom}
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label class="field"
+                ><span>Canonical headword</span>
+                <input
+                  class="input input-bordered"
+                  bind:value={manualLemma}
+                  placeholder="Русское слово"
+                /></label
+              >
+              <label class="field"
+                ><span>Dictionary POS</span>
+                <select class="select select-bordered" bind:value={manualPOS}>
+                  {#each ['NOUN', 'VERB', 'ADJF', 'ADJS', 'ADVB', 'NPRO', 'NUMR', 'INFN', 'PREP', 'CONJ', 'PRCL', 'INTJ', 'PRED', 'COMP', 'OTHER'] as pos}
+                    <option value={pos}>{pos}</option>
+                  {/each}
+                </select></label
+              >
+              <label class="field"
+                ><span>Entry type</span>
+                <select class="select select-bordered" bind:value={manualKind}>
+                  <option value="word">Word</option>
+                  <option value="abbreviation">Abbreviation</option>
+                </select></label
+              >
+            </div>
+            <p class="text-xs opacity-70">
+              Only use a manual identity when the textbook context confirms it. New words still need
+              vocabulary review.
+            </p>
+          {/if}
         {/if}
       {:else}
         <p class="text-sm opacity-70">Recorded classification: {item.status}</p>

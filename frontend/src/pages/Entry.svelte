@@ -6,7 +6,7 @@
   import { readState, writeState } from '../lib/pageState';
   import { evidenceHref } from '../lib/evidence';
   import EvidenceText from '../components/EvidenceText.svelte';
-  import { editMode, reviewMode, user } from '../lib/session';
+  import { editMode, canReview } from '../lib/session';
   import { errorMessage } from '../lib/errors';
   import type { Entry as DictionaryEntry, Metadata, Status, Tag } from '../lib/types';
 
@@ -205,7 +205,7 @@
         {#if entry.identity_kind}<span class="badge badge-outline">{entry.identity_kind === 'geography' ? 'Place' : entry.identity_kind === 'person' ? 'Person' : entry.identity_kind === 'title' ? 'Title or brand' : 'Organization'}</span>{/if}
         {#if entry.aspect}<span class="badge badge-outline">{entry.aspect}</span>{/if}
         {#if entry.animacy}<span class="badge badge-outline">{entry.animacy}</span>{/if}
-        {#if $reviewMode}<span class="badge badge-warning">{entry.human_status}</span>{/if}
+        {#if $canReview}<span class="badge badge-warning">{entry.human_status}</span>{/if}
       </div>
     </div>
     <div class="flex gap-2 flex-wrap">
@@ -252,7 +252,7 @@
     />
   {/if}
 
-  {#if $reviewMode && $user?.can_review}
+  {#if $canReview}
     <section class="surface p-4 mb-4 flex gap-2 items-center flex-wrap">
       <span class="meta-label mr-2">Review</span>
       {#each reviewStatuses as status}
@@ -414,7 +414,7 @@
       <p>{entry.metadata.expansion}</p>
       <p>{entry.metadata.reading}</p>
     </section>{/if}
-  {#if $editMode}<button
+  {#if $editMode && $canReview}<button
       class="btn btn-error btn-outline btn-sm mt-5"
       onclick={async () => {
         try {

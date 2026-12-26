@@ -3,7 +3,7 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { request } from '../lib/http';
   import { rememberPosition, restorePosition, navigate } from '../lib/navigation';
-  import { editMode, reviewMode } from '../lib/session';
+  import { editMode, canReview } from '../lib/session';
   import { errorMessage, isAbortError } from '../lib/errors';
   import { effectiveReviewStatus } from '../lib/searchFilters';
   import type { Book, Metadata, Page, Summary, Tag } from '../lib/types';
@@ -166,7 +166,7 @@
   function searchParameters(): URLSearchParams {
     const params = new URLSearchParams({
       q: query,
-      status: effectiveReviewStatus($reviewMode, status),
+      status: effectiveReviewStatus($canReview, status),
       page: String(page),
       page_size: '40',
     });
@@ -233,9 +233,9 @@
     void load();
   }
 
-  // Hidden entries are never requested when Review Mode is disabled.
+  // Hidden entries are never requested without review permission.
   $effect(() => {
-    if (!$reviewMode && status !== 'visible') {
+    if (!$canReview && status !== 'visible') {
       // Run the reset without subscribing to its incidental synchronous reads.
       untrack(changeMode);
     }
@@ -271,7 +271,7 @@
     bind:value={query}
     oninput={schedule}
   />
-  {#if $reviewMode}
+  {#if $canReview}
     <div class="flex flex-wrap items-center gap-2 text-sm">
       <span class="meta-label mr-2">Review status</span>
       {#each statuses as option}
@@ -541,7 +541,7 @@
           >{/if}
         {#if word.identity_kind}<span class="badge badge-outline">{word.identity_kind === 'geography' ? 'Place' : word.identity_kind === 'person' ? 'Person' : word.identity_kind === 'title' ? 'Title or brand' : 'Organization'}</span>{/if}
         {#if word.aspect}<span class="badge badge-outline">{word.aspect}</span>{/if}
-        {#if $reviewMode}<span class="badge badge-warning">{word.human_status}</span>{/if}
+        {#if $canReview}<span class="badge badge-warning">{word.human_status}</span>{/if}
       </div>
       <p class="text-sm opacity-75 mt-1">{word.gloss_preview || 'No sense recorded'}</p>
       <div class="flex gap-2 flex-wrap mt-2">

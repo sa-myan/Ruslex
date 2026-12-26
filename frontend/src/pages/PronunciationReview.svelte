@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { editMode } from '../lib/session';
   import EvidenceText from '../components/EvidenceText.svelte';
   import { evidenceHref } from '../lib/evidence';
   import { readState, writeState } from '../lib/pageState';
@@ -313,7 +314,7 @@
               <button
                 type="button"
                 class="btn btn-outline btn-sm"
-                disabled={busy}
+                disabled={busy || !$editMode}
                 onclick={() => {
                   if (result?.ai_suggestion?.reading) useOption(result.ai_suggestion.reading);
                 }}
@@ -376,7 +377,7 @@
                 <button
                   type="button"
                   class="btn btn-outline btn-sm"
-                  disabled={option.source_warnings.length > 0 || busy}
+                  disabled={!$editMode || option.source_warnings.length > 0 || busy}
                   onclick={() => useOption(option.reading)}
                 >
                   Use in editor
@@ -387,16 +388,20 @@
         </section>
       {/if}
       <div class="mt-5">
-        {#key entry.id}
-          <PronunciationEditor
-            {entry}
-            {refresh}
-            onSaved={saved}
-            bind:saving={editorSaving}
-            suggestedReading={draftReading}
-            suggestionToken={draftToken}
-          />
-        {/key}
+        {#if $editMode}
+          {#key entry.id}
+            <PronunciationEditor
+              {entry}
+              {refresh}
+              onSaved={saved}
+              bind:saving={editorSaving}
+              suggestedReading={draftReading}
+              suggestionToken={draftToken}
+            />
+          {/key}
+        {:else}
+          <p class="text-sm">Turn on Edit mode to enter or save a pronunciation.</p>
+        {/if}
       </div>
     </div>
   {:else if result && !busy}

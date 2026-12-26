@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { currentPath, navigate, navigationKey } from './lib/navigation';
-  import { editMode, reviewMode, refreshUser, user } from './lib/session';
+  import { canEdit, editMode, canReview, refreshUser, user } from './lib/session';
   import { clearPrivateState } from './lib/pageState';
   import { mutate } from './lib/http';
   import { errorMessage } from './lib/errors';
@@ -212,9 +212,9 @@
           {#key wordMatch[1]}<References wordId={Number(wordMatch[1])} />{/key}
         {:else if wordMatch}
           {#key wordMatch[1]}<Entry wordId={Number(wordMatch[1])} />{/key}
-        {:else if path === '/recovery' && ($user?.can_review || $user?.can_edit)}
+        {:else if path === '/recovery' && ($canReview || $canEdit)}
           <Recovery />
-        {:else if path === '/content-review' && $user?.can_review}
+        {:else if path === '/content-review' && $canReview}
           <ContentReview />
         {:else if path === '/operations' && $user?.can_operations}
           <Operations />
@@ -222,7 +222,7 @@
           <Families />
         {:else if familyMatch}
           <Families familyId={Number(familyMatch[1])} />
-        {:else if path === '/family-review' && $editMode}
+        {:else if path === '/family-review' && $canEdit}
           <FamilyReview />
         {:else if path === '/relationships'}
           <Relationships />
@@ -234,25 +234,25 @@
           <Constructions />
         {:else if path === '/query' && $user?.can_query}
           <QueryConsole />
-        {:else if path === '/construction-review' && $reviewMode}
+        {:else if path === '/construction-review' && $canReview}
           <ConstructionReview />
-        {:else if path === '/review-inbox' && ($reviewMode || $editMode)}
+        {:else if path === '/review-inbox' && ($canReview || $canEdit)}
           <ReviewInbox />
-        {:else if path === '/paronym-review' && $editMode}
+        {:else if path === '/paronym-review' && $canEdit}
           <RelationshipReview paronyms />
-        {:else if path === '/relationship-review' && $editMode}
+        {:else if path === '/relationship-review' && $canEdit}
           <RelationshipReview />
-        {:else if path === '/review' && $reviewMode}
+        {:else if path === '/review' && $canReview}
           <Review />
-        {:else if path === '/sense-cleanup' && $editMode}
+        {:else if path === '/sense-cleanup' && $canEdit}
           <SenseCleanup />
-        {:else if path === '/pronunciation-review' && $editMode}
+        {:else if path === '/pronunciation-review' && $canEdit}
           <PronunciationReview />
         {:else if path === '/new' && $editMode}
           <NewEntry />
         {:else if path === '/login'}
           <Login />
-        {:else if ['/query', '/review-inbox', '/review', '/paronym-review', '/relationship-review', '/sense-cleanup', '/pronunciation-review', '/construction-review', '/new', '/recovery', '/content-review', '/operations'].includes(path)}
+        {:else if ['/query', '/family-review', '/review-inbox', '/review', '/paronym-review', '/relationship-review', '/sense-cleanup', '/pronunciation-review', '/construction-review', '/new', '/recovery', '/content-review', '/operations'].includes(path)}
           <AccessPage {path} />
         {:else}
           <NotFound />

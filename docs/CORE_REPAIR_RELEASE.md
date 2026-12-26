@@ -68,7 +68,7 @@ full reference scan. Use the original staged audit name to reuse results.
 
 ## Paronym explanations (core schema version 2)
 
-Saved paronyms now have a public **Difference in usage**, separate from private relationship notes. Approving an audit keeps its AI explanation with the pair; **Work mode → Edit** on either word page lets an editor change or clear the displayed text. The original AI explanation remains available, and Undo refuses to discard later edits. The Relationships catalogue also displays the contrast.
+Saved paronyms now have a public **Difference in usage**, separate from private relationship notes. Approving an audit keeps its AI explanation with the pair; **Edit mode → Edit** on either word page lets an editor change or clear the displayed text. The original AI explanation remains available, and Undo refuses to discard later edits. The Relationships catalogue also displays the contrast.
 
 The ordinary backed-up deployment above applies this small additive upgrade. Pause active AI processing before deployment, then resume its exact existing command/name/model afterwards. Saved AI results do not need to be regenerated for this change. Already-approved explanations are recovered from saved audit records only when the pair and both meaning scopes match. Private notes are never copied into the public explanation. Existing core version 1 provenance, review snapshots and recovery history are preserved; its earlier cleanup is not repeated.
 

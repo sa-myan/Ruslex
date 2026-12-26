@@ -78,7 +78,7 @@ Uncertain review uses sticky Approve/Reject/Defer/Skip controls and A/R/D/S shor
 Check these after deployment and the first audit:
 
 1. Open **Word families**, search by a member word, and switch a family between **Prefix branches** and **Parts of speech**. Nouns/adjectives should stay connected to their relevant verb branch; saved direct derivations and aspect/paronym links remain separately labelled.
-2. Follow a word's family link, edit its branch or usage note in Work mode, and check the same membership from both pages. AI suggestions have an AI label; editing a family/member records the current content as manual. The checking pass is not represented as human verification.
+2. Follow a word's family link, edit its branch or usage note in Edit mode, and check the same membership from both pages. AI suggestions have an AI label; editing a family/member records the current content as manual. The checking pass is not represented as human verification.
 3. Try an uncertain proposal, including a correction, Defer and history Undo. Check highlighted evidence and full-page highlighting. An edited saved membership must block review Undo rather than lose its later note.
 4. Remove a temporary membership and restore it through **Undo changes**. Check that another account without Editor permission cannot mutate families or access the family review API.
 5. Interrupt a test audit between its passes, resume it and check that saved drafts/checkpoints are reused. On the next book, check `book-status` before and after the automatic family stage.

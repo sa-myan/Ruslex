@@ -1,6 +1,6 @@
 <script lang="ts">
   import { isPlainClick } from '../../lib/navigation';
-  import { editMode, reviewMode, workMode, user } from '../../lib/session';
+  import { canEdit, canReview, editMode, setEditMode, user } from '../../lib/session';
   import { theme, toggleTheme } from '../../lib/theme';
   import NavLink from '../NavLink.svelte';
 
@@ -49,7 +49,7 @@
 
   <nav class="p-3 space-y-1" aria-label="Dictionary pages">
     <NavLink href="/" title="Dictionary" symbol="⌕" onNavigate={onClose} />
-    {#if $user?.can_review}
+    {#if $canReview}
       <NavLink href="/books" title="Books" symbol="▥" onNavigate={onClose} />
     {/if}
     <NavLink href="/families" title="Word families" symbol="⋈" onNavigate={onClose} />
@@ -65,13 +65,15 @@
     {#if $user?.can_query}
       <NavLink href="/query" title="Query console" symbol="⌘" onNavigate={onClose} />
     {/if}
-    {#if $reviewMode || $editMode}
+    {#if $canReview}
       <NavLink
         href="/content-review"
         title="Review when convenient"
         symbol="☕"
         onNavigate={onClose}
       />
+    {/if}
+    {#if $canReview || $canEdit}
       <NavLink href="/recovery" title="Undo changes" symbol="↶" onNavigate={onClose} />
       <NavLink href="/review-inbox" title="Review inbox" symbol="◈" onNavigate={onClose} />
     {/if}
@@ -81,10 +83,15 @@
   </nav>
 
   <div class="mt-auto p-4 border-t border-base-300 space-y-4">
-    {#if $user?.can_review || $user?.can_edit}
+    {#if $canEdit}
       <label class="flex justify-between items-center gap-3 text-sm">
-        <span>Edit &amp; review mode</span>
-        <input class="toggle toggle-primary toggle-sm" type="checkbox" bind:checked={$workMode} />
+        <span>Edit mode</span>
+        <input
+          class="toggle toggle-primary toggle-sm"
+          type="checkbox"
+          checked={$editMode}
+          onchange={(event) => setEditMode(event.currentTarget.checked)}
+        />
       </label>
     {/if}
     <div class="flex items-center justify-between gap-2">

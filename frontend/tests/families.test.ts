@@ -5,7 +5,7 @@ import Families from '../src/pages/Families.svelte';
 import FamilyReview from '../src/pages/FamilyReview.svelte';
 import FamilyPanel from '../src/components/FamilyPanel.svelte';
 import { request, mutate } from '../src/lib/http';
-import { user, workMode } from '../src/lib/session';
+import { user, setEditMode } from '../src/lib/session';
 import type { Entry, FamilyDetail, User } from '../src/lib/types';
 vi.mock('../src/lib/http', () => ({ request: vi.fn(), mutate: vi.fn() }));
 const family: FamilyDetail = {
@@ -66,7 +66,7 @@ beforeEach(() => {
   sessionStorage.clear();
   history.replaceState({}, '', '/families');
   user.set(null);
-  workMode.set(false);
+  setEditMode(false);
   vi.mocked(request).mockReset();
   vi.mocked(mutate).mockReset();
   vi.mocked(request).mockResolvedValue(structuredClone(family));
@@ -74,11 +74,11 @@ beforeEach(() => {
 afterEach(async () => {
   if (component) await unmount(component);
   user.set(null);
-  workMode.set(false);
+  setEditMode(false);
 });
 const editor = () => {
   user.set({ authenticated: true, can_edit: true, can_review: true } as User);
-  workMode.set(true);
+  setEditMode(true);
 };
 const button = (label: string) =>
   [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)!;
@@ -222,9 +222,21 @@ it('highlights evidence and lets editors correct a suggestion before approval', 
     'surface=',
   );
   const note = field('Meaning and usage');
+  const approve = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Approve'))!;
+  setEditMode(false);
+  flushSync();
+  expect(approve.disabled).toBe(false);
+  expect(note.matches(':disabled')).toBe(true);
+  setEditMode(true);
+  flushSync();
   note.value = 'Corrected usage';
   note.dispatchEvent(new Event('input', { bubbles: true }));
-  [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Approve'))!.click();
+  setEditMode(false);
+  flushSync();
+  expect(approve.disabled).toBe(true);
+  setEditMode(true);
+  flushSync();
+  approve.click();
   await vi.waitFor(() =>
     expect(mutate).toHaveBeenCalledWith('/api/family-review/40/decision', 'PATCH', {
       action: 'approve',

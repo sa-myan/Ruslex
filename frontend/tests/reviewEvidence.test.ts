@@ -7,7 +7,7 @@ import SenseCleanup from '../src/pages/SenseCleanup.svelte';
 import ConstructionReview from '../src/pages/ConstructionReview.svelte';
 import OcrReview from '../src/pages/OcrReview.svelte';
 import { request } from '../src/lib/http';
-import { user, workMode } from '../src/lib/session';
+import { user, setEditMode } from '../src/lib/session';
 
 vi.mock('../src/lib/http', () => ({ request: vi.fn(), mutate: vi.fn() }));
 const requestMock = vi.mocked(request);
@@ -61,14 +61,14 @@ beforeEach(() => {
     registration_open: false,
     csrf_token: '',
   });
-  workMode.set(true);
+  setEditMode(true);
   requestMock.mockReset();
 });
 afterEach(async () => {
   if (component) await unmount(component);
   component = undefined;
   user.set(null);
-  workMode.set(false);
+  setEditMode(false);
 });
 
 const cases = [
@@ -174,4 +174,23 @@ describe('review textbook evidence', () => {
       });
     },
   );
+});
+
+it('keeps pronunciation review and deferral available without manual editing', async () => {
+  setEditMode(false);
+  requestMock.mockResolvedValue({
+    entry,
+    total: 1,
+    options: [],
+    note: '',
+    deferred: false,
+    ai_suggestion: null,
+  });
+  component = mount(PronunciationReview, { target: document.body });
+  flushSync();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Turn on Edit mode'));
+  expect(document.body.textContent).toContain('Defer');
+  setEditMode(true);
+  flushSync();
+  expect(document.body.textContent).not.toContain('Turn on Edit mode');
 });

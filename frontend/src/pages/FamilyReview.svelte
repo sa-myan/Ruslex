@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { editMode } from '../lib/session';
   import { onMount, onDestroy } from 'svelte';
   import { request, mutate } from '../lib/http';
   import { errorMessage, isAbortError } from '../lib/errors';
@@ -46,6 +47,9 @@
     proposal = $state<Proposal | null>(null),
     busy = $state(false),
     error = $state('');
+  const lockedDraft = $derived(
+    !$editMode && proposal && JSON.stringify(proposal) !== JSON.stringify(result?.item?.proposal),
+  );
   let controller: AbortController | undefined;
   let version = 0;
   $effect(() => writeState('family-queue', queue));
@@ -81,7 +85,7 @@
   onDestroy(() => controller?.abort());
   async function decide(action: string) {
     const item = result?.item;
-    if (!item || busy) return;
+    if (!item || busy || (action === 'approve' && lockedDraft)) return;
     busy = true;
     error = '';
     try {
@@ -107,8 +111,8 @@
 <svelte:head><title>Word family review | Ruslex</title></svelte:head>
 <h2 class="text-3xl font-bold">Word family review</h2>
 <p class="opacity-70 my-3">
-  AI suggestions for modern root families, prefix branches and direct derivation. Edit a proposal
-  before approval when needed.
+  AI suggestions for modern root families, prefix branches and direct derivation. Turn on Edit mode
+  to change a proposal before approving it.
 </p>
 <label class="field my-4"
   ><span>Queue</span><select
@@ -152,7 +156,7 @@
           label: 'Approve',
           key: 'a',
           variant: 'btn-success',
-          disabled: item.stale,
+          disabled: item.stale || Boolean(lockedDraft),
           run: () => decide('approve'),
         },
         { label: 'Reject', key: 'r', run: () => decide('reject') },
@@ -166,9 +170,18 @@
     </p>{/if}
   <p class="text-sm my-3">{item.proposal.reason}</p>
   <p class="text-sm opacity-70">AI check: {item.reason}</p>
+  {#if lockedDraft}
+    <p class="text-sm">
+      Turn on Edit mode to approve your changes or <button
+        class="link"
+        onclick={() => (proposal = $state.snapshot(item.proposal))}
+        >restore the original proposal</button
+      >.
+    </p>
+  {/if}
   <fieldset
     class="surface p-4 my-4 space-y-3"
-    disabled={busy || !['pending', 'deferred'].includes(item.status)}
+    disabled={!$editMode || busy || !['pending', 'deferred'].includes(item.status)}
   >
     <label class="field"
       ><span>Family key</span><input bind:value={proposal.family_key} maxlength="100" /></label

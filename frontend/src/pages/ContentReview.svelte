@@ -4,7 +4,7 @@
   import { errorMessage } from '../lib/errors';
   import { readState, writeState } from '../lib/pageState';
   type Item = {
-    table: string;
+    table: 'senses' | 'examples' | 'patterns';
     id: number;
     word_id: number;
     lemma: string;
@@ -13,6 +13,7 @@
     fingerprint: string;
     issues?: string[];
   };
+  const labels = { senses: 'Meaning', examples: 'Example', patterns: 'Usage pattern' };
   let last = $state<Item | null>(null);
   let item = $state<Item | null>(null),
     after = $state(readState('leisurely', 0)),
@@ -20,6 +21,7 @@
     busy = $state(false);
   async function load() {
     busy = true;
+    error = '';
     try {
       const r = await request<{ item: Item | null }>(`/api/content-review?after=${after}`);
       item = r.item;
@@ -73,9 +75,13 @@
     }}>Undo last review</button
   >{/if}
 <h2 class="text-3xl font-bold mb-4">Review when convenient</h2>
-<p class="mb-5">Read a little whenever you feel like it. Your place is remembered.</p>
+<p class="mb-5">
+  Check one meaning, example or usage pattern at a time. Reviewed marks this version for everyone.
+  Skip leaves it in the queue.
+</p>
 {#if error}<p class="alert alert-error" role="alert">{error}</p>{/if}
 {#if item}<section class="surface p-5 space-y-4">
+    <p class="kicker">{labels[item.table]}</p>
     <a
       class="link russian text-xl"
       href={`/word/${item.word_id}`}
@@ -93,7 +99,7 @@
         class="btn btn-ghost"
         href={`/word/${item.word_id}`}
         target="_blank"
-        rel="noopener noreferrer">Open to edit ↗</a
+        rel="noopener noreferrer">Open entry ↗</a
       >
     </div>
   </section>{:else if !busy}<p>Nothing to review here right now.</p>{/if}

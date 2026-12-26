@@ -110,7 +110,7 @@ The target is every active saved usage pattern having at least one suitable exam
 - Show stable readable evidence excerpts, with raw OCR available deliberately. Remove duplicate source links and retain source hashes. Label supported pages/excerpts rather than ambiguous token totals.
 - Give constructions stable URLs and reciprocal expression discovery; preserve the distinction between fixed phrases and productive schemas. Avoid showing identical constituent lemma and surface twice. Retain surrounding source context and consolidate near-duplicate AI examples conservatively.
 - Fix initialism casing when accents are present. Add structured abbreviation expansion/reading information where applicable; keep abbreviation type independent of noun POS and retain lexicalized/dotted exceptions.
-- Fix login return destinations, explicit permission-denied/sign-in messages, and authorized deep links when work mode is off. Work mode controls presentation; it is not the authorization boundary.
+- Fix login return destinations, explicit permission-denied/sign-in messages, and authorized deep links when Edit mode is off. Django enforces permissions independently of the interface.
 - Keep SQL access behind its independent explicit permission, on both page and API. Ordinary accounts, staff status, Reviewer, and Editor membership must not grant SQL access implicitly. Query-only permission does not grant editing. Recovery payloads are inaccessible even to the normal query console.
 - Full textbooks keep their current permission restriction. Operations and private logs require a separate explicit viewing capability; do not turn an old pipeline-running permission into permission to execute work through the website.
 - Reviewers can undo permitted review decisions; editors can recover permitted edits/deletions. Recovery checks current permissions and conflicting changes. Accounts losing permission lose API access immediately.
@@ -158,7 +158,7 @@ Use a temporary test entry for deletion and editing checks. The delivery will id
 | Change a proposed meaning before approving its old AI proposal | Stale approval is refused; the next action is clear |
 | Visit Query/Operations/editor/book routes as anonymous and ordinary users | Restricted pages and APIs deny access; navigation exposes only available features |
 | Visit Query as an Editor without query permission, then as a query-only user | Editor is denied; query-only user can read allowed data but cannot edit or read recovery payloads |
-| Reload an authorized review/bookmark URL with work mode initially off | Correct page/access guidance appears rather than a false missing-page screen |
+| Reload an authorized review/bookmark URL with Edit mode initially off | Correct page/access guidance appears rather than a false missing-page screen |
 | Inspect Operations during a running task, a quota wait, and a stopped task | State, progress, last update, logs, and next action are accurate |
 | Browse constructions and abbreviations | Stable construction links, useful examples, no redundant constituents, correct accent/casing and expansion |
 | Compare dictionary/category/evidence counts before and after a temporary deletion | Active totals reconcile; deleted records are absent; units are stated clearly |

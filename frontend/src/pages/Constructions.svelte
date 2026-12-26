@@ -2,7 +2,7 @@
   import OriginBadge from '../components/OriginBadge.svelte';
   import { onMount } from 'svelte';
   import { request, mutate } from '../lib/http';
-  import { reviewMode } from '../lib/session';
+  import { canReview } from '../lib/session';
   import { navigate } from '../lib/navigation';
   import { errorMessage } from '../lib/errors';
   import type { ConstructionPage, Construction, Status } from '../lib/types';
@@ -48,6 +48,11 @@
 
   async function review(item: Construction, next: Status): Promise<void> {
     if (busy) return;
+    if (
+      next === 'hidden' &&
+      !confirm(`Delete “${item.pattern}”? You can restore it in Undo changes.`)
+    )
+      return;
     busy = true;
     error = '';
     try {
@@ -75,7 +80,7 @@
   <p class="kicker">Language reference</p>
   <h2 class="text-3xl font-bold">Constructions</h2>
   <p class="opacity-65 mt-2">Productive patterns, separate from fixed lexical expressions.</p>
-  {#if $reviewMode}
+  {#if $canReview}
     <button class="btn btn-outline btn-sm mt-3" onclick={() => navigate('/construction-review')}
       >Review proposed constructions</button
     >
@@ -93,7 +98,7 @@
       <span>Find pattern or meaning</span>
       <input type="search" class="input input-bordered w-full" bind:value={q} maxlength="150" />
     </label>
-    {#if $reviewMode}
+    {#if $canReview}
       <label class="field">
         <span>Review status</span>
         <select bind:value={status} onchange={filter}>
@@ -123,7 +128,7 @@
         <h3 class="russian text-xl font-bold">
           <a href={`/construction/${item.id}`}>{item.pattern}</a>
         </h3>
-        {#if $reviewMode}<span class="badge badge-outline">{item.human_status}</span>{/if}
+        {#if $canReview}<span class="badge badge-outline">{item.human_status}</span>{/if}
       </div>
       <OriginBadge origin={item.origin} reviewed={item.reviewed} />
       <p>{item.meaning}</p>
@@ -151,7 +156,7 @@
           {/each}
         </details>
       {/if}
-      {#if $reviewMode}
+      {#if $canReview}
         <div class="flex flex-wrap gap-2 pt-2">
           <button
             class="btn btn-success btn-sm"

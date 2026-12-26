@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import RelationList from '../src/components/RelationList.svelte';
 import { mutate, request } from '../src/lib/http';
-import { user, workMode } from '../src/lib/session';
+import { user, setEditMode } from '../src/lib/session';
 import type { Entry, User } from '../src/lib/types';
 
 vi.mock('../src/lib/http', () => ({ request: vi.fn(), mutate: vi.fn() }));
@@ -47,7 +47,7 @@ const mountList = (value = entry) => {
 beforeEach(() => {
   document.body.innerHTML = '';
   user.set(null);
-  workMode.set(false);
+  setEditMode(false);
   vi.mocked(request).mockReset();
   vi.mocked(mutate).mockReset();
   vi.mocked(request).mockResolvedValue({ senses: [{ id: 10, meaning: 'impressive' }] });
@@ -55,10 +55,10 @@ beforeEach(() => {
 afterEach(async () => {
   if (component) await unmount(component);
   user.set(null);
-  workMode.set(false);
+  setEditMode(false);
 });
 
-it('shows the saved contrast and AI label while private notes stay in work mode', () => {
+it('shows the saved contrast and AI label while private notes stay in edit mode', () => {
   mountList();
   expect(document.body.textContent).toContain(`Difference in usage: ${original}`);
   expect(document.body.textContent).toContain('AI suggestion');
@@ -70,7 +70,7 @@ it('shows the saved contrast and AI label while private notes stay in work mode'
 
 it('lets an editor edit from the incoming side without changing the original AI explanation', async () => {
   user.set({ authenticated: true, can_edit: true } as User);
-  workMode.set(true);
+  setEditMode(true);
   mountList();
   [...document.querySelectorAll('button')].find((b) => b.textContent === 'Edit')!.click();
   await vi.waitFor(() => expect(document.querySelector('textarea')).not.toBeNull());

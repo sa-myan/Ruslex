@@ -35,10 +35,10 @@ compiler and fails if legacy component syntax returns.
 | Location | Responsibility |
 | --- | --- |
 | `src/lib/http.ts` | HTTP requests, CSRF token, typed errors |
-| `src/lib/session.ts` | Current user, Edit Mode and Review Mode |
+| `src/lib/session.ts` | Current user, review permissions and Edit mode |
 | `src/lib/navigation.ts` | Browser history and route store |
 | `src/lib/errors.ts` | Safe error messages and abort detection |
-| `src/lib/searchFilters.ts` | Prevent hidden entries outside Review Mode |
+| `src/lib/searchFilters.ts` | Restrict status filters to reviewers and exclude hidden entries |
 | `src/lib/types.ts` | Django API response/request types |
 | `src/lib/externalLinks.ts` | Built-in external dictionary URLs |
 | `src/components/layout/Sidebar.svelte` | Desktop/portrait navigation, account controls |
@@ -54,12 +54,18 @@ Import directly from
 
 ## Editing rules
 
+- Follow the [review and editing matrix](REVIEW.md). Use `canReview` for
+  vocabulary and construction decisions, `canEdit` for specialist queues
+  and `editMode` for direct editing and creation. Check any new shortcut or
+  bulk decision that could create an entry. Keep API authorization independent.
+- Exercise the real routes and sidebar in [reviewAccess.test.ts](../frontend/tests/reviewAccess.test.ts).
+
 - Writes go through Django; the browser never writes SQLite directly.
 - `Entry.saveChange()` clears stale notifications before submitting a mutation.
 - A save is only acknowledged after both the API request **and** a fresh entry fetch succeed.
 - A failed mutation must leave its editor open and show the error.
 - Child editors get a refresh/save callback rather than duplicating global notification state.
-- Hidden entries stay excluded from normal search, regardless of the last Review Mode filter.
+- Hidden entries stay excluded from normal search, regardless of the last review status filter.
 - Sense-specific relationships must stay attached to their individual senses.
 - Avoid fake `Summary` values cast with `as Summary`; use the `EntryReference` type.
 

@@ -9,6 +9,8 @@ inside a web request.
 
 | You want to… | Read |
 | --- | --- |
+| Track milestones, release criteria and the stabilization checklist | [Release plan](docs/ROADMAP.md) |
+| Understand review queues, optional proofreading and Edit mode | [Review and editing](docs/REVIEW.md) |
 | Upgrade the repaired app/database, audit evidence/examples, and verify behavior | [Core repair release](docs/CORE_REPAIR_RELEASE.md) |
 | Browse and edit root families, prefix branches, and run their AI audit | [Word families](docs/WORD_FAMILIES.md) |
 | Understand the VPS, Docker, Caddy and where files live | [VPS foundations](docs/VPS_FOUNDATIONS.md) |

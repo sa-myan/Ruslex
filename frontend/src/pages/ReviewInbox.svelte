@@ -3,7 +3,7 @@
   import { onMount } from 'svelte';
   import { request } from '../lib/http';
   import { errorMessage } from '../lib/errors';
-  import { editMode, reviewMode } from '../lib/session';
+  import { canEdit, canReview } from '../lib/session';
   import FastReview from './Review.svelte';
   import PronunciationReview from './PronunciationReview.svelte';
   import ConstructionReview from './ConstructionReview.svelte';
@@ -66,7 +66,10 @@
   <p class="kicker">Review desk</p>
   <h2 class="text-3xl font-bold">Review inbox</h2>
   <p class="text-sm opacity-70 mt-2">
-    Choose a focused review, or proofread content at your own pace in Review when convenient.
+    Choose a queue to review pending decisions.
+    {#if $canReview}For optional proofreading, open <a class="link" href="/content-review"
+        >Review when convenient</a
+      >.{/if}
   </p>
 </div>
 
@@ -79,25 +82,25 @@
     >
   </div>
   {#key selected}
-    {#if selected === 'ai' && $editMode}
+    {#if selected === 'ai' && $canEdit}
       <AIReview />
-    {:else if selected === 'references' && $editMode}
+    {:else if selected === 'references' && $canEdit}
       <ReferenceReview />
-    {:else if selected === 'ocr' && $editMode}
+    {:else if selected === 'ocr' && $canEdit}
       <OcrReview />
-    {:else if selected === 'lexemes' && $reviewMode}
+    {:else if selected === 'lexemes' && $canReview}
       <FastReview />
-    {:else if selected === 'constructions' && $reviewMode}
+    {:else if selected === 'constructions' && $canReview}
       <ConstructionReview />
-    {:else if selected === 'pronunciations' && $editMode}
+    {:else if selected === 'pronunciations' && $canEdit}
       <PronunciationReview />
-    {:else if selected === 'meanings' && $editMode}
+    {:else if selected === 'meanings' && $canEdit}
       <SenseCleanup />
-    {:else if selected === 'paronyms' && $editMode}
+    {:else if selected === 'paronyms' && $canEdit}
       <RelationshipReview paronyms />
-    {:else if selected === 'families' && $editMode}
+    {:else if selected === 'families' && $canEdit}
       <FamilyReview />
-    {:else if selected === 'relationships' && $editMode}
+    {:else if selected === 'relationships' && $canEdit}
       <RelationshipReview />
     {:else}
       <div class="surface p-5">You do not have permission for this review type.</div>
@@ -115,7 +118,7 @@
           <p class="text-sm opacity-60">{report.deferred} deferred</p>
         </div>
         <div class="flex flex-wrap gap-2">
-          {#if $editMode}
+          {#if $canEdit}
             <button class="btn btn-outline btn-sm" onclick={() => open('ai')}>AI second pass</button
             >
           {/if}

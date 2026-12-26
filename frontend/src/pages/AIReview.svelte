@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { editMode } from '../lib/session';
   import { errorMessage } from '../lib/errors';
   import { mutate, request } from '../lib/http';
 
@@ -31,6 +32,8 @@
     ) ?? [],
   );
 
+  const needsEdit = $derived(report?.category === 'ocr' && !$editMode);
+
   async function load() {
     busy = true;
     error = '';
@@ -49,6 +52,7 @@
   async function apply() {
     if (
       !report ||
+      needsEdit ||
       !selected.length ||
       !confirm(`Apply ${selected.length} selected review decisions?`)
     )
@@ -108,6 +112,9 @@
         (item) => item.action === 'abstain',
       ).length} abstained
     </p>
+    {#if eligible.length && needsEdit}
+      <p class="text-sm mb-2">Turn on Edit mode to apply OCR admissions that can create entries.</p>
+    {/if}
     {#if eligible.length}
       <div class="flex flex-wrap gap-2 mb-3">
         <button
@@ -121,7 +128,7 @@
         <button
           type="button"
           class="btn btn-primary btn-sm"
-          disabled={busy || !selected.length}
+          disabled={busy || needsEdit || !selected.length}
           onclick={() => void apply()}>Apply selected ({selected.length})</button
         >
       </div>

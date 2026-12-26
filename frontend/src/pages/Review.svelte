@@ -4,7 +4,7 @@
   import { readState, writeState } from '../lib/pageState';
   import EvidenceText from '../components/EvidenceText.svelte';
   import { evidenceHref } from '../lib/evidence';
-  import { reviewMode } from '../lib/session';
+  import { canReview } from '../lib/session';
   import { errorMessage } from '../lib/errors';
   import type { ReviewNext, Status } from '../lib/types';
   import ReviewActions from '../components/ReviewActions.svelte';
@@ -49,6 +49,11 @@
   async function choose(status: Status): Promise<void> {
     const wordId = batch?.word?.id;
     if (!wordId || busy) return;
+    if (
+      status === 'hidden' &&
+      !confirm(`Delete the entry “${batch?.word?.lemma}”? You can restore it in Undo changes.`)
+    )
+      return;
     busy = true;
     error = '';
     try {
@@ -76,7 +81,7 @@
   ></svelte:head
 >
 
-{#if $reviewMode}
+{#if $canReview}
   <div class="mb-6">
     <p class="kicker">Review workflow</p>
     <h2 class="text-3xl font-bold">Fast review</h2>

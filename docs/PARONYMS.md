@@ -81,7 +81,7 @@ several audit runs.
 ./process.sh paronyms stage paronyms_all_v1 --confirm
 ```
 
-Open **Edit & review mode → Review inbox → Paronyms**. The A/R/D/S shortcuts
+Open **Review inbox → Paronyms** with Editor permission. The A/R/D/S shortcuts
 approve, reject, defer and skip. In the previously decided queue, U undoes a
 recorded decision. Approval is disabled when definitions or synonym links have
 changed since the audit. A fresh audit supplies current evidence for those pairs.
