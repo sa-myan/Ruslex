@@ -113,11 +113,14 @@ def validate_additions(db, changes):
             if (
                 not book_refs.contains_surface(tokens(pages[pid]), tokens(surface))
                 or not book_refs.contains_surface(tokens(quote), tokens(surface))
+                or book_refs.clipped_surface(pages[pid], quote, surface)
                 or word_usage.context_conflict(lemma, pos, quote)
             ):
                 raise ValueError(
                     f"Unsupported import citation for {wid} {lemma} on page {pid}"
                 )
+            if table == "lexeme_book_checks":
+                book_refs.exact_proof(pages[pid], surface, quote)
             claims.append((wid, pid, surface, lemma))
     if claims:
         # Also check an incoming link against the other homograph already

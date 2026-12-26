@@ -1,9 +1,10 @@
 """Reassign existing citations only with an independently verified destination."""
 
 from collections import defaultdict
+import json
 import re
 
-from lexicon_core import book_refs, lexical, word_usage as usage
+from lexicon_core import book_refs, lexical, reference_review, word_usage as usage
 from . import morphology_references as search, reference_material
 
 
@@ -56,6 +57,16 @@ def expression_owner(lemma, surface):
         return " ".join(candidate)
 
 
+def _usable_position(page, start):
+    line = page[page.rfind("\n", 0, start) + 1 : start]
+    return not (
+        line.rfind("«") > line.rfind("»")
+        or line.count('"') % 2
+        or page[:start].rstrip().endswith(("«", '"', "“", "„"))
+        or reference_material.Material(page).at(start) == "drill"
+    )
+
+
 def _span(page, surface):
     """Require one contiguous exact use, preserving stress and original offsets."""
     parts = usage.expression_parts(surface)
@@ -74,13 +85,7 @@ def _span(page, surface):
             continue
         if book_refs.surface_tokens(raw) != book_refs.surface_tokens(surface):
             continue
-        line = page[page.rfind("\n", 0, start) + 1 : start]
-        if (
-            line.rfind("«") > line.rfind("»")
-            or line.count('"') % 2
-            or page[:start].rstrip().endswith(("«", '"', "“", "„"))
-            or reference_material.Material(page).at(start) == "drill"
-        ):
+        if not _usable_position(page, start):
             continue
         matches.append((start, raw))
     if len(matches) == 1:
@@ -176,3 +181,145 @@ class Destinations:
                 method="expression" if reason == "different_expression" else "grammar",
             ),
         )
+
+
+def recheck_quantity(db, move, key, destinations, occupied):
+    """Read the actual saved passage. Never relabel a verdict with a new revision."""
+    wid, pid, surface = key
+    item, meta, prior, _ = reference_review.source(
+        db, dict(lexeme_id=wid, page_id=pid, surface=surface)
+    )
+    word = item["word"]
+    lemma = word["lemma"]
+    page = item["page"]
+    if (
+        usage.spelling(surface) != lemma
+        or reference_review.conflicts(prior)
+        or (wid, pid) in occupied
+        or wid in destinations.excluded
+    ):
+        return
+    # Restrict the query to this exact active set of senses and this OCR.
+    rows = db.execute(
+        """SELECT proof,model FROM lexeme_book_checks c
+        WHERE lexeme_id=? AND page_id=? AND surface=? AND decision='present'
+        AND lemma=? AND pos='ADVB' AND entry_type='word' AND meanings=? AND page_text=?
+        AND NOT EXISTS (SELECT 1 FROM lexeme_book_checks a WHERE a.lexeme_id=c.lexeme_id
+            AND a.page_id=c.page_id AND a.surface=c.surface AND a.revision=c.revision
+            AND a.decision!='present')""",
+        (*key, lemma, book_refs.meanings_key(item["meanings"]), page),
+    )
+    quotes = set()
+    for quote, model in rows:
+        if not model or model.lower().startswith(("human", "manual", "editor")):
+            return
+        try:
+            quotes.add(book_refs.exact_proof(page, surface, quote))
+        except ValueError:
+            return
+    if len(quotes) != 1:
+        return
+    # Detect decisions for a previous version with the same final senses
+    # before touching any examples or invalidating the current verdict.
+    updated = dict(
+        item, meanings=[s for s in item["meanings"] if s["id"] != move["sense_id"]]
+    )
+    revision = book_refs.revision(updated)
+    if (
+        any(r["fingerprint"] == revision for r in prior)
+        or db.execute(
+            """SELECT 1 FROM book_reference_review
+        WHERE lexeme_id=? AND page_id=? AND surface=? AND snapshot=?
+        AND status NOT IN ('pending','deferred')""",
+            (*key, reference_review.snapshot(updated, meta, prior)),
+        ).fetchone()
+    ):
+        return
+    quote = quotes.pop()
+    result = dict(entry_id=wid, page_id=pid, surface=surface, excerpt=quote)
+    # Require a unique occurrence in the saved quote, not merely the same
+    # spelling somewhere on the page. Repeated uses elsewhere can differ.
+    span = _span(quote, surface)
+    reading = None
+    if span and page.count(quote) == 1:
+        offset = page.index(quote)
+        start = offset + span[0]
+        normalized = book_refs.citation_text(page)
+        match = search.TOKEN.match(normalized, start)
+        if not match or match.end() != start + len(span[1]):
+            return
+        # The neighboring subject or verb must also be complete. For
+        # instance, a quotation ending in работ can cut off работал.
+        for edge in (offset, offset + len(quote)):
+            if 0 < edge < len(page) and re.fullmatch(
+                r"[\w‑-]{2}", normalized[edge - 1 : edge + 1]
+            ):
+                return dict(result, result="review")
+        if _usable_position(page, start):
+            if usage.quantity_conflict(lemma, "NUMR", quote):
+                reading = wid
+            elif usage.quantity_conflict(lemma, "ADVB", quote):
+                # Require an unambiguous count noun as well as the saved
+                # membership verdict. A loose genitive reading alone is a veto.
+                after = re.split(
+                    rf"(?<![\w-]){lemma}(?![\w-])", usage.spelling(quote), maxsplit=1
+                )[1]
+                if usage._plural_count(after):
+                    reading = move["target"]
+    if not reading:
+        return dict(result, result="review")
+    if (reading, pid) in destinations.closed or reading in destinations.excluded:
+        return
+    if reading != wid and (reading, pid, surface) in destinations.links:
+        return dict(result, result="numeral_already_linked")
+    if (reading, pid) in occupied:
+        return
+    dst = destinations.words[reading]
+    proof = dict(
+        lexeme_id=reading,
+        page_id=pid,
+        book_id=meta["book_id"],
+        lemma=lemma,
+        entry_type=dst["entry_type"],
+        pos=dst["pos"],
+        surface=surface,
+        start=start,
+        original=span[1],
+        method="grammar",
+    )
+    return dict(result, result="adverb" if reading == wid else "numeral", proof=proof)
+
+
+def queue_quantity(db, citation):
+    """An inconclusive machine judgement remains inspectable after consolidation."""
+    wid, pid, surface = citation["entry_id"], citation["page_id"], citation["surface"]
+    key = (wid, pid, surface)
+    item, _, prior, snapshot = reference_review.source(
+        db, dict(lexeme_id=wid, page_id=pid, surface=surface)
+    )
+    if reference_review.conflicts(prior) or any(
+        r["fingerprint"] == book_refs.revision(item) for r in prior
+    ):
+        raise RuntimeError("Conflicting review on the corrected meaning. Rolled back.")
+    db.execute(
+        """UPDATE book_reference_review SET status='stale',actor='dictionary-audit',decided_at=CURRENT_TIMESTAMP
+        WHERE lexeme_id=? AND page_id=? AND surface=? AND snapshot!=? AND status='pending'""",
+        (*key, snapshot),
+    )
+    db.execute(
+        """INSERT INTO book_reference_review
+        (lexeme_id,page_id,surface,snapshot,passages,reason,priority)
+        VALUES(?,?,?,?,?,?,0) ON CONFLICT(lexeme_id,page_id,surface,snapshot) DO NOTHING""",
+        (
+            *key,
+            snapshot,
+            json.dumps([citation["excerpt"]], ensure_ascii=False),
+            "Quantity meaning moved to the numeral. Does this passage independently show the adverb?",
+        ),
+    )
+    if not db.execute(
+        """SELECT 1 FROM book_reference_review
+        WHERE lexeme_id=? AND page_id=? AND surface=? AND snapshot=? AND status IN ('pending','deferred')""",
+        (*key, snapshot),
+    ).fetchone():
+        raise RuntimeError("Prior decision on the corrected meaning. Rolled back.")

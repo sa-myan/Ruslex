@@ -197,7 +197,7 @@ def closed_forms(db):
     }
 
 
-def _scan(db, morph, book_id, new_entries, entry_ids):
+def _scan(db, morph, book_id, new_entries, entry_ids, *, losing_last=(), skip_pages=()):
     existing = set(
         map(
             tuple,
@@ -205,6 +205,10 @@ def _scan(db, morph, book_id, new_entries, entry_ids):
         FROM lexeme_book_occurrences o JOIN pages p ON p.id=o.page_id"""),
         )
     )
+    # In an audit preview, the last invalid witness is still in the live view.
+    # The caller has checked that no other link survives for these entries.
+    if losing_last:
+        existing = {pair for pair in existing if pair[0] not in losing_last}
     books = {r[0] for r in db.execute("SELECT id FROM books")}
     labels = book_refs.name_kinds(db)
     grouped = lexical.active(db)
@@ -285,7 +289,7 @@ def _scan(db, morph, book_id, new_entries, entry_ids):
             if keys[search.key(review.normalize(w["lemma"]))] != 1:
                 continue
             quote = reviewed.get((wid, pid))
-            if (wid, pid, surface) in closed:
+            if (wid, pid) in skip_pages or (wid, pid, surface) in closed:
                 continue
             history = objections.get((wid, pid, surface), [])
             for start, end in offsets:

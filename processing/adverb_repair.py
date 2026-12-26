@@ -71,7 +71,7 @@ def _quantity_sense(db, lemma, source, target, held):
     return move
 
 
-def _plan(db, lemma, *, retiring=()):
+def _plan(db, lemma, *, retiring=(), recheck=None):
     ids = _entries(db, lemma)
     if (lemma, "ADVB") not in ids:
         raise ValueError(f"No visible adverb entry for {lemma}")
@@ -117,15 +117,28 @@ def _plan(db, lemma, *, retiring=()):
                   AND e.page_id=c.page_id AND e.surface=c.surface)""",
                 (wid,),
             )
-            if any(
-                wid != source
-                or word_usage.spelling(s) not in {comparative, "не " + comparative}
+            dependent = sorted(
+                (wid, pid, s)
                 for pid, s in checked
                 if (wid, pid, s) not in retiring
-            ):
-                held.append("A separate sense-bound reference needs review")
-                sense = None
-                break
+                and (
+                    wid != source
+                    or word_usage.spelling(s) not in {comparative, "не " + comparative}
+                )
+            )
+            if not dependent:
+                continue
+            # The full audit can independently recheck the affected citations.
+            # Standalone repairs must leave them alone.
+            if recheck and "destination_sense" in sense:
+                resolutions = recheck(sense, dependent)
+                if resolutions is not None:
+                    sense["citations"] = resolutions
+                    continue
+            pages = ", ".join(str(pid) for _, pid, _ in dependent)
+            held.append(f"Check sense-bound citations on page IDs {pages}")
+            sense = None
+            break
     return dict(
         lemma=lemma,
         components=components,

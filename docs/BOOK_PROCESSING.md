@@ -810,7 +810,29 @@ When a single passage supports a unique existing destination, the audit
 can retire the old reference and record an exact witness on that entry.
 It skips protected sources and disputed destinations. The report includes
 these transfers in both `retire_reference` and `reassigned_references`.
-Only transfers that add a witness count toward `new_witnesses`.
+The `new_witnesses` count includes each new verified quotation.
+
+When an expression loses its last citation to a different expression,
+`replacement_search` checks all books for independent evidence. It also
+covers losses from an earlier audit. The original disputed page is excluded.
+The report lists page IDs for a `replacement`, marks plausible hits that
+failed validation as `held`, and reports `no_match` otherwise. For instance,
+писали диктант supports писать диктант. Напишите диктант belongs to
+написать диктант.
+
+For equivalent quantity senses, `quantity_citations` shows the saved proof,
+reason and outcome when an adverb citation depends on the old meaning list.
+The audit checks the specific occurrence in the original page. A clear use
+gets independent evidence for the adverb or numeral. An inconclusive
+machine decision stays in history and goes to membership review under
+the revised meanings. This can leave an entry without a confirmed link.
+Protected or conflicting proof holds the merge. Standalone adverb repair
+continues to defer these cases to the full audit.
+
+The audit flags a `clipped_surface` when a quotation cuts a word and
+creates an apparent match, such as много from немного. New membership
+checks and import promotion verify word boundaries against the source
+even if the page also contains the standalone word elsewhere.
 
 Citation matching reads superscript footnotes and pronunciation joins
 without rewriting the original text or shifting offsets. The

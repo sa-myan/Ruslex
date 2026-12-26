@@ -43,6 +43,25 @@ class ImportGuardTests(unittest.TestCase):
         )
         self.assertEqual([u["result"]["decision"] for u in batch], ["keep", "keep"])
 
+    def test_whole_word_required_in_this_quote_even_if_present_elsewhere(self):
+        for page, form, quote in [
+            ("Немного книг. Он много пишет.", "много", "много книг."),
+            ("Это томаты.", "том", "Это том"),
+            ("Говорю по-русски.", "русски", "русски."),
+        ]:
+            with self.subTest(page=page), self.assertRaises(book_refs.ClippedProof):
+                book_refs.exact_proof(page, form, quote)
+        self.assertEqual(
+            book_refs.exact_proof(
+                "Немного книг. И много книг.", "много", "много книг."
+            ),
+            "много книг.",
+        )
+        self.assertEqual(
+            book_refs.exact_proof("Вот слова́рь¹", "словарь", "Вот слова́рь"),
+            "Вот слова́рь",
+        )
+
     def test_component_alone_is_not_an_expression(self):
         self.assertFalse(word_usage.compatible("играть в шахматы", "VERB", "играет"))
         self.assertTrue(
@@ -361,3 +380,143 @@ class DictionaryAuditTests(unittest.TestCase):
         self.assertTrue(
             word_usage.quantity_pattern("сколько", ["сколько кого/чего? (род.)"])
         )
+
+    def _quantity_check(self, page, quote, model="model"):
+        with write_database(self.live) as db:
+            db.executescript("""
+            INSERT INTO lexemes(id,lemma,pos) VALUES(31,'много','ADVB'),(32,'много','NUMR');
+            INSERT INTO senses(id,lexeme_id,meaning) VALUES(40,31,'a lot'),(41,31,'many or much'),(42,32,'many, much, a lot of');
+            INSERT INTO patterns VALUES(51,41,'много чего?',1),(52,42,'много чего?',1);
+            INSERT INTO examples VALUES(61,41,'У меня много друзей.','I have many friends.',1);
+            """)
+            db.execute("INSERT INTO pages VALUES(21,1,21,21,?,'fixture')", (page,))
+            db.execute(
+                """INSERT INTO lexeme_book_checks SELECT 31,21,'много','old','present','много','ADVB','word',
+                '[[40,"a lot",""],[41,"many or much",""]]',markdown,?,'amount',? FROM pages WHERE id=21""",
+                (quote, model),
+            )
+
+    def test_preserve_real_adverb_after_consolidation(self):
+        page = "Он мно́го работает. У Анны много книг."
+        self._quantity_check(page, "Он мно́го работает.")
+        preview = self.run_audit()
+        self.assertEqual(preview["quantity_citations"][0]["result"], "adverb")
+        result = self.run_audit(True)
+        self.assertEqual(result["consolidated_senses"], 1)
+        with read_database(self.live) as db:
+            self.assertEqual(
+                tuple(
+                    db.execute(
+                        "SELECT lexeme_id,start,original FROM _rx_book_attestations WHERE page_id=21"
+                    ).fetchone()
+                ),
+                (31, 3, "мно́го"),
+            )
+            self.assertIn((31, 21, "много"), dictionary_audit._links(db))
+            self.assertEqual(
+                db.execute(
+                    "SELECT revision FROM lexeme_book_checks WHERE page_id=21"
+                ).fetchone()[0],
+                "old",
+            )
+            self.assertEqual(
+                db.execute("SELECT sense_id FROM examples WHERE id=61").fetchone()[0],
+                42,
+            )
+        self.assertEqual(self.run_audit()["repairs"], {})
+
+    def test_revalidate_only_quoted_use_on_mixed_page(self):
+        page = "Он много работает. У Анны много книг."
+        self._quantity_check(page, "У Анны много книг.")
+        result = self.run_audit(True)
+        self.assertEqual(result["quantity_citations"][0]["result"], "numeral")
+        with read_database(self.live) as db:
+            self.assertIn((32, 21, "много"), dictionary_audit._links(db))
+            self.assertNotIn((31, 21, "много"), dictionary_audit._links(db))
+            self.assertEqual(
+                db.execute(
+                    "SELECT start FROM _rx_book_attestations WHERE page_id=21"
+                ).fetchone()[0],
+                page.rindex("много"),
+            )
+
+    def test_ambiguous_proof_staged_against_final_meanings_only(self):
+        from lexicon_core import reference_review
+
+        page = "Это очень много."
+        self._quantity_check(page, page)
+        result = self.run_audit(True)
+        self.assertEqual(result["quantity_citations"][0]["result"], "review")
+        self.assertEqual(result["consolidated_senses"], 1)
+        with read_database(self.live) as db:
+            self.assertNotIn((31, 21, "много"), dictionary_audit._links(db))
+            self.assertNotIn((32, 21, "много"), dictionary_audit._links(db))
+            card = reference_review.next_item(db, "pending", 0)
+            self.assertFalse(card["stale"])
+            self.assertEqual(card["passages"], [page])
+            self.assertEqual([s["id"] for s in card["meanings"]], [40])
+            self.assertEqual(
+                db.execute(
+                    "SELECT proof FROM lexeme_book_checks WHERE page_id=21"
+                ).fetchone()[0],
+                page,
+            )
+        self.assertEqual(self.run_audit(True)["repairs"], {})
+
+    def test_approved_check_is_not_downgraded(self):
+        self._quantity_check(
+            "Это очень много.", "Это очень много.", "human:book-reference"
+        )
+        result = self.run_audit(True)
+        self.assertEqual(result["consolidated_senses"], 0)
+        self.assertEqual(result["held_after"]["quantity_sense"], 1)
+        citation = result["quantity_citations"][0]
+        self.assertEqual(citation["result"], "held")
+        self.assertEqual(citation["excerpt"], "Это очень много.")
+        self.assertEqual(citation["reason"], "amount")
+
+    def test_clipped_word_is_not_new_evidence(self):
+        self._quantity_check("Немного книг. Он много пишет.", "много книг.")
+        result = self.run_audit(True)
+        self.assertEqual(result["held_after"]["clipped_surface"], 1)
+        self.assertEqual(result["quantity_citations"][0]["result"], "held")
+        self.assertEqual(result["consolidated_senses"], 0)
+
+    def test_cut_off_verb_does_not_create_a_numeral(self):
+        self._quantity_check("Он много работал.", "Он много работ")
+        result = self.run_audit()
+        self.assertEqual(result["quantity_citations"][0]["result"], "review")
+
+    def test_replace_only_with_independent_correct_expression(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+            INSERT INTO lexemes(id,lemma,pos,entry_type) VALUES
+                (31,'как его зовут','OTHER','expression'),(32,'как тебя зовут','OTHER','expression'),
+                (33,'писать диктант','VERB','expression'),(34,'написать диктант','VERB','expression');
+            INSERT INTO pages VALUES
+                (20,1,20,20,'— Как его зовут? — Иван.','fixture'),
+                (21,1,21,21,'Меня́ зову́т — А как тебя́ зову́т?','fixture'),
+                (22,1,22,22,'Напишите диктант.','fixture'),
+                (23,1,23,23,'Она написала диктант.','fixture');
+            INSERT INTO lexeme_pages VALUES
+                (32,20,'как его зовут','Как его зовут?',1),
+                (33,22,'напишите диктант','Напишите диктант.',1);
+            """)
+        plan = self.run_audit()
+        self.assertEqual(plan["replacement_search"]["32"]["pages"], [21])
+        self.assertEqual(plan["replacement_search"]["33"]["status"], "no_match")
+        result = self.run_audit(True)
+        self.assertIn(33, result["newly_unlinked_ids"])
+        self.assertNotIn(32, result["newly_unlinked_ids"])
+        self.assertEqual(self.run_audit(True)["repairs"], {})
+        with write_database(self.live) as db:
+            db.execute(
+                "INSERT INTO pages VALUES(24,2,24,24,'Мы писали диктант.','fixture')"
+            )
+        again = self.run_audit(True)
+        self.assertEqual(again["replacement_search"]["33"]["pages"], [24])
+        with read_database(self.live) as db:
+            self.assertEqual(
+                {(w, p) for w, p, s in dictionary_audit._links(db) if w >= 31},
+                {(31, 20), (32, 21), (34, 22), (33, 24)},
+            )

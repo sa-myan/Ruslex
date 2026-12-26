@@ -415,6 +415,42 @@ def contains_surface(found, target):
     return bool(target and any(found[i:i+len(target)] == target for i in range(len(found)-len(target)+1)))
 
 
+class ClippedProof(ValueError):
+    """The quoted target is only a fragment of a token on the page."""
+
+
+def _whole_use(page, start, end, target, normalized=None):
+    """Discard partial edge tokens while retaining complete words inside."""
+    import re
+    token = r"[\w\u0300\u0301\u0306\u0308‑-]"
+    left = start > 0 and re.fullmatch(token, page[start - 1])
+    right = end < len(page) and re.fullmatch(token, page[end])
+    if not left and not right:
+        return True  # The excerpt already passed the surface check.
+    # Offset-preserving normalization separates superscripts and stress joins.
+    if normalized is None:
+        normalized = citation_text(page)
+    text = normalized[start:end]
+    if left and re.fullmatch(token, normalized[start - 1]):
+        text = re.sub("^" + token + "+", "", text)
+    if right and re.fullmatch(token, normalized[end]):
+        text = re.sub(token + "+$", "", text)
+    return contains_surface(surface_tokens(text), target)
+
+
+def clipped_surface(page, excerpt, surface, normalized=None):
+    """Check literal saved excerpts which already passed token matching."""
+    start = page.find(excerpt)
+    if start < 0 or not excerpt:
+        return False
+    target = surface_tokens(surface)
+    while start >= 0:
+        if _whole_use(page, start, start + len(excerpt), target, normalized):
+            return False
+        start = page.find(excerpt, start + 1)
+    return True
+
+
 def exact_proof(page, surface, excerpt):
     """Require a contiguous, case-sensitive source quote with the whole form.
 
@@ -424,12 +460,17 @@ def exact_proof(page, surface, excerpt):
     import re
     if not isinstance(excerpt, str) or not excerpt.strip() or len(excerpt) > 1000:
         raise ValueError("Missing or oversized occurrence witness")
-    match = re.search(r"\s+".join(re.escape(part) for part in excerpt.split()), page)
+    matches = re.finditer(r"\s+".join(re.escape(part) for part in excerpt.split()), page)
+    match = next(matches, None)
     if not match:
         raise ValueError("Occurrence witness must quote the page verbatim")
     target, found = surface_tokens(surface), surface_tokens(match.group())
     if not contains_surface(found, target):
         raise ValueError("Occurrence witness must contain the exact attested surface form")
+    if not _whole_use(page, *match.span(), target):
+        match = next((m for m in matches if _whole_use(page, *m.span(), target)), None)
+        if match is None:
+            raise ClippedProof("The quoted form is clipped from a longer word on the page")
     # A bare form cannot disambiguate a homograph. Require another token,
     # e.g. a glossary translation or a short phrase; the AI must determine
     # whether it actually identifies this lexeme.
@@ -460,7 +501,15 @@ def check_row(item, result, model):
             raise ValueError("This surface belongs to a different headword")
         state = "uncertain"
         result = dict(result, reason="Surface conflicts with this headword. " + result["reason"][:950])
-    proof = exact_proof(item["page"], key[2], result["excerpt"]) if state == "present" else ""
+    proof = ""
+    if state == "present":
+        try:
+            proof = exact_proof(item["page"], key[2], result["excerpt"])
+        except ClippedProof as exc:
+            if model == "human:book-reference":
+                raise
+            state = "uncertain"
+            result = dict(result, reason=str(exc))
     return (*key, revision(item), state, word["lemma"], word["pos"], word["entry_type"],
             meanings_key(item["meanings"]), item["page"] if state == "present" else "",
             proof, result["reason"], model)

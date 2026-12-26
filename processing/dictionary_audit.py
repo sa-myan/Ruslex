@@ -1,5 +1,6 @@
 """Cross-check every current lexical identity against independent local evidence."""
 
+import json
 import re
 from collections import Counter, defaultdict
 
@@ -96,6 +97,8 @@ class Audit:
         self.unlinked = set(book_gaps.exclusion_snapshot(db)[1])
         self.protected = _protected(db)
         self.destinations = citation_repair.Destinations(db, self.words, self.links)
+        self.replacement_search = {}
+        self.bound_citations = []
         self.excluded_forms = []
         self.actions = []
         self.held = []
@@ -147,6 +150,50 @@ class Audit:
             else:
                 self.issue(wid, "component_mismatch", **data)
 
+    def _check_dependencies(self, move, dependent):
+        # Include even held passages in the short report. No additional
+        # database inspection should be required to see what blocked a move.
+        for key in dependent:
+            for quote, reason in self.db.execute(
+                """SELECT DISTINCT c.proof,c.reason FROM lexeme_book_checks c
+                JOIN pages p ON p.id=c.page_id
+                WHERE c.lexeme_id=? AND c.page_id=? AND c.surface=?
+                AND c.decision='present' AND c.page_text=p.markdown
+                AND c.meanings=(SELECT json_group_array(json_array(id,meaning,description))
+                    FROM (SELECT id,meaning,description FROM senses WHERE lexeme_id=c.lexeme_id
+                    AND active=1 ORDER BY id))""",
+                key,
+            ):
+                self.bound_citations.append(
+                    dict(
+                        entry_id=key[0],
+                        page_id=key[1],
+                        surface=key[2],
+                        result="held",
+                        excerpt=quote,
+                        reason=reason,
+                    )
+                )
+        if not self.db.execute(
+            "SELECT 1 FROM senses WHERE lexeme_id=? AND id!=? AND active=1 AND trim(meaning)!=''",
+            (move["source"], move["sense_id"]),
+        ).fetchone():
+            return None
+        planned = []
+        occupied = set(self.destinations.reserved)
+        for key in dependent:
+            if key in self.protected:
+                return None
+            resolution = citation_repair.recheck_quantity(
+                self.db, move, key, self.destinations, occupied
+            )
+            if not resolution:
+                return None
+            if "proof" in resolution:
+                occupied.add((resolution["proof"]["lexeme_id"], key[1]))
+            planned.append(resolution)
+        return planned
+
     def senses(self):
         moves = set()
         retired = {
@@ -161,7 +208,9 @@ class Audit:
                     or self.words[wid]["entry_type"] != "word"
                 ):
                     continue
-                plan = adverb_repair._plan(self.db, lemma, retiring=retired)
+                plan = adverb_repair._plan(
+                    self.db, lemma, retiring=retired, recheck=self._check_dependencies
+                )
                 move = plan["move_sense"]
                 if move and all(
                     (r["entry_id"], r["page_id"], r["surface"]) in retired
@@ -294,7 +343,10 @@ class Audit:
             """SELECT c.lexeme_id,c.page_id,c.surface,c.proof
             FROM lexeme_book_checks c JOIN pages p ON p.id=c.page_id
             JOIN lexemes l ON l.id=c.lexeme_id WHERE c.decision='present'
-            AND c.page_text=p.markdown AND (c.lemma,c.pos,c.entry_type)=(l.lemma,l.pos,l.entry_type)"""
+            AND c.page_text=p.markdown AND (c.lemma,c.pos,c.entry_type)=(l.lemma,l.pos,l.entry_type)
+            AND c.meanings=(SELECT json_group_array(json_array(id,meaning,description))
+                FROM (SELECT id,meaning,description FROM senses WHERE lexeme_id=c.lexeme_id
+                AND active=1 ORDER BY id))"""
         ):
             contexts.setdefault((wid, pid, surface), proof)
         for wid, pid, surface, original in self.db.execute(
@@ -307,6 +359,7 @@ class Audit:
             self.scanned["pages"] += 1
             if pid not in by_page:
                 continue
+            normalized = book_refs.citation_text(page)
             tokens = _tokens(page)
             counts = Counter(tokens)
             owners = defaultdict(set)
@@ -374,6 +427,11 @@ class Audit:
                     continue
                 if context and not book_refs.contains_surface(_tokens(context), target):
                     self.issue(wid, "surface_missing_from_excerpt", **data)
+                elif context and book_refs.clipped_surface(
+                    page, context, surface, normalized
+                ):
+                    self.issue(wid, "clipped_surface", **data)
+                    continue
                 if usage.context_conflict(lemma, pos, page if count == 1 else context):
                     expected = {
                         "PRED": "PRCL" if lemma == "нет" else "ADVB",
@@ -415,23 +473,118 @@ class Audit:
                         surface=" ".join(target),
                     )
 
+    def recover_expressions(self):
+        """Replace lost expression links with independent evidence, including on reruns."""
+        removed = {
+            (a["entry_id"], a["page_id"], a["surface"])
+            for a in self.actions
+            if a["action"] == "retire_reference"
+        }
+        surviving = {wid for wid, _, _ in self.links - removed}
+        surviving.update(a["target"] for a in self.actions if a.get("proof"))
+        losses = {wid for wid, _, _ in removed} - surviving
+        candidates = {
+            wid
+            for wid in (self.unlinked | losses) - surviving
+            if self.words[wid]["entry_type"] == "expression"
+        }
+        if not candidates:
+            return
+        # Raw imports, retired verdicts and recoverable removals survive a
+        # previous --confirm. Never use the retired page as its own replacement.
+        old = set(removed)
+        for table in ("lexeme_book_refs", "_rx_retired_expression_checks"):
+            old.update(
+                (w, p, s)
+                for w, p, s in self.db.execute(
+                    f"SELECT lexeme_id,page_id,surface FROM {table}"
+                )
+                if w in candidates
+            )
+        for table, snapshot in self.db.execute(
+            """
+            SELECT subject,snapshot FROM _rx_recovery WHERE actor='dictionary-audit'
+            AND subject IN ('lexeme_pages','_rx_book_attestations') AND reason='different_expression'"""
+        ):
+            for item in json.loads(snapshot)[table]:
+                row = item["values"]
+                old.add((row["lexeme_id"], row["page_id"], row["surface"]))
+        wrong = {
+            (wid, pid)
+            for wid, pid, surface in old
+            if wid in candidates
+            and usage.conflict(
+                self.words[wid]["lemma"], self.words[wid]["pos"], surface
+            )
+            == "different_expression"
+        }
+        scope = {wid for wid, _ in wrong}
+        if not scope:
+            return
+        proposals, _, hits, _, _ = book_attribution._scan(
+            self.db,
+            russian_text.analyzer(),
+            None,
+            set(),
+            scope,
+            losing_last=losses & scope,
+            skip_pages=wrong | self.destinations.reserved,
+        )
+        for wid in sorted(scope):
+            self.replacement_search[str(wid)] = dict(
+                lemma=self.words[wid]["lemma"],
+                status="held" if any(w == wid for w, _ in hits) else "no_match",
+                pages=[],
+            )
+        for (wid, _), proof in proposals.items():
+            row = self.replacement_search[str(wid)]
+            row["status"] = "replacement"
+            row["pages"].append(proof["page_id"])
+            self.actions.append(
+                dict(
+                    action="replace_reference",
+                    entry_id=wid,
+                    lemma=row["lemma"],
+                    page_id=proof["page_id"],
+                    proof=proof,
+                )
+            )
+
     def scan(self):
         self.components()
         self.references()
+        self.recover_expressions()
         self.senses()
         self.forms()
         return self
 
     def summary(self, details):
+        citations = [c for a in self.actions for c in a.get("citations", [])]
+        outcomes = {
+            (c["entry_id"], c["page_id"], c["surface"]): c["result"] for c in citations
+        }
         result = dict(
             scanned=dict(self.scanned),
             not_from_book_before=len(self.unlinked),
+            replacement_search=self.replacement_search,
+            quantity_citations=[
+                dict(
+                    c,
+                    result=outcomes.get(
+                        (c["entry_id"], c["page_id"], c["surface"]), "held"
+                    ),
+                )
+                for c in self.bound_citations
+            ],
             excluded_quantity_forms=len(self.excluded_forms),
             repairs=dict(Counter(x["action"] for x in self.actions)),
             reassigned_references=sum(
                 "target" in a and "entry_id" in a for a in self.actions
+            )
+            + sum(
+                c["result"] in ("numeral", "numeral_already_linked") for c in citations
             ),
-            new_witnesses=sum("proof" in a for a in self.actions),
+            new_witnesses=sum("proof" in a for a in self.actions + citations),
             consolidated_senses=sum("destination_sense" in a for a in self.actions),
             held=dict(Counter(x["reason"] for x in self.held)),
             live_mutation="none",
@@ -452,7 +605,11 @@ class Audit:
                     f"{a['entry_id']} {a['lemma']} · {a['reason']} · book {a['book_id']} p. {a['printed_page']} · {a['surface']}"
                     + (f" → entry {a['target']}" if "target" in a else "")
                     if a["action"] == "retire_reference"
-                    else f"{a['action']} · {a['source']} → {a['target']}"
+                    else (
+                        f"{a['lemma']} · new witness on page ID {a['page_id']}"
+                        if a["action"] == "replace_reference"
+                        else f"{a['action']} · {a['source']} → {a['target']}"
+                    )
                 )
                 for a in list(sample.values())[:6]
             ]
@@ -478,7 +635,17 @@ class Audit:
         expected = self.links - {
             (r["entry_id"], r["page_id"], r["surface"]) for r in retire
         }
-        proofs = [r["proof"] for r in retire if "proof" in r]
+        proofs = [r["proof"] for r in self.actions if "proof" in r]
+        for move in moves:
+            for citation in move.get("citations", []):
+                key = (citation["entry_id"], citation["page_id"], citation["surface"])
+                # The old judgement is untouched. Its meanings snapshot is
+                # now stale and must no longer be the basis for this link.
+                expected.discard(key)
+                if citation["result"] == "review":
+                    citation_repair.queue_quantity(self.db, citation)
+                elif "proof" in citation:
+                    proofs.append(citation["proof"])
         if proofs:
             book_attribution.store_proofs(self.db, proofs)
             expected.update(
