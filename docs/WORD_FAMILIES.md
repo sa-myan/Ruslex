@@ -60,6 +60,18 @@ Keep the established workflow: import a book into a workspace, resume `book-run`
 
 This now performs promotion/aftercare, stress, family discovery and offline family application. It uses the book's saved model and reuses existing dictionary peers/families. No per-book application changes or separate family setup are needed for a supported OCR import. The worker has read-only live data; only the offline promoter writes it. Family discovery happens after promotion so it can connect new words to existing families without modifying old candidate rows. Each stage remains resumable.
 
+On new book runs, an unchanged word with a pending, deferred or rejected
+family proposal is skipped before model calls. A changed identity or set of
+active meanings permits fresh consideration when the word still lacks a
+membership. Resuming an earlier manifest keeps its original selection rules.
+
+Before any automatic family insert, the promoter checks the whole proposed
+derivation graph together with stored links. All edges completing a cycle
+stay in review, independent of insertion order. Prefixes must occur on the
+headword. Existing branch assignments and usage notes are protected. Use
+**Review inbox → AI second pass → Combine audits** to inspect duplicate
+proposals and cycle paths in saved second-pass reports.
+
 `book-status` includes `word_families`; it cannot claim all automatic stages complete until family application succeeds. To resume just that stage:
 
 ```bash

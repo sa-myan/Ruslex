@@ -218,3 +218,51 @@ def decide(review_id, action, actor, proposal=None, *, automatic=False):
         (status, json.dumps(created, ensure_ascii=False), actor, repair.now(), review_id),
     )
     return {"status": status}
+
+
+@transaction.atomic(using=LEXICON)
+def approve_group(row, actor):
+    """One approved placement, with independently retained review payloads."""
+    connection = db()
+    peers = row.get("combined", [])
+    ids = [row["id"], *(p["id"] for p in peers)]
+    originals = []
+    for rid in ids:
+        item = repair.rows(
+            connection, "SELECT * FROM family_review_items WHERE id=?", (rid,)
+        )[0]
+        if item["status"] not in ("pending", "deferred") or stale(connection, item):
+            raise ValueError("Word or family changed; rescan before approving")
+        originals.append(item)
+    if row["proposal"].get("redundant"):
+        # Exact match verified by review_checks.membership under the same lock.
+        connection.execute(
+            "UPDATE family_review_items SET status='approved',reviewer=?,reviewed_at=? WHERE id=?",
+            (actor, repair.now(), row["id"]),
+        )
+    else:
+        decide(row["id"], "approve", actor, automatic=True)
+    if not peers:
+        return
+    created = json.loads(
+        connection.execute(
+            "SELECT created_records FROM family_review_items WHERE id=?", (row["id"],)
+        ).fetchone()[0]
+    )
+    marker = {
+        "table": "review_group",
+        "row": {
+            "id": row["id"],
+            "previous": [
+                [v["id"], v["status"], v["reviewer"], v["reviewed_at"]]
+                for v in originals
+            ],
+        },
+    }
+    for rid in ids:
+        records = [*created, marker] if rid == row["id"] else [marker]
+        connection.execute(
+            """UPDATE family_review_items SET status='approved',reviewer=?,
+               reviewed_at=?,created_records=? WHERE id=?""",
+            (actor, repair.now(), json.dumps(records, ensure_ascii=False), rid),
+        )

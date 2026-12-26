@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 import json
 
+from . import book_finish
 from .storage import atomic_json
 
 from .storage import read_database
@@ -56,7 +57,8 @@ def run(live: Path, work: Path, backups: Path, reference: Path, *,
     if not report.is_file():
         raise RuntimeError("Relationship review report missing")
     results["relationship_review"] = relation_stage(
-        live, report, backups, confirmed=True)
+        live, report, backups, confirmed=True,
+        dedicated_paronyms=book_finish.required(work, book))
     outcome = {"book": book, "stages": results,
                "manual_review": "Open the review inbox for remaining exceptions",
                "live_mutation": "backup_guarded_additive"}

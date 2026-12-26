@@ -319,6 +319,13 @@ def apply_proposal(db, source, proposal, model, *, reviewed=False, origin="ai", 
     )
     if not reviewed or enforce_branch:
         _check_automatic_branch(db, existing[0]["id"] if existing else None, proposal)
+        prefix = prefix_key(proposal["prefix"]).replace("+", "")
+        if prefix and not current["lemma"].casefold().startswith(prefix):
+            raise ValueError("Check prefix against the headword")
+        if not prefix and parent is not None:
+            base = next(w["lemma"] for w in source["candidates"] if w["id"] == parent)
+            if current["lemma"] == "не" + base:
+                raise ValueError("Check missing negative prefix and branch")
     if existing:
         fid = existing[0]["id"]
         # Family definitions supplied to the model must still be current.
@@ -334,9 +341,20 @@ def apply_proposal(db, source, proposal, model, *, reviewed=False, origin="ai", 
         )
     created = []
     for wid in [source["word"]["id"]]:
-        if db.execute(
-            "SELECT 1 FROM family_members WHERE family_id=? AND lexeme_id=?", (fid, wid)
-        ).fetchone():
+        member = db.execute(
+            "SELECT prefix,branch,usage_note FROM family_members WHERE family_id=? AND lexeme_id=?",
+            (fid, wid),
+        ).fetchone()
+        if member:
+            if (not reviewed or enforce_branch) and (
+                prefix_key(member[0]) != prefix_key(proposal["prefix"])
+                or member[1].strip() != proposal["branch"].strip()
+                or (
+                    proposal["usage_note"].strip()
+                    and member[2].strip() != proposal["usage_note"].strip()
+                )
+            ):
+                raise ValueError("Existing family placement or usage note differs")
             continue
         mid = save_member(
             db,
@@ -394,6 +412,24 @@ def apply_proposal(db, source, proposal, model, *, reviewed=False, origin="ai", 
 
 def undo_proposal(db, event):
     created = json.loads(event["created_records"])
+    previous = [(event["id"], "pending", "", None)]
+    if created and created[-1]["table"] == "review_group":
+        marker = created.pop()
+        owner = marker["row"]["id"]
+        if owner != event["id"]:
+            raise ValueError(f"Undo the consolidated family decision #{owner} first")
+        previous = marker["row"]["previous"]
+        for rid, *_ in previous:
+            current = db.execute(
+                "SELECT status,created_records FROM family_review_items WHERE id=?",
+                (rid,),
+            ).fetchone()
+            if (
+                not current
+                or current[0] != "approved"
+                or json.loads(current[1])[-1:] != [marker]
+            ):
+                raise ValueError("A consolidated family decision has changed")
     for record in created:
         table = record["table"]
         if table not in {"family_members", "lexeme_relations"} or repair.rows(
@@ -404,10 +440,11 @@ def undo_proposal(db, event):
             )
     for record in reversed(created):
         db.execute(f"DELETE FROM {record['table']} WHERE id=?", (record["row"]["id"],))
-    db.execute(
-        "UPDATE family_review_items SET status='pending',created_records='[]',reviewer='',reviewed_at=NULL WHERE id=?",
-        (event["id"],),
-    )
+    for rid, status, reviewer, reviewed_at in previous:
+        db.execute(
+            "UPDATE family_review_items SET status=?,created_records='[]',reviewer=?,reviewed_at=? WHERE id=?",
+            (status, reviewer, reviewed_at, rid),
+        )
 
 
 def relation_origins(db, ids):

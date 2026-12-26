@@ -350,6 +350,8 @@ def find_or_add_word(db, lemma: str, pos: str, missing_words: set[str]):
             morph = russian_text.analyzer()
         except ImportError:
             pass
+    if lemma in lexical.CONTEXT_SPELLINGS:
+        return None
     lemma = lexical.spelling(lemma, morph)
     pos = {"INFN": "VERB", "PRON": "NPRO"}.get(pos, pos)
     if pos == "VERB" and morph and not is_infinitive_shape(lemma):

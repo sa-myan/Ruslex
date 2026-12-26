@@ -262,7 +262,7 @@ def parse_forms(surface: str, analyzer, *, uppercase_hint: bool = False) -> list
     seen = set()
     result = []
     from lexicon_core import lexical
-    standard = lexical.spelling(surface, analyzer)
+    standard = lexical.spelling(lexical.corrected_surface(surface), analyzer)
     analyses = list(analyzer.parse(standard))
     options = list(lexical.OPTIONS.get(standard, ()))
     if standard in lexical.PREDICATIVES:
@@ -313,7 +313,7 @@ def parse_forms(surface: str, analyzer, *, uppercase_hint: bool = False) -> list
                        "entry_type": "word", "plural_only": True})
         seen.add(("деньги", "NOUN", "word"))
     for analysis in analyses:
-        lemma = normalize(analysis.normal_form)
+        lemma = lexical.spelling(normalize(analysis.normal_form))
         raw_pos = str(analysis.tag.POS or "UNKNOWN")
         pos = canonical_pos(raw_pos, lemma, analyzer)
         category = "abbreviation" if lemma in KNOWN_ABBREVIATIONS else "word"

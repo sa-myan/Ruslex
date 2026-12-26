@@ -144,3 +144,76 @@ it('keeps a single family audit behind the same preflight after an error', async
   expect(mutate).toHaveBeenCalledWith(endpoint + '/preview', 'POST', { names: [audits[8].name] });
   expect(document.body.textContent).not.toContain('Back up and apply');
 });
+
+it('requires a source page and typed spelling before offering to save', async () => {
+  vi.mocked(request).mockResolvedValueOnce(audits);
+  vi.mocked(mutate).mockResolvedValueOnce({
+    items: [
+      {
+        kind: 'rename',
+        id: 77,
+        old: 'учёбник',
+        new: 'учебник',
+        ticket: 'proof',
+        pages: [{ id: 91, title: 'Book', pdf: 12, surface: 'учебник', excerpt: 'Мой учебник.' }],
+      },
+    ],
+  });
+  view = mount(AIReview, { target: document.body });
+  flushSync();
+  await vi.waitFor(() => expect(button('Source corrections').disabled).toBe(false));
+  click('Source corrections');
+  await vi.waitFor(() => expect(button('Inspect correction')).toBeTruthy());
+  const createObjectURL = vi.fn().mockReturnValue('blob:evidence');
+  vi.stubGlobal('URL', { createObjectURL, revokeObjectURL: vi.fn() });
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  click('Download source checks');
+  const reader = new FileReader();
+  const text = await new Promise<string>((resolve) => {
+    reader.onload = () => resolve(String(reader.result));
+    reader.readAsText(createObjectURL.mock.calls[0][0]);
+  });
+  expect(text).toContain('Мой учебник.');
+  expect(text).not.toContain('proof');
+  click('Inspect correction');
+  const save = button('Back up and save correction');
+  input('Confirm correction', 'учебник');
+  expect(save.disabled).toBe(true);
+  click(document.querySelector<HTMLInputElement>('input[type=radio]')!);
+  expect(save.disabled).toBe(false);
+  input('Confirm correction', 'учёбник');
+  expect(save.disabled).toBe(true);
+  click('Cancel');
+  expect(mutate).toHaveBeenCalledTimes(1);
+  expect(mutate).toHaveBeenCalledWith(endpoint + '/corrections', 'POST', {});
+});
+
+it('loading a shortlist replaces the selection locally and skips changed or blocked rows', async () => {
+  const stamped = rows.map((row) => ({ ...row, vote_hash: 'a'.repeat(64) }));
+  vi.mocked(mutate).mockResolvedValueOnce({ rows: stamped, ticket: 'preview' });
+  await start();
+  await vi.waitFor(() => expect(checkbox(0)).toBeTruthy());
+  click(checkbox(3)!);
+  const picker = document.querySelector<HTMLInputElement>('input[type=file]')!;
+  Object.defineProperty(picker, 'files', {
+    value: [
+      {
+        size: 512,
+        text: async () =>
+          JSON.stringify({
+            format: 'ruslex-approvals-v1',
+            approvals: [0, 1, 2, 3].map((i) => ({
+              key: rows[i].key,
+              vote_hash: (i === 3 ? 'b' : 'a').repeat(64),
+            })),
+          }),
+      },
+    ],
+  });
+  picker.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.waitFor(() => expect(document.body.textContent).toContain('3 unavailable'));
+  expect(button('Download standalone approvals (1)')).toBeTruthy();
+  expect(checkbox(0)?.checked).toBe(true);
+  expect(checkbox(3)).toBeNull();
+  expect(mutate).toHaveBeenCalledTimes(1);
+});

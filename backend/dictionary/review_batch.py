@@ -10,11 +10,12 @@ from lexicon_core import exception_review as queue, families, relationships, rep
 
 from . import family_api, paronym_review, relationship_review, review_snapshot, services
 from .query_helpers import LEXICON
+from . import review_checks
 
 CATEGORIES = ("relationships", "paronyms", "families")
 MAX_REPORTS = 32
 MAX_ROWS = 2000
-SALT = "dictionary.review-batch.v1"
+SALT = "dictionary.review-batch.v2"
 
 
 def load(names, reader):
@@ -126,9 +127,9 @@ def _check(db, category, vote, proposal):
         return "Individual review required"
     if category == "families" and vote["action"] == "approve":
         evidence = current["evidence"]
-        fid = evidence["family"][0]["id"]
-        if any(m["family_id"] == fid for m in evidence["membership"]):
-            return "Already a member of this family"
+        issue = review_checks.membership(db, proposal, evidence)
+        if issue:
+            return issue
         prefix = families.prefix_key(proposal["prefix"]).replace("+", "")
         if prefix and not evidence["word"]["lemma"].casefold().startswith(prefix):
             return "Check prefix against the headword"
@@ -147,15 +148,28 @@ def _collisions(db, rows):
     """Hold competing proposals on both sides, independent of report order."""
     items, words, branches, edges, pairs = (defaultdict(list) for _ in range(5))
     graph = relationships.Graph(db)
+    review_checks.scope_checks(db, rows)
     for row in rows:
         items[row["category"], row["id"]].append(row)
+    for group in items.values():
+        if len(group) > 1:
+            for row in group:
+                row["issue"] = "Duplicate review ID across audits"
+    for row in rows:
+        if (
+            not row["issue"]
+            and row["category"] == "families"
+            and row["action"] == "approve"
+        ):
+            words[row["proposal"]["word"]].append(row)
+    review_checks.group_families(words)
+    for row in rows:
         if row["issue"]:
             continue
         p = row["proposal"]
         if p["kind"] == "family":
             if row["action"] != "approve":
                 continue
-            words[p["word"]].append(row)
             if p["prefix"] and p["branch"]:
                 branches[p["family"], p["branch"].strip()].append(row)
         edge = _edge(p)
@@ -166,8 +180,6 @@ def _collisions(db, rows):
             if edge in graph.scopes and p["kind"] != "family":
                 row["issue"] = "This relationship already exists"
             a, b, kind, sa, sb = edge
-            if kind == "derivation":
-                graph.children[a].add(b)
             if kind in ("synonym", "paronym", "antonym"):
                 opposites = (
                     ("antonym", "paronym") if kind == "synonym" else ("synonym",)
@@ -183,21 +195,15 @@ def _collisions(db, rows):
             if not r["issue"]:
                 r["issue"] = reason
 
-    for groups, reason in (
-        (items, "Duplicate review ID across audits"),
-        (words, "Multiple family approvals for one word"),
-        (edges, "Duplicate or competing relationship proposals"),
-    ):
-        for group in groups.values():
-            if len(group) > 1:
-                hold(group, reason)
-    # Include proposed edges before testing reachability, so a cycle holds
-    # every participating approval, independent of file order.
-    for (a, b, kind, _, _), group in edges.items():
-        if kind == "derivation" and graph.reaches(b, a):
-            for row in group:
-                if row["action"] == "approve":
-                    row["issue"] = "Derivation cycle"
+    for group in edges.values():
+        if len(group) > 1:
+            hold(group, "Duplicate or competing relationship proposals")
+    review_checks.trace_cycles(db, graph, edges)
+    peers = {r["key"]: r for r in rows}
+    for row in rows:
+        if row.get("path"):
+            for peer in row.pop("combined", []):
+                peers[peer["key"]].update(issue=row["issue"], path=row["path"])
     for group in branches.values():
         if len({families.prefix_key(r["proposal"]["prefix"]) for r in group}) > 1:
             hold(group, "Conflicting prefixes within the proposed branch")
@@ -213,8 +219,6 @@ def inspect_rows(db, reports, selected=None):
         category = report["category"]
         for vote in report["rows"]:
             key = f"{report['name']}:{vote['id']}"
-            if selected is not None and key not in selected:
-                continue
             try:
                 proposal, issue = _proposal(db, category, vote["id"])
                 if not issue:
@@ -225,15 +229,21 @@ def inspect_rows(db, reports, selected=None):
                 dict(
                     **vote,
                     key=key,
+                    vote_hash=repair.fingerprint(vote),
                     audit=report["name"],
                     category=category,
                     proposal=proposal,
                     issue=issue,
                 )
             )
-    if selected is not None and len(rows) != len(selected):
-        raise ValueError("Unknown recommendation in selection")
     _collisions(db, rows)
+    if selected is not None:
+        rows = [row for row in rows if row["key"] in selected]
+        if len(rows) != len(selected):
+            raise ValueError("Unknown recommendation in selection")
+        for row in rows:
+            if selected[row["key"]] != review_checks.selection_effect(row):
+                raise ValueError("The group changed. Run preflight again.")
     return rows
 
 
@@ -241,7 +251,10 @@ def _decide(row, user):
     actor = f"{user.username} (AI second pass: {row['model']})"
     note = f"AI second pass ({row['model']}): {row['reason']}"[:1000]
     if row["category"] == "families":
-        family_api.decide(row["id"], row["action"], actor, automatic=True)
+        if row["action"] == "approve":
+            family_api.approve_group(row, actor)
+        else:
+            family_api.decide(row["id"], row["action"], actor, automatic=True)
     elif row["category"] == "paronyms":
         paronym_review.decide(row["id"], row["action"], note, actor=actor)
     else:
@@ -263,6 +276,17 @@ def _simulate(rows, user):
             row["issue"] = "Incomplete review evidence"
         except (ValueError, LookupError, services.BadRequest) as exc:
             row["issue"] = str(exc) or "Review individually"
+    blocked = {
+        peer["key"]: row["id"]
+        for row in rows
+        if row["issue"]
+        for peer in row.get("combined", [])
+    }
+    for row in rows:
+        if row["key"] in blocked:
+            row["issue"] = (
+                f"Matching family proposal #{blocked[row['key']]} also needs review"
+            )
 
 
 def _ticket(reports, rows, user, stage):
@@ -272,7 +296,11 @@ def _ticket(reports, rows, user, stage):
             user=user.pk,
             names=[r["name"] for r in reports],
             revision=repair.fingerprint(reports),
-            keys=[r["key"] for r in rows if not r["issue"]],
+            keys={
+                r["key"]: review_checks.selection_effect(r)
+                for r in rows
+                if not r["issue"]
+            },
         ),
         salt=SALT,
         compress=True,
@@ -291,7 +319,7 @@ def _verify(payload, user, stage, reader):
     reports = load(plan["names"], reader)
     if repair.fingerprint(reports) != plan["revision"]:
         raise ValueError("Saved reports changed. Run preflight again.")
-    return reports, set(plan["keys"])
+    return reports, plan["keys"]
 
 
 def preview(payload, user, reader):
@@ -306,10 +334,10 @@ def preview(payload, user, reader):
             or not keys
             or not all(isinstance(k, str) for k in keys)
             or len(set(keys)) != len(keys)
-            or not set(keys) <= ready
+            or not set(keys) <= ready.keys()
         ):
             raise ValueError("Choose only distinct ready decisions")
-        selected = set(keys)
+        selected = {k: ready[k] for k in keys}
     else:
         raise ValueError("Invalid preflight request")
     with review_snapshot.rehearsal() as db:
@@ -323,7 +351,8 @@ def apply(payload, user, reader):
     if set(payload) != {"ticket", "confirmation"}:
         raise ValueError("Confirm your reviewed selection")
     reports, keys = _verify(payload, user, "selection", reader)
-    if not keys or payload["confirmation"] != f"APPLY {len(keys)}":
+    count = len(keys) + sum(len(extra) for extra, _ in keys.values())
+    if not keys or payload["confirmation"] != f"APPLY {count}":
         raise ValueError("Type the exact confirmation for this selection")
     with review_snapshot.locked_database() as db:
         rows = inspect_rows(db, reports, keys)
@@ -342,6 +371,7 @@ def apply(payload, user, reader):
             ).fetchone()[0]
     return dict(
         applied=[r["key"] for r in rows],
+        consolidated=[p["key"] for r in rows for p in r.get("combined", [])],
         actions=dict(Counter(r["action"] for r in rows)),
         remaining=remaining,
         backup=backup,

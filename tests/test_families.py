@@ -599,3 +599,58 @@ class FamilyTests(unittest.TestCase):
             self.assertEqual(repair.rows(db, "SELECT * FROM content_origins"), origins)
             self.assertTrue(core.installed(db))
             self.assertFalse(repair.migrate(db)["changed"])
+
+    def test_new_book_skips_current_reviews_but_rechecks_changed_meanings(self):
+        with sqlite3.connect(self.source) as db:
+            original = families.inputs(db, book="Book")[0]
+            db.execute(
+                """INSERT INTO family_review_items
+                (proposal_key,lexeme_id,source_snapshot,payload,model,status,created_at)
+                VALUES('paid',3,?,'{}','fixture','pending','today')""",
+                (json.dumps(original),),
+            )
+            for status in ["pending", "deferred", "rejected"]:
+                db.execute("UPDATE family_review_items SET status=?", (status,))
+                self.assertEqual(families.inputs(db, book="Book", skip_open=True), [])
+            self.assertEqual(families.inputs(db, book="Book"), [original])
+        result = self.run_audit(book="Book")
+        self.assertEqual(result["total"], 0)
+        self.assertFalse(self.calls)
+        with sqlite3.connect(self.source) as db:
+            db.execute("UPDATE senses SET meaning='take notes' WHERE id=3")
+            self.assertEqual(len(families.inputs(db, book="Book", skip_open=True)), 1)
+
+    def test_both_sides_of_new_cycle_and_wrong_prefix_stay_in_review(self):
+        def provider(prompt, *args):
+            result = self.provider(prompt, *args)
+            if prompt.startswith(families.PROMPT):
+                wid = json.loads(prompt.split("INPUT:\n")[1])["word"]["id"]
+                if wid == 1:
+                    result["parent_id"] = 2
+                if wid == 4:
+                    result.update(prefix="по-", branch="пописать")
+            return result
+
+        families.run(
+            self.source,
+            self.work,
+            model="fixture-model",
+            provider=provider,
+            batch_size=1,
+        )
+        result = families.apply(
+            self.source, self.work, self.root / "backups", confirmed=True
+        )
+        self.assertEqual(result["decisions"], {"pending": 3, "auto_applied": 1})
+        with sqlite3.connect(self.source) as db:
+            held = dict(
+                db.execute(
+                    "SELECT lexeme_id,reason FROM family_review_items WHERE status='pending'"
+                )
+            )
+            self.assertIn("cycle", held[1])
+            self.assertIn("cycle", held[2])
+            self.assertIn("prefix", held[4])
+            self.assertEqual(
+                db.execute("SELECT lexeme_id FROM family_members").fetchall(), [(3,)]
+            )

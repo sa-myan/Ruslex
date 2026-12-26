@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 
 from django.db import connections, transaction
-from lexicon_core import repair
+from lexicon_core import lexical, repair
 
 from .query_helpers import LEXICON, legacy_rows
 from .services import BadRequest
@@ -140,6 +140,8 @@ def decide(
                 except (TypeError, ValueError) as exc:
                     raise BadRequest("Invalid stored morphological analyses") from exc
                 chosen = _selected_identity(analyses, analysis_index)
+                if chosen["lemma"] in lexical.REVIEW_SPELLINGS:
+                    raise BadRequest("Check the source spelling and supply the correct headword manually")
             conn = connections[LEXICON]
             conn.ensure_connection()
             if repair.suppressed(conn.connection, chosen["lemma"], chosen["pos"]):

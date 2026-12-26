@@ -156,7 +156,7 @@ def _undo(item: dict) -> None:
 
 
 @transaction.atomic(using=LEXICON)
-def decide(item_id: int, action: object, notes: object = "", *, actor="manual") -> dict:
+def decide(item_id: int, action: object, notes: object = "", *, actor="manual", explanation=None) -> dict:
     if not installed():
         raise BadRequest("Paronym review is not initialized")
     if (
@@ -214,6 +214,8 @@ def decide(item_id: int, action: object, notes: object = "", *, actor="manual") 
                 item["source_sense_id"],
             ],
         )
+        if explanation is not None and (existing or removed):
+            raise BadRequest("An existing link requires individual review")
         if not existing:
             result = save_relation(
                 a,
@@ -228,7 +230,7 @@ def decide(item_id: int, action: object, notes: object = "", *, actor="manual") 
             with connections[LEXICON].cursor() as cur:
                 cur.execute(
                     "UPDATE lexeme_relations SET explanation=%s,ai_explanation=%s WHERE id=%s",
-                    [item["reason"], item["reason"], result["id"]],
+                    [explanation or item["reason"], item["reason"], result["id"]],
                 )
             created = json.dumps(
                 legacy_rows(

@@ -3,7 +3,39 @@
 import re
 from . import book_refs, repair
 
-SPELLINGS = {"учёбник": "учебник", "мультифильм": "мультфильм"}
+SPELLINGS = {
+    "учёбник": "учебник",
+    "мультифильм": "мультфильм",
+    "художник-модельёр": "художник-модельер",
+    "водо-химический": "водно-химический",
+}
+# A hyphen is expected in the official country name. Do not normalize the
+# adjective globally without inspecting its use in the source.
+CONTEXT_SPELLINGS = {"южно-африканский": "южноафриканский"}
+REVIEW_SPELLINGS = {**SPELLINGS, **CONTEXT_SPELLINGS}
+
+
+def corrected_surface(surface):
+    """Normalize only known inflections for morphology. OCR evidence stays raw."""
+    if re.fullmatch(
+        r"художник(?:а|у|ом|е|и|ов|ам|ами|ах)?-модельёр(?:а|у|ом|е|ы|ов|ам|ами|ах)?",
+        surface,
+    ):
+        return surface.replace("ё", "е")
+    for old, new, endings in (
+        ("учёбник", "учебник", "а у ом е и ов ам ами ах"),
+        ("мультифильм", "мультфильм", "а у ом е ы ов ам ами ах"),
+        (
+            "водо-химическ",
+            "водно-химическ",
+            "ий ого ому им ом ая ой ую ою ое ие их ими",
+        ),
+    ):
+        if surface.startswith(old) and surface[len(old) :] in endings.split():
+            return new + surface[len(old) :]
+    return SPELLINGS.get(surface, surface)
+
+
 MONEY = {"деньги", "денег", "деньгам", "деньгами", "деньгах"}
 PLANETS = {"марс", "венера", "юпитер", "сатурн", "меркурий", "нептун", "уран", "плутон"}
 MIXED = {"лев", "горький", "грозный", "владимир", "прогресс", "том"}

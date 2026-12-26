@@ -175,10 +175,16 @@ def preview(live: Path, report_file: Path) -> dict:
         }
 
 
-def stage(live: Path, report_file: Path, backups: Path, *, confirmed: bool) -> dict:
+def stage(live: Path, report_file: Path, backups: Path, *, confirmed: bool, dedicated_paronyms=False) -> dict:
     if not confirmed:
         raise ValueError("Explicit --confirm required")
     report = preview(live, report_file)
+    if dedicated_paronyms:
+        # The original book report remains intact for the dedicated stage.
+        report["validated"] = [
+            r for r in report["validated"]
+            if r["type"] != "paronym" or not (r.get("reason") or "").strip()
+        ]
     with read_database(live) as db:
         if not installed(db):
             raise RuntimeError("Initialize relationship review storage first")

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { downloadReview, matchApprovals } from '../lib/reviewSelection';
   import { onMount } from 'svelte';
   import { request, mutate } from '../lib/http';
   import { errorMessage } from '../lib/errors';
@@ -8,6 +9,8 @@
   type Proposal = {
     kind: string;
     verified?: boolean;
+    existing?: { id: number; prefix: string; branch: string; usage_note: string };
+    redundant?: boolean;
     meanings?: (string | null)[];
     reason: string;
     family?: string;
@@ -21,6 +24,17 @@
   };
   type Row = {
     key: string;
+    vote_hash?: string;
+    combined?: { id: number; key: string; note: string; reason: string; original: string }[];
+    path?: {
+      source: number;
+      target: number;
+      source_label: string;
+      target_label: string;
+      relations: number[];
+      proposals: string[];
+    }[];
+    narrower?: (number | null)[][];
     audit: string;
     id: number;
     category: string;
@@ -35,7 +49,12 @@
     reason: string;
   };
   type Preview = { ticket: string; rows: Row[] };
-  type Receipt = { backup: string; applied: string[]; remaining: Record<string, number> };
+  type Receipt = {
+    backup: string;
+    applied: string[];
+    consolidated?: string[];
+    remaining: Record<string, number>;
+  };
   const endpoint = '/api/review/ai-batch';
   const pageSize = 25;
   let audits = $state<Audit[]>([]);
@@ -44,6 +63,31 @@
   let selection = $state<Preview | null>(null);
   let receipt = $state<Receipt | null>(null);
   let selected = $state<string[]>([]);
+  let skipped = $state<string[]>([]);
+  let importing = $state(false);
+  async function importList(input: HTMLInputElement) {
+    const file = input.files?.[0];
+    if (!file || !preview || selection || busy) return;
+    const source = preview;
+    input.value = '';
+    importing = true;
+    skipped = [];
+    error = '';
+    selected = [];
+    try {
+      if (file.size > 512000) throw Error('The approval list is too large.');
+      const result = matchApprovals(JSON.parse(await file.text()), source.rows);
+      if (preview !== source || selection) return;
+      selected = result.matched;
+      skipped = result.skipped;
+      resetView();
+      status = 'selected';
+    } catch (e) {
+      error = errorMessage(e);
+    } finally {
+      importing = false;
+    }
+  }
   let confirmation = $state('');
   let busy = $state(true);
   let error = $state('');
@@ -69,19 +113,32 @@
     new Map(selection?.rows.map((r) => [r.key, r.issue || 'Applied · ' + r.action])),
   );
   let ready = $derived(rows.filter((r) => !r.issue));
+  function matchesStatus(r: Row) {
+    switch (status) {
+      case 'ready':
+        return !r.issue;
+      case 'held':
+        return !!r.issue;
+      case 'blocked':
+        return r.eligible && !!r.issue;
+      case 'cycle':
+        return Boolean(r.path);
+      case 'groups':
+        return !!r.combined?.length;
+      case 'memberships':
+        return !!r.proposal?.existing;
+      case 'scopes':
+        return !!r.narrower;
+      default:
+        return selected.includes(r.key);
+    }
+  }
   let matches = $derived(
     rows.filter(
       (r) =>
         (!category || r.category === category) &&
         (!action || r.action === action) &&
-        (!status ||
-          (status === 'ready'
-            ? !r.issue
-            : status === 'held'
-              ? !!r.issue
-              : status === 'blocked'
-                ? r.eligible && !!r.issue
-                : selected.includes(r.key))) &&
+        (!status || matchesStatus(r)) &&
         (!query.trim() ||
           [
             r.audit,
@@ -100,7 +157,8 @@
   );
   let selectable = $derived(matches.filter((r) => !r.issue));
   let current = $derived(matches.slice(page * pageSize, (page + 1) * pageSize));
-  let expected = $derived('APPLY ' + ready.length);
+  const extra = $derived(ready.reduce((n, r) => n + (r.combined?.length ?? 0), 0));
+  let expected = $derived('APPLY ' + (ready.length + extra));
   function resetView() {
     query = category = action = status = confirmation = '';
     page = 0;
@@ -108,6 +166,7 @@
   }
   function chooseAudits() {
     preview = selection = receipt = null;
+    skipped = [];
     selected = [];
     resetView();
   }
@@ -151,12 +210,26 @@
       reviewedSelection: selection?.rows,
       application: receipt,
     };
-    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = 'ruslex-review-' + new Date().toISOString().slice(0, 10) + '.json';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    downloadReview('ruslex-review', report);
+  }
+
+  const portable = $derived(
+    rows.filter(
+      (r) =>
+        selected.includes(r.key) &&
+        r.vote_hash &&
+        !r.issue &&
+        r.action === 'approve' &&
+        !r.combined?.length &&
+        !r.proposal?.redundant,
+    ),
+  );
+
+  function downloadList() {
+    downloadReview('ruslex-approvals', {
+      format: 'ruslex-approvals-v1',
+      approvals: portable.map(({ key, vote_hash }) => ({ key, vote_hash })),
+    });
   }
 
   async function apply() {
@@ -280,8 +353,10 @@
   </div>
 {:else if receipt}
   <p role="status" class="alert alert-success">
-    {receipt.applied.length} applied · {rows.length - receipt.applied.length} skipped in selection · {preview
-      .rows.length - rows.length} outside selection
+    {receipt.applied.length} applied · {receipt.consolidated?.length ?? 0} consolidated · {rows.length -
+      receipt.applied.length} skipped in selection · {preview.rows.length -
+      rows.length -
+      (receipt.consolidated?.length ?? 0)} outside selection
   </p>
   <p class="my-4 break-all">
     Lexicon backup · <code>lexicon/review-backups/{receipt.backup}</code>
@@ -294,8 +369,9 @@
     <summary>Applied and skipped decisions</summary>
     {#each preview.rows as r}
       <div class="py-2 border-b border-base-300 break-words">
-        {r.key} · {r.label} · {outcomes.get(r.key) ??
-          (r.issue ? 'Held · ' + r.issue : 'Outside selection')}
+        {r.key} · {r.label} · {receipt.consolidated?.includes(r.key)
+          ? 'Consolidated'
+          : (outcomes.get(r.key) ?? (r.issue ? 'Held · ' + r.issue : 'Outside selection'))}
       </div>
     {/each}
   </details>
@@ -352,6 +428,10 @@
         >Held for review</option
       >
       <option value="blocked">Eligible but blocked</option>
+      <option value="cycle">Derivation cycles</option>
+      <option value="groups">Consolidated families</option>
+      <option value="memberships">Existing memberships</option>
+      <option value="scopes">Overlapping paronyms</option>
       {#if !selection}<option value="selected">Selected</option>{/if}
     </select>
     <input
@@ -364,6 +444,30 @@
     <button class="btn btn-sm btn-ghost" onclick={resetView}>Reset filters</button>
   </div>
   {#if !selection}
+    <div class="my-3 text-sm space-y-2">
+      <label class="flex flex-wrap gap-2 items-center font-medium"
+        >Load approval list
+        <input
+          type="file"
+          class="file-input file-input-sm max-w-full"
+          accept=".json"
+          disabled={busy || importing}
+          onchange={(e) => importList(e.currentTarget)}
+        />
+      </label>
+      <p>
+        Replaces the current selection with matching, unchanged approvals. No decisions are saved.
+      </p>
+      {#if portable.length}
+        <button class="btn btn-sm btn-outline" disabled={busy || importing} onclick={downloadList}>
+          Download standalone approvals ({portable.length})
+        </button>
+      {/if}
+      {#if skipped.length}<details>
+          <summary>{skipped.length} unavailable, changed or held</summary>
+          <p class="break-words">{skipped.join(' · ')}</p>
+        </details>{/if}
+    </div>
     <div class="flex gap-2 flex-wrap items-center">
       <button
         class="btn btn-outline btn-sm"
@@ -389,6 +493,10 @@
   {:else}
     <div class="border border-base-300 p-4 rounded-lg space-y-3">
       <strong>Entire selection across all filters</strong>
+      {#if extra}<p>
+          {extra} additional proposals will close with their matching family placements. All original
+          explanations remain in review history.
+        </p>{/if}
       <p>
         {ready.filter((r) => r.action === 'approve').length} approvals · {ready.filter(
           (r) => r.action === 'reject',
@@ -451,6 +559,58 @@
       </div>
       <p class="text-xs mt-1 opacity-70 break-all">{row.audit} · #{row.id} · {row.model}</p>
       {#if row.issue}<p class="font-medium text-sm mt-2">Held · {row.issue}</p>{/if}
+      {#if row.path}
+        <div class="my-2 p-3 text-sm rounded-lg bg-base-200">
+          <strong>Reverse path that would close the cycle</strong>
+          {#each row.path as step}
+            <p>
+              <a class="link" target="_blank" rel="noopener" href={'/word/' + step.source}
+                >{step.source_label} #{step.source}</a
+              >
+              →
+              <a class="link" target="_blank" rel="noopener" href={'/word/' + step.target}
+                >{step.target_label} #{step.target}</a
+              >
+              ·
+              {step.relations.length
+                ? 'Stored link #' + step.relations.join(', #')
+                : 'Proposed by ' + step.proposals.join(', ')}
+            </p>
+          {/each}
+        </div>
+      {/if}
+      {#if row.narrower}<p class="text-sm">
+          Narrower sense mappings · {row.narrower
+            .map((x) => x.map((s) => s ?? 'all').join(' → '))
+            .join(' · ')}
+        </p>{/if}
+      {#if p?.existing}<div class="text-sm mt-2">
+          <strong
+            >{p.redundant
+              ? 'Confirm existing placement without changing it'
+              : 'Existing membership'} #{p.existing.id}</strong
+          >
+          <p>
+            Prefix {p.existing.prefix || '—'} · Branch {p.existing.branch || '—'} · {p.existing
+              .usage_note || 'No usage note'}
+          </p>
+        </div>{/if}
+      {#if row.combined?.length}
+        <div class="p-3 mt-3 rounded-lg bg-base-200 text-sm">
+          <strong>Same placement · {row.combined.length + 1} proposals</strong>
+          <p>
+            Approval uses the note below and records the matching proposals together. Other notes
+            remain in history. Undo from #{row.id} restores the group.
+          </p>
+          {#each row.combined as peer}
+            <details>
+              <summary>{peer.key} · {peer.note || 'No other note'}</summary>
+              <p>{peer.original}</p>
+              <p>{peer.reason}</p>
+            </details>
+          {/each}
+        </div>
+      {/if}
       <div class="mt-3 grid gap-3 md:grid-cols-2 text-sm">
         <div class="bg-base-200 rounded-lg p-3 space-y-1">
           <h5 class="font-semibold">

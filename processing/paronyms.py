@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import sqlite3
 import time
@@ -22,6 +23,7 @@ from .parallel import checkpointed_batches, MAX_WORKERS
 from .job_logs import latest as latest_run
 from .provider import response_model, cooldown_deadline, opencode, ModelResponseError, ContextLimit
 from .relation_schema import rebuild, needs_upgrade
+from lexicon_core.relationships import narrower, paronym_scopes
 from .relationship_review import _live_relation, existing_paronym_review
 from .storage import atomic_json, read_database, write_database, snapshot
 
@@ -32,6 +34,9 @@ aspect partnerships, inflected forms of the same lexeme, homographs, and mere
 synonyms. Consider the existing meanings; flag a synonym link only when the
 words actually form a paronym pair in the relevant meanings. Use null sense
 IDs for entry-wide relations. Otherwise use only the supplied active sense IDs.
+Never return both entry-wide and sense-specific links for one pair. Name BOTH
+Russian words explicitly in the explanation. Display order can change, so never
+use "first" and "second" to distinguish their meanings.
 Candidates are hints, not an exhaustive list or evidence of a relationship.
 You may nominate other genuine Russian headwords; the application will retain
 only targets already present in its dictionary. Do not invent definitions or
@@ -543,6 +548,17 @@ def format_status(report: dict) -> str:
     return "\n".join(lines)
 
 
+def ordered_reason(reason, snapshot, original_source):
+    """Keep relative descriptions anchored to the model's input order."""
+    if re.search(r"\b(first|second|former|latter)\b", reason, re.I):
+        a, b = snapshot["words"]
+        if a and b:
+            if a["id"] != original_source:
+                a, b = b, a
+            return f'{a["lemma"]} / {b["lemma"]} — {reason}'
+    return reason
+
+
 def plan(live: Path, work: Path) -> dict:
     record, words, rows = _load(work)
     proposals = {}
@@ -557,14 +573,15 @@ def plan(live: Path, work: Path) -> dict:
                     a, b, sid1, sid2 = b, a, sid2, sid1
                 key = (a, b, sid1, sid2)
                 if key not in proposals:
+                    snapshot = evidence(query, a, b)
                     proposals[key] = {
                         "source_id": a,
                         "target_id": b,
                         "source_sense_id": sid1,
                         "target_sense_id": sid2,
-                        "reason": link["reason"],
+                        "reason": ordered_reason(link["reason"], snapshot, row["id"]),
                         "confidence": link["confidence"],
-                        "snapshot": evidence(query, a, b),
+                        "snapshot": snapshot,
                         "model": row.get("actual_model", record["model"]),
                     }
     with read_database(live) as db:
@@ -663,13 +680,16 @@ def stats(live: Path, work: Path) -> dict:
     }
 
 
-def stage(live: Path, work: Path, backups: Path, *, confirmed: bool) -> dict:
+def stage(
+    live: Path, work: Path, backups: Path, *, confirmed: bool, supplemental=()
+) -> dict:
     if not confirmed:
         raise ValueError("Explicit --confirm required")
     report = plan(live, work)
     incremental = json.loads((work / "manifest.json").read_text())["policy"] == BOOK_POLICY
     if incremental and not report["complete"]:
         raise RuntimeError("Complete all new-word paronym batches before staging")
+    report["proposals"].extend(supplemental)
     if incremental and not report["proposals"]:
         return {"new_items": 0, "stale_proposals": 0, "hidden_endpoints": 0,
                 "existing_paronyms": 0, "existing_reviews": 0,
@@ -681,7 +701,15 @@ def stage(live: Path, work: Path, backups: Path, *, confirmed: bool) -> dict:
     with write_database(live) as db:
         db.execute("BEGIN IMMEDIATE")
         query = query_for(db)
-        for item in report["proposals"]:
+        scopes = paronym_scopes(db, pending=True)
+        overlaps = 0
+        # Stable sort prefers the dedicated explanation for equal scopes.
+        # Insert only validated narrower scopes before testing broader ones.
+        for item in sorted(
+            report["proposals"],
+            key=lambda p: int(p["source_sense_id"] is None)
+            + int(p["target_sense_id"] is None),
+        ):
             a, b = item["source_id"], item["target_id"]
             current = evidence(query, a, b)
             if current != item["snapshot"]:
@@ -689,6 +717,10 @@ def stage(live: Path, work: Path, backups: Path, *, confirmed: bool) -> dict:
                 continue
             if any(w is None or w["hidden"] for w in current["words"]):
                 hidden += 1
+                continue
+            scope = item["source_sense_id"], item["target_sense_id"]
+            if narrower(scopes[a, b], scope):
+                overlaps += 1
                 continue
             if not current["synonyms"] and _live_relation(
                 db, (a, b, "paronym", item["source_sense_id"], item["target_sense_id"])
@@ -722,10 +754,13 @@ def stage(live: Path, work: Path, backups: Path, *, confirmed: bool) -> dict:
                 ),
             )
             count += max(0, cur.rowcount)
+            if cur.rowcount:
+                scopes[a, b].add(scope)
         _check(db)
     return {
         "new_items": count,
         "stale_proposals": stale,
+        "overlapping_scopes": overlaps,
         "hidden_endpoints": hidden,
         "existing_paronyms": existing,
         **({"existing_reviews": reviews} if incremental else {}),

@@ -6,30 +6,19 @@ No fabricated inflected stress: stress is kept at the headword level.
 
 from __future__ import annotations
 
-import re
 import sqlite3
 import unicodedata
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+from lexicon_core.inflection import ALLOWED_POS, WORD, fold, simple_forms
 from lexicon_core.russian_text import analyzer
 from lexicon_core.word_usage import QUANTITY
 from .pronunciations import _backup, _check
 from .abbreviations import INFLECTING_ABBREVIATIONS
 from .storage import read_database, snapshot, write_database
 
-WORD = re.compile(r"^[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)*$")
-ALLOWED_POS = {
-    "NOUN": {"NOUN"},
-    "VERB": {"INFN", "VERB"},
-    "ADJF": {"ADJF", "ADJS"},
-    "NPRO": {"NPRO"},
-    "NUMR": {"NUMR"},
-    "PRTF": {"PRTF", "PRTS"},
-    "PRTS": {"PRTS"},
-    "ADJS": {"ADJS"},
-}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS form_schema_versions(
     version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL
@@ -52,15 +41,6 @@ CREATE TABLE IF NOT EXISTS lexeme_forms(
 CREATE INDEX IF NOT EXISTS idx_lexeme_forms_search ON lexeme_forms(form_key);
 CREATE INDEX IF NOT EXISTS idx_lexeme_forms_entry ON lexeme_forms(lexeme_id);
 """
-
-
-def fold(value: str) -> str:
-    decomposed = unicodedata.normalize("NFD", value)
-    return (
-        "".join(char for char in decomposed if unicodedata.category(char) != "Mn")
-        .casefold()
-        .replace("ё", "е")
-    )
 
 
 def installed(db: sqlite3.Connection) -> bool:
@@ -122,30 +102,7 @@ def generate(lemma: str, pos: str, morph) -> tuple[list[tuple[str, str]], str]:
         return [], "invalid_headword"
     if pos in {"PRTF", "PRTS"}:
         return _participle_forms(lemma, pos, morph)
-    options = []
-    for parse in morph.parse(lemma):
-        if parse.tag.POS not in ALLOWED_POS[pos]:
-            continue
-        if fold(parse.normal_form) != fold(lemma):
-            continue
-        forms = set()
-        for item in parse.lexeme:
-            form = unicodedata.normalize("NFC", str(item.word))
-            if not WORD.fullmatch(form):
-                continue
-            grammemes = ",".join(sorted(str(g) for g in item.tag.grammemes))
-            forms.add((form, grammemes))
-        if forms:
-            options.append(frozenset(forms))
-    if not options:
-        return [], "no_matching_analysis"
-    unique = set(options)
-    if len(unique) > 1:
-        return [], "multiple_paradigms"
-    forms = sorted(next(iter(unique)), key=lambda row: (fold(row[0]), row[0], row[1]))
-    if len({form for form, _ in forms}) < 2:
-        return [], "invariable"
-    return forms, ""
+    return simple_forms(lemma, pos, morph)
 
 
 def _words(db: sqlite3.Connection, lexeme_ids: set[int] | None = None):

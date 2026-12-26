@@ -259,3 +259,212 @@ def run(check, json_request, anonymous, reviewer, editor):
         [r["issue"] for r in cycle] == ["Derivation cycle"] * 2,
         "Both sides of a proposed cycle are held before any decisions",
     )
+    from dictionary import family_api
+
+    check(
+        cycle[0]["path"][0]["proposals"] == [cycle[1]["key"]],
+        "Proposed cycle path points to the exact competing decision",
+    )
+    edge = db.execute(
+        """INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type)
+        VALUES(?,?,'derivation')""",
+        (left, right),
+    ).lastrowid
+    live_cycle = post("preview", names=[names[-1]]).json()["rows"]
+    check(
+        live_cycle[0]["path"][0]["relations"] == [edge],
+        "Stored reverse link ID in cycle path",
+    )
+
+    sibling = word("тестгруппы")
+    primary = family(sibling)
+    peer = db.execute(
+        """INSERT INTO family_review_items(proposal_key,lexeme_id,source_snapshot,payload,
+        model,status,reason,created_at)
+        SELECT 'sibling',lexeme_id,source_snapshot,replace(payload,'original note','alternate note'),
+        model,'deferred',reason,created_at FROM family_review_items WHERE id=?""",
+        (primary,),
+    ).lastrowid
+    save("families", 7, [(primary, "approve"), (peer, "approve")])
+    report = post("preview", names=[names[-1]]).json()
+    leader, child = report["rows"]
+    check(
+        not leader["issue"]
+        and leader["combined"][0]["note"] == "alternate note"
+        and child["issue"],
+        "Same structural placement retains both notes under a single selection",
+    )
+    selection = post("preview", ticket=report["ticket"], keys=[leader["key"]]).json()
+    check(
+        post("apply", ticket=selection["ticket"], confirmation="APPLY 1").status_code
+        == 400,
+        "Confirmation counts every affected queue row",
+    )
+    outcome = post("apply", ticket=selection["ticket"], confirmation="APPLY 2").json()
+    check(
+        outcome["consolidated"] == [child["key"]]
+        and db.execute(
+            "SELECT count(*) FROM family_members WHERE lexeme_id=?", (sibling,)
+        ).fetchone()[0]
+        == 1,
+        "One membership covers both confirmed decisions",
+    )
+    family_api.decide(primary, "undo", "fixture")
+    check(
+        db.execute(
+            "SELECT status,payload FROM family_review_items WHERE id=?", (peer,)
+        ).fetchone()[0]
+        == "deferred"
+        and not db.execute(
+            "SELECT 1 FROM family_members WHERE lexeme_id=?", (sibling,)
+        ).fetchone(),
+        "Consolidated undo restores the prior deferred status and removes only the new membership",
+    )
+
+    covered = word("действующийчлен")
+    families.save_member(
+        db,
+        fid,
+        dict(lexeme_id=covered, branch="", prefix="", usage_note="original note"),
+    )
+    rid = family(covered)
+    save("families", 8, [(rid, "approve")])
+    redundant = post("preview", names=[names[-1]]).json()["rows"][0]
+    check(
+        redundant["proposal"]["redundant"] and not redundant["issue"],
+        "Exact existing membership can be confirmed without a rewrite",
+    )
+    db.execute(
+        "UPDATE family_members SET usage_note='protected' WHERE lexeme_id=?", (covered,)
+    )
+    save("families", 9, [(rid, "approve")])
+    conflict = post("preview", names=[names[-1]]).json()["rows"][0]
+    check(
+        "usage note" in conflict["issue"]
+        and conflict["proposal"]["existing"]["usage_note"] == "protected",
+        "Different existing notes stay visible and protected",
+    )
+
+    # Isolate test headwords even when smoke starts with a populated VPS copy.
+    import re
+    from lexicon_core import lexical
+
+    with patch.dict(
+        lexical.REVIEW_SPELLINGS, {"тестоопечатка": "тестисправления"}, clear=True
+    ):
+        wid = word("тестоопечатка")
+        with patch(
+            "dictionary.review_repairs._pattern",
+            return_value=re.compile("учебник"),
+        ):
+            page = db.execute(
+                """INSERT INTO pages(book_id,pdf_page,printed_page,markdown,source)
+                VALUES(1,9000001,9000001,'Мой учебник','fixture')"""
+            ).lastrowid
+            db.execute(
+                "INSERT INTO lexeme_pages VALUES(?,?,'учебник','Мой учебник',1)",
+                (wid, page),
+            )
+            case = next(
+                v
+                for v in post("corrections").json()["items"]
+                if v["id"] == wid and v["kind"] != "contrast"
+            )
+            check(
+                case["pages"][0]["id"] == page and case["ticket"],
+                "Original page available before correction",
+            )
+            proof = dict(ticket=case["ticket"], confirmation=case["new"], page=page)
+            check(
+                post("correct", **{**proof, "page": None}).status_code == 400,
+                "Source page confirmation required",
+            )
+            db.execute("UPDATE pages SET markdown='Старый учебник' WHERE id=?", (page,))
+            check(
+                post("correct", **proof).status_code == 400,
+                "Changed source invalidates spelling confirmation",
+            )
+            db.execute("UPDATE pages SET markdown='Мой учебник' WHERE id=?", (page,))
+            answer = post("correct", **proof)
+            check(
+                answer.status_code == 200
+                and answer.json()["backup"]
+                and db.execute(
+                    "SELECT context FROM lexeme_pages WHERE lexeme_id=?", (wid,)
+                ).fetchone()[0]
+                == "Мой учебник",
+                "Verified correction retains original evidence and creates a backup",
+            )
+            check(
+                post("correct", **proof).status_code == 400,
+                "A correction cannot be replayed",
+            )
+
+        alias = word("тестоопечатка")
+        db.execute(
+            "INSERT INTO lexeme_pages VALUES(?,?,'учебник','Мой учебник',1)",
+            (alias, page),
+        )
+        with patch(
+            "dictionary.review_repairs._pattern", return_value=re.compile("учебник")
+        ):
+            case = next(
+                v for v in post("corrections").json()["items"] if v["kind"] == "alias"
+            )
+            check(
+                case["target"] == wid,
+                "Prefer a spelling link if the destination already exists",
+            )
+            answer = post(
+                "correct", ticket=case["ticket"], page=page, confirmation=case["new"]
+            )
+            check(
+                answer.status_code == 200
+                and lexical.active(db)[alias] == (wid, "spelling"),
+                "A spelling link preserves both identities",
+            )
+
+    from dictionary import review_repairs, paronym_review
+
+    for old, surface in (
+        ("водо-химический", "водно-химического"),
+        ("учёбник", "учебники"),
+        ("мультифильм", "мультифильмов"),
+        ("художник-модельёр", "художников-модельеров"),
+        ("южно-африканский", "южно-африканскому"),
+    ):
+        check(
+            review_repairs._pattern(old).fullmatch(surface), "Inflected spelling match"
+        )
+    with patch.object(review_repairs, "REVERSED_PAIR", ("тестигры", "тестпроигрыша")):
+        x, y = [word(v) for v in review_repairs.REVERSED_PAIR]
+        rid = paronym(x, y)
+        db.execute(
+            "UPDATE paronym_review_items SET reason=? WHERE id=?",
+            (review_repairs.REVERSED_REASON, rid),
+        )
+        case = next(
+            v for v in post("corrections").json()["items"] if v["kind"] == "contrast"
+        )
+        check(
+            post(
+                "correct", ticket=case["ticket"], page=None, confirmation=""
+            ).status_code
+            == 400,
+            "Reversed contrast requires explicit confirmation",
+        )
+        answer = post(
+            "correct", ticket=case["ticket"], page=None, confirmation=f"CORRECT {rid}"
+        )
+        check(
+            answer.status_code == 200
+            and tuple(
+                db.execute(
+                    "SELECT explanation,ai_explanation FROM lexeme_relations WHERE source_lexeme_id=? AND target_lexeme_id=?",
+                    (x, y),
+                ).fetchone()
+            )
+            == (case["new"], review_repairs.REVERSED_REASON),
+            "Corrected contrast preserves the original AI text",
+        )
+        paronym_review.decide(rid, "undo")

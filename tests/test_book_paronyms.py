@@ -151,3 +151,62 @@ class BookParonymTests(unittest.TestCase):
         self.assertEqual(result["stale_proposals"], 1)
         self.assertEqual(result["new_items"], 0)
         self.assertEqual(self.seen, [2, 3])
+
+    def test_one_queue_for_book_nominations_and_specific_new_word_votes(self):
+        self.add_new()
+        for path in (self.live, self.work / "candidate.db"):
+            with sqlite3.connect(path) as db:
+                db.execute("INSERT INTO pages VALUES(1,1,1,1,'эффективный','fixture')")
+                db.execute(
+                    "INSERT INTO lexeme_pages VALUES(2,1,'эффективный','эффективный',1)"
+                )
+        path = self.work / "book_relationships_review.json"
+        self.record(
+            path.name,
+            dict(
+                book="Book",
+                needs_review=[
+                    dict(
+                        source_id=2,
+                        target_id=target,
+                        type="paronym",
+                        confidence="high",
+                        reason="Original nomination from the book.",
+                    )
+                    for target in [1, 3]
+                ],
+            ),
+        )
+        original = path.read_bytes()
+        self.assertEqual(
+            paronyms.ordered_reason(
+                "The first means effective.",
+                {
+                    "words": [
+                        {"id": 1, "lemma": "эффектный"},
+                        {"id": 2, "lemma": "эффективный"},
+                    ],
+                },
+                2,
+            ),
+            "эффективный / эффектный — The first means effective.",
+        )
+        relationship_review.initialize(self.live, self.backups)
+        generic = relationship_review.stage(
+            self.live, path, self.backups, confirmed=True, dedicated_paronyms=True
+        )
+        self.assertEqual(generic["new_items"], 0)
+        book_paronyms.run(self.live, self.work, provider=self.provider)
+        result = book_paronyms.apply(self.live, self.work, self.backups, confirmed=True)
+        self.assertEqual(result["overlapping_scopes"], 1)
+        self.assertEqual(result["new_items"], 2)
+        with sqlite3.connect(self.live) as db:
+            self.assertEqual(
+                db.execute(
+                    """SELECT source_lexeme_id,target_lexeme_id,
+                source_sense_id,target_sense_id FROM paronym_review_items ORDER BY id"""
+                ).fetchall(),
+                [(1, 2, 1, 2), (2, 3, None, None)],
+            )
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(self.old_audit_files(), self.old_files)

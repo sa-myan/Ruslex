@@ -121,3 +121,54 @@ def validate_additions(db, changes):
         ids = {rid for (rid,) in added}
         for rid, reason in Graph(db).issues(db, only_ids=ids):
             raise ValueError(f"Invalid new relationship {rid}: {reason}")
+
+
+def paronym_scopes(db, *, pending=False):
+    """Normalize both endpoint order and sense order, including legacy rows."""
+    scopes = defaultdict(set)
+    sources = [("lexeme_relations", "relation_type='paronym'")]
+    if pending:
+        sources.append(
+            ("paronym_review_items", "review_status IN ('pending','deferred')")
+        )
+    for table, condition in sources:
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name=?", (table,)
+        ).fetchone():
+            continue
+        for a, b, sa, sb in db.execute(
+            f"SELECT source_lexeme_id,target_lexeme_id,source_sense_id,target_sense_id FROM {table} WHERE {condition}"
+        ):
+            a, b, _, sa, sb = canonical(a, b, "paronym", sa, sb)
+            scopes[a, b].add((sa, sb))
+    return scopes
+
+
+def narrower(scopes, scope):
+    """Distinct senses and crossing partial scopes must never be collapsed."""
+    return any(
+        other != scope
+        and all(want is None or want == have for want, have in zip(scope, other))
+        for other in scopes
+    )
+
+
+def derivation_path(graph, start, end):
+    """Shortest directed path, including both endpoints, for an editor's audit."""
+    from collections import deque
+
+    todo = deque([start])
+    prev = {start: None}
+    while todo:
+        word = todo.popleft()
+        if word == end:
+            path = []
+            while word is not None:
+                path.append(word)
+                word = prev[word]
+            return path[::-1]
+        for child in sorted(graph.children.get(word, ())):
+            if child not in prev:
+                prev[child] = word
+                todo.append(child)
+    return []

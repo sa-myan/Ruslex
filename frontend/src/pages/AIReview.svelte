@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ReviewCorrections from './ReviewCorrections.svelte';
   import CombinedReview from './CombinedReview.svelte';
   import { editMode } from '../lib/session';
   import { errorMessage } from '../lib/errors';
@@ -18,6 +19,7 @@
   type Report = { name: string; category: string; model: string; revision: string; rows: Vote[] };
   type ApplyResult = { applied: number[]; skipped: { id: number; reason: string }[] };
 
+  let corrections = $state(false);
   let combined = $state<string | null>(null);
   let name = $state('');
   let report = $state<Report | null>(null);
@@ -88,12 +90,17 @@
 
 <section class="surface p-4 sm:p-5">
   <h3 class="text-xl font-semibold mb-3">AI second pass</h3>
-  {#if combined !== null}
+  {#if corrections}
+    <ReviewCorrections close={() => (corrections = false)} />
+  {:else if combined !== null}
     <CombinedReview initial={combined} close={() => (combined = null)} />
   {:else}
     <div class="mb-5 flex flex-wrap gap-3 items-center">
       <button class="btn btn-primary btn-sm" disabled={busy} onclick={() => (combined = '')}
         >Combine audits</button
+      >
+      <button class="btn btn-sm btn-outline" disabled={busy} onclick={() => (corrections = true)}
+        >Source corrections</button
       >
       <p class="text-sm">Review relationships, paronyms and families together.</p>
     </div>

@@ -12,7 +12,7 @@ from lexicon_core import exception_review, repair
 from . import constructions, ocr_review, sense_cleanup, services
 from .api import api_errors, data, require, respond
 from .query_helpers import LEXICON
-from . import review_batch
+from . import review_batch, review_repairs
 
 
 def load_report(name):
@@ -132,9 +132,12 @@ def batch(request, step=None):
             except (LookupError, ValueError, TypeError, AttributeError):
                 continue
         return respond(available)
-    if request.method != "POST" or step not in ("preview", "apply"):
+    if request.method != "POST" or step not in ("preview", "apply", "corrections", "correct"):
         return respond({"detail": "Unsupported request"}, 405)
     try:
+        if step in ("corrections", "correct"):
+            method = review_repairs.preview if step == "corrections" else review_repairs.apply
+            return respond(method(data(request), request.user))
         operation = review_batch.preview if step == "preview" else review_batch.apply
         return respond(operation(data(request), request.user, load_report))
     except (sqlite3.OperationalError, OSError) as exc:

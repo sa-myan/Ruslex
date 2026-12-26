@@ -151,9 +151,13 @@ The optional `--workers 3` affects only its AI analysis stages.
    proposals for review.
 4. Run dedicated paronym discovery for newly promoted word entries only,
    using all stored words (including older books) as possible targets.
-   Stage validated proposals in the existing paronym inbox; existing exact
-   review scopes and decisions are retained. No synonym is removed until
-   approved in the paronym review.
+   The finish stage combines explained book nominations with the dedicated
+   scan in the paronym inbox. It normalizes word order together with sense
+   order and keeps the most specific validated proposals first. A narrower
+   mapping already stored or under review blocks a broader repeat. Different
+   senses and partial mappings on opposite sides remain separate. Existing
+   decisions and paid checkpoints are retained. Synonym removal still needs
+   approval in the paronym review.
 5. For newly created workspaces, run the offline
    [morphological reference search](BOOK_PROCESSING.md#reconcile-book-references-by-russian-inflection)
    across the new book for all eligible entries and across older books for
@@ -404,6 +408,37 @@ proposals involving existing synonym links remain individual decisions.
    applied and skipped decisions and the pending or deferred totals across
    the affected queues. If the connection drops during a save, run a fresh
    preflight to check what was recorded.
+
+#### Review shortcuts and source checks
+
+- **Consolidated families** groups matching approvals for the same word,
+  family, branch, prefix and parent. Check the displayed note and alternatives.
+  The first nonempty note in item ID order takes precedence. A single selection
+  covers the displayed group and each decision counts toward the confirmation.
+  The saved proposals remain available. Undo the lead decision to restore all
+  prior review states.
+- **Existing memberships** compares placement, direct parent and usage note.
+  A fully covered proposal can close without rewriting the member. Differences
+  and missing links stay visible for review.
+- **Derivation cycles** shows the return path, with a stored link ID or proposed
+  decision for each step. Check those arrows before editing a relationship.
+  **Overlapping paronyms** shows the more specific sense IDs.
+- **Download standalone approvals** saves the selected independent approvals
+  as a private JSON list. **Load approval list** replaces the current selection
+  locally. Only ready approvals with the same audit, item ID and vote fingerprint
+  are selected. Rejections, groups, redundant placements, changed and blocked
+  decisions are skipped. Inspect the skipped list and run **Review selection**.
+  A file cannot authorize a save.
+- **AI second pass → Source corrections** reads the linked textbook pages for
+  flagged spelling candidates. **Download source checks** exports excerpts
+  and page IDs without authorization tickets. Check the original page and
+  intended meaning before confirming a spelling. An existing destination
+  gets a spelling link. A rename keeps the entry ID and must preserve the
+  same book occurrences. Check the official country name separately from
+  the ordinary adjective. The reversed play/lose explanation has a separate
+  correction that also approves the pair and preserves the original AI text.
+  Each correction needs its own typed confirmation and verified backup.
+  Re-run preflight after any live edit.
 
 The web service reads version 1 reports under
 `DATA_ROOT/processing/status/ai-reviews/` through a read-only mount.

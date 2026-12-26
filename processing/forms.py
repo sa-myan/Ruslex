@@ -228,7 +228,7 @@ def validate_decisions(batch: list[dict], response: dict) -> list:
                         ))
                         or (value.get("usage") == "geography" and lemma in lexical.PLANETS)
                         or (lemma == "деньга" and requested[key].get("surface") in lexical.MONEY)
-                        or (entry_type == "word" and (lemma in lexical.SPELLINGS
+                        or (entry_type == "word" and (lemma in lexical.REVIEW_SPELLINGS
                             or (pos == "OTHER" and lemma in lexical.OPTIONS)))
                         or (entry_type == "word" and not word_usage.compatible(
                             lemma, pos, requested[key].get("surface", lemma)))
