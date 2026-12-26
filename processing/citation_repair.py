@@ -92,6 +92,35 @@ def _span(page, surface):
         return matches[0]
 
 
+def extend_excerpt(page, surface, context):
+    """Extend a verbatim fragment to the adjacent token in the same sentence.
+
+    Only restore a missing edge. Never choose a different sentence from a
+    page just because the surface occurs there.
+    """
+    if len(book_refs.surface_tokens(context)) < 3 or page.count(context) != 1:
+        return
+    found = _span(page, surface)
+    if not found:
+        return
+    start, raw = found
+    end = start + len(raw)
+    left = page.index(context)
+    right = left + len(context)
+    if right <= start and context.rstrip().endswith((".", "?", "!", "…", "»")):
+        return
+    gap = page[right:start] if right <= start else page[end:left]
+    if not re.fullmatch(r"[ \t,–—-]{0,6}", gap):
+        return
+    extended = page[min(left, start) : max(end, right)]
+    if extended == context or "\n" in extended or "|" in extended:
+        return
+    try:
+        return book_refs.exact_proof(page, surface, extended)
+    except ValueError:
+        return
+
+
 class Destinations:
     def __init__(self, db, words, links):
         self.words = words
@@ -264,7 +293,9 @@ def recheck_quantity(db, move, key, destinations, occupied):
                 after = re.split(
                     rf"(?<![\w-]){lemma}(?![\w-])", usage.spelling(quote), maxsplit=1
                 )[1]
-                if usage._plural_count(after):
+                if usage._plural_count(after) or usage.quantity_decomposition(
+                    lemma, quote
+                ):
                     reading = move["target"]
     if not reading:
         return dict(result, result="review")
@@ -288,6 +319,74 @@ def recheck_quantity(db, move, key, destinations, occupied):
         method="grammar",
     )
     return dict(result, result="adverb" if reading == wid else "numeral", proof=proof)
+
+
+QUANTITY_REVIEW = "Quantity meaning moved to the numeral. Does this passage independently show the adverb?"
+
+
+def pending_decompositions(db, destinations, protected):
+    """Recheck untouched cards from a previous quantity consolidation."""
+    for rid, wid, pid, surface, snapshot, passages in db.execute(
+        """SELECT id,lexeme_id,page_id,surface,snapshot,passages
+        FROM book_reference_review
+        WHERE reason=? AND status='pending' AND actor='' ORDER BY id""",
+        (QUANTITY_REVIEW,),
+    ):
+        key = wid, pid, surface
+        word = destinations.words.get(wid)
+        if (
+            not word
+            or word["pos"] != "ADVB"
+            or word["entry_type"] != "word"
+            or key in protected
+            or key in destinations.links
+            or wid in destinations.excluded
+            or word["lemma"] not in usage.QUANTITY
+            or usage.spelling(surface) != word["lemma"]
+        ):
+            continue
+        quotes = json.loads(passages)
+        if (
+            not isinstance(quotes, list)
+            or len(quotes) != 1
+            or not usage.quantity_decomposition(word["lemma"], quotes[0])
+        ):
+            continue
+        quote = quotes[0]
+        item, meta, prior, current = reference_review.source(
+            db, dict(lexeme_id=wid, page_id=pid, surface=surface)
+        )
+        page = item["page"]
+        if (
+            current != snapshot
+            or reference_review.conflicts(prior)
+            or page.count(quote) != 1
+            or not usage.quantity_decomposition(word["lemma"], page)
+        ):
+            continue
+        # Reuse only the original machine witness for the unchanged OCR.
+        if not db.execute(
+            """SELECT 1 FROM lexeme_book_checks
+            WHERE lexeme_id=? AND page_id=? AND surface=? AND proof=? AND page_text=?
+            AND decision='present' AND lemma=? AND pos='ADVB' AND entry_type='word'
+            AND trim(model)!=''""",
+            (*key, quote, page, word["lemma"]),
+        ).fetchone():
+            continue
+        dest = destinations.find(
+            wid,
+            dict(page_id=pid, book_id=meta["book_id"], surface=surface),
+            page,
+            "reference_grammar",
+        )
+        yield dict(
+            review_id=rid,
+            entry_id=wid,
+            page_id=pid,
+            lemma=word["lemma"],
+            surface=surface,
+            excerpt=quote,
+        ), dest
 
 
 def queue_quantity(db, citation):
@@ -314,7 +413,7 @@ def queue_quantity(db, citation):
             *key,
             snapshot,
             json.dumps([citation["excerpt"]], ensure_ascii=False),
-            "Quantity meaning moved to the numeral. Does this passage independently show the adverb?",
+            QUANTITY_REVIEW,
         ),
     )
     if not db.execute(

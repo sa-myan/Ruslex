@@ -4,7 +4,13 @@ from collections import Counter, defaultdict
 from functools import lru_cache
 import re
 
-from lexicon_core import book_refs, lexical, reference_review as review, russian_text
+from lexicon_core import (
+    book_refs,
+    lexical,
+    reference_review as review,
+    russian_text,
+    word_usage,
+)
 from . import (
     morphology_references as search,
     paradigms,
@@ -243,6 +249,28 @@ def _scan(db, morph, book_id, new_entries, entry_ids, *, losing_last=(), skip_pa
         )
         if wid in places
     }
+    # Only explicit textbook equations can bypass the homograph guard.
+    # A competing existing link needs the audit first.
+    claimed, reserved = set(), set()
+    if any(
+        w["lemma"] in word_usage.QUANTITY and w["pos"] == "NUMR"
+        for w in eligible.values()
+    ):
+        for wid, pid in db.execute(
+            "SELECT lexeme_id,page_id FROM lexeme_book_occurrences"
+        ):
+            other = words.get(wid)
+            if (
+                other
+                and other["pos"] != "NUMR"
+                and other["lemma"] in word_usage.QUANTITY
+            ):
+                claimed.add((pid, other["lemma"]))
+        reserved = set(
+            map(
+                tuple, db.execute("SELECT lexeme_id,page_id FROM _rx_book_attestations")
+            )
+        )
     objections = _history(db)
     closed = closed_forms(db)
     # Recorded forms can locate productive compounds absent from the local
@@ -286,7 +314,25 @@ def _scan(db, morph, book_id, new_entries, entry_ids, *, losing_last=(), skip_pa
             w = eligible[wid]
             if not book_refs.compatible(w["lemma"], w["pos"], surface):
                 continue
-            if keys[search.key(review.normalize(w["lemma"]))] != 1:
+            decomposition = (
+                w["entry_type"] == "word"
+                and w["pos"] == "NUMR"
+                and surface == w["lemma"]
+                and len(offsets) == 1
+                and (pid, surface) not in claimed
+                and (wid, pid) not in reserved
+                and wid not in labels
+                and not objections.get((wid, pid, surface))
+                and word_usage.quantity_decomposition(surface, markdown)
+            )
+            if (
+                not decomposition
+                and keys[search.key(review.normalize(w["lemma"]))] != 1
+            ):
+                continue
+            if w["pos"] == "ADVB" and word_usage.quantity_decomposition(
+                w["lemma"], markdown
+            ):
                 continue
             quote = reviewed.get((wid, pid))
             if (wid, pid) in skip_pages or (wid, pid, surface) in closed:
@@ -312,8 +358,12 @@ def _scan(db, morph, book_id, new_entries, entry_ids, *, losing_last=(), skip_pa
                     <= start
                     < markdown.find(quote) + len(quote)
                 )
-                method = _method(
-                    w, surface, text, start, end, parse, wid in places, checked
+                method = (
+                    "grammar"
+                    if decomposition
+                    else _method(
+                        w, surface, text, start, end, parse, wid in places, checked
+                    )
                 )
                 if not method:
                     continue

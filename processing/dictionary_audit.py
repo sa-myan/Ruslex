@@ -339,6 +339,8 @@ class Audit:
                 "SELECT lexeme_id,page_id,surface,context FROM lexeme_pages"
             )
         }
+        examples = set(contexts)
+        parse = book_attribution._readings(russian_text.analyzer())
         for wid, pid, surface, proof in self.db.execute(
             """SELECT c.lexeme_id,c.page_id,c.surface,c.proof
             FROM lexeme_book_checks c JOIN pages p ON p.id=c.page_id
@@ -426,7 +428,42 @@ class Audit:
                         self.issue(wid, "surface_missing_from_page", **data)
                     continue
                 if context and not book_refs.contains_surface(_tokens(context), target):
-                    self.issue(wid, "surface_missing_from_excerpt", **data)
+                    corrected = None
+                    if (
+                        key in examples
+                        and key not in self.protected
+                        and count == 1
+                        and len(self.groups[lemma]) == 1
+                        and word["entry_type"] == "word"
+                        and pos in {"NOUN", "VERB", "ADJF"}
+                        and wid not in self.destinations.excluded
+                        and (wid, pid) not in self.destinations.closed
+                        and parse(usage.spelling(surface)) == {(lemma, pos, "ordinary")}
+                        and not usage.context_conflict(lemma, pos, page)
+                    ):
+                        corrected = citation_repair.extend_excerpt(
+                            page, surface, context
+                        )
+                    if corrected:
+                        self.actions.append(
+                            dict(
+                                action="extend_excerpt",
+                                entry_id=wid,
+                                lemma=lemma,
+                                previous=context,
+                                excerpt=corrected,
+                                **data,
+                            )
+                        )
+                    else:
+                        self.issue(
+                            wid,
+                            "surface_missing_from_excerpt",
+                            excerpt=context,
+                            occurrences=count,
+                            protected=key in self.protected,
+                            **data,
+                        )
                 elif context and book_refs.clipped_surface(
                     page, context, surface, normalized
                 ):
@@ -458,7 +495,14 @@ class Audit:
                         continue
                     if self._reassign(key, data, page, "reference_grammar", count):
                         continue
-                    self.issue(wid, "reference_grammar", **data)
+                    self.issue(
+                        wid,
+                        "reference_grammar",
+                        excerpt=context,
+                        occurrences=count,
+                        protected=key in self.protected,
+                        **data,
+                    )
                 if count == 1 and len(self.groups[lemma]) > 1:
                     owners[lemma, target].add(wid)
             for (_, target), ids in owners.items():
@@ -550,9 +594,31 @@ class Audit:
                 )
             )
 
+    def pending_quantity(self):
+        for card, dest in citation_repair.pending_decompositions(
+            self.db, self.destinations, self.protected
+        ):
+            self.bound_citations.append(
+                dict(
+                    card,
+                    target=dest["target"] if dest else None,
+                    result="held",
+                    reason="Explicit word formation with a plural genitive noun",
+                )
+            )
+            if dest:
+                self.actions.append(dict(action="resolve_quantity", **card, **dest))
+            else:
+                self.issue(
+                    card["entry_id"],
+                    "quantity_sense",
+                    detail=f'Check numeral destination on page ID {card["page_id"]}',
+                )
+
     def scan(self):
         self.components()
         self.references()
+        self.pending_quantity()
         self.recover_expressions()
         self.senses()
         self.forms()
@@ -563,6 +629,11 @@ class Audit:
         outcomes = {
             (c["entry_id"], c["page_id"], c["surface"]): c["result"] for c in citations
         }
+        for a in self.actions:
+            if a["action"] == "resolve_quantity":
+                outcomes[a["entry_id"], a["page_id"], a["surface"]] = (
+                    "numeral" if "proof" in a else "numeral_already_linked"
+                )
         result = dict(
             scanned=dict(self.scanned),
             not_from_book_before=len(self.unlinked),
@@ -579,7 +650,8 @@ class Audit:
             excluded_quantity_forms=len(self.excluded_forms),
             repairs=dict(Counter(x["action"] for x in self.actions)),
             reassigned_references=sum(
-                "target" in a and "entry_id" in a for a in self.actions
+                "target" in a and a["action"] == "retire_reference"
+                for a in self.actions
             )
             + sum(
                 c["result"] in ("numeral", "numeral_already_linked") for c in citations
@@ -599,7 +671,10 @@ class Audit:
         else:
             sample = {}
             for a in self.actions:
-                sample.setdefault((a["action"], a.get("entry_id", a.get("source"))), a)
+                if a["action"] not in {"resolve_quantity", "extend_excerpt"}:
+                    sample.setdefault(
+                        (a["action"], a.get("entry_id", a.get("source"))), a
+                    )
             result["repair_sample"] = [
                 (
                     f"{a['entry_id']} {a['lemma']} · {a['reason']} · book {a['book_id']} p. {a['printed_page']} · {a['surface']}"
@@ -613,6 +688,15 @@ class Audit:
                 )
                 for a in list(sample.values())[:6]
             ]
+            result["grammar_sample"] = [
+                f'{h["entry_id"]} {h["lemma"]} ({h["pos"]}) · '
+                + (f'page ID {h["page_id"]} · ' if "page_id" in h else "")
+                + " ".join(
+                    (h.get("excerpt") or h.get("text") or h.get("surface", "")).split()
+                )[:160]
+                for h in self.held
+                if h["reason"] in {"reference_grammar", "sense_grammar"}
+            ][:6]
             result["quantity_holds"] = [
                 f'{h["entry_id"]} {h["lemma"]} · {h["detail"]}'
                 for h in self.held
@@ -652,6 +736,30 @@ class Audit:
                 (r["lexeme_id"], r["page_id"], r["surface"]) for r in proofs
             )
         for a in self.actions:
+            if a["action"] == "extend_excerpt":
+                changed = self.db.execute(
+                    """UPDATE lexeme_pages SET context=?
+                    WHERE lexeme_id=? AND page_id=? AND surface=? AND context=?""",
+                    (
+                        a["excerpt"],
+                        a["entry_id"],
+                        a["page_id"],
+                        a["surface"],
+                        a["previous"],
+                    ),
+                )
+                if changed.rowcount != 1:
+                    raise RuntimeError("Textbook excerpt changed. Rolled back.")
+            if a["action"] == "resolve_quantity":
+                if (
+                    self.db.execute(
+                        """UPDATE book_reference_review SET status='stale',actor='dictionary-audit',
+                    decided_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending' AND actor=''""",
+                        (a["review_id"],),
+                    ).rowcount
+                    != 1
+                ):
+                    raise RuntimeError("Quantity review changed. Rolled back.")
             if a["action"] == "example":
                 self.db.execute(
                     "UPDATE examples SET sense_id=? WHERE id=? AND sense_id=?",

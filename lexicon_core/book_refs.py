@@ -495,7 +495,7 @@ def check_row(item, result, model):
     state = result["decision"] if result["confidence"] == "high" else "uncertain"
     if state == "present" and (
         not compatible(word["lemma"], word["pos"], key[2])
-        or (model != "human:book-reference" and context_conflict(word["lemma"], word["pos"], result.get("excerpt")))
+        or (model != "human:book-reference" and context_conflict(word["lemma"], word["pos"], result.get("excerpt"), page=item["page"]))
     ):
         if model == "human:book-reference":
             raise ValueError("This surface belongs to a different headword")

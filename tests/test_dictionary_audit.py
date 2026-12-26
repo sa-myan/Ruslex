@@ -520,3 +520,213 @@ class DictionaryAuditTests(unittest.TestCase):
                 {(w, p) for w, p, s in dictionary_audit._links(db) if w >= 31},
                 {(31, 20), (32, 21), (34, 22), (33, 24)},
             )
+
+    equation = "**многоступенчатое** (упаривание) = много + ступеней"
+
+    def _old_equation_review(self, linked=False):
+        from processing import citation_repair
+
+        self._quantity_check(self.equation, self.equation)
+        with write_database(self.live) as db:
+            db.executescript("""
+            UPDATE senses SET active=0 WHERE id=41;
+            UPDATE patterns SET active=0 WHERE id=51;
+            UPDATE examples SET sense_id=42 WHERE id=61;
+            """)
+            citation_repair.queue_quantity(
+                db,
+                dict(entry_id=31, page_id=21, surface="много", excerpt=self.equation),
+            )
+            if linked:
+                db.execute(
+                    "INSERT INTO lexeme_pages VALUES (32,21,'много',?,1)",
+                    (self.equation,),
+                )
+
+    def test_old_machine_card_resolved_once(self):
+        self._old_equation_review()
+        self.assertEqual(self.run_audit()["quantity_citations"][0]["result"], "numeral")
+        result = self.run_audit(True)
+        self.assertEqual(result["repairs"]["resolve_quantity"], 1)
+        with read_database(self.live) as db:
+            self.assertEqual(
+                tuple(
+                    db.execute(
+                        "SELECT lexeme_id,start,original,method FROM _rx_book_attestations WHERE page_id=21"
+                    ).fetchone()
+                ),
+                (32, self.equation.rindex("много"), "много", "grammar"),
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT status FROM book_reference_review WHERE page_id=21"
+                ).fetchone()[0],
+                "stale",
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT proof FROM lexeme_book_checks WHERE page_id=21"
+                ).fetchone()[0],
+                self.equation,
+            )
+        self.assertEqual(self.run_audit(True)["repairs"], {})
+
+    def test_equation_does_not_duplicate_a_known_numeral(self):
+        self._old_equation_review(linked=True)
+        result = self.run_audit(True)
+        self.assertEqual(
+            result["quantity_citations"][0]["result"], "numeral_already_linked"
+        )
+        with read_database(self.live) as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT COUNT(*) FROM _rx_book_attestations WHERE page_id=21"
+                ).fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT status FROM book_reference_review WHERE page_id=21"
+                ).fetchone()[0],
+                "stale",
+            )
+
+    def test_manual_or_stale_card_is_untouched(self):
+        self._old_equation_review()
+        for sql in (
+            "UPDATE book_reference_review SET status='deferred'",
+            "UPDATE book_reference_review SET status='pending',snapshot='old'",
+        ):
+            with write_database(self.live) as db:
+                db.execute(sql)
+            self.assertNotIn("resolve_quantity", self.run_audit()["repairs"])
+
+    def test_textbook_equation_in_future_book(self):
+        from processing import book_attribution, quality
+        from lexicon_core import reference_review
+
+        self._old_equation_review()
+        with write_database(self.live) as db:
+            db.execute(
+                "INSERT INTO pages VALUES(22,2,22,22,?,'fixture')", (self.equation,)
+            )
+            planned, *_ = book_attribution._scan(
+                db, paradigms.analyzer(), 2, set(), {31, 32}
+            )
+            self.assertEqual(set(planned), {(32, 2)})
+            self.assertEqual(planned[32, 2]["start"], self.equation.rindex("много"))
+            item, *_ = reference_review.source(
+                db, dict(lexeme_id=31, page_id=22, surface="много")
+            )
+            answer = dict(
+                decision="present",
+                confidence="high",
+                excerpt=self.equation,
+                reason="Name",
+            )
+            self.assertEqual(book_refs.check_row(item, answer, "model")[4], "uncertain")
+            clipped = dict(answer,excerpt="много + ступеней")
+            self.assertEqual(book_refs.check_row(item, clipped, "model")[4], "uncertain")
+            self.assertEqual(
+                quality.validate(item, dict(answer, decision="keep"), "evidence")[
+                    "decision"
+                ],
+                "uncertain",
+            )
+            db.execute(
+                "INSERT INTO lexeme_book_prior VALUES(32,22,'много','old','remove','wrong identity','manual',1)"
+            )
+            self.assertFalse(
+                book_attribution._scan(db, paradigms.analyzer(), 2, set(), {31, 32})[0]
+            )
+        for line in (
+            "многоступенчатое",
+            "много + ступеней",
+            "многоэтажный = много + этаж",
+            self.equation + "\nОн много читает.",
+            "многократно = много + раз",
+            "многоэтажный = много + этажей + школа",
+        ):
+            self.assertFalse(word_usage.quantity_decomposition("много", line))
+        self.assertTrue(
+            word_usage.quantity_decomposition("мало", "малоэтажный = ма́ло + этаже́й")
+        )
+
+    def test_recover_only_verbatim_adjacent_excerpts(self):
+        with write_database(self.live) as db:
+            db.executescript("""
+                INSERT INTO lexemes(id,lemma,pos) VALUES(31,'комната','NOUN');
+                INSERT INTO pages VALUES
+                (20,1,20,20,'Это моя большая ко́мната.','fixture'),
+                (21,1,21,21,'Вот новая квартира. Комната пустая.','fixture'),
+                (22,1,22,22,'Это моя большая комната. Комната светлая.','fixture'),
+                (23,1,23,23,'Это моя большая комната.','fixture');
+                INSERT INTO lexeme_pages VALUES
+                (31,20,'комната','Это моя большая',1),
+                (31,21,'комната','Вот новая квартира',1),
+                (31,22,'комната','Это моя большая',2),
+                (31,23,'комната','Это моя большая',1);
+                INSERT INTO _rx_evidence VALUES (31,23,'комната','x','human_keep','','human');
+            """)
+        result = self.run_audit(True)
+        self.assertEqual(result["repairs"]["extend_excerpt"], 1)
+        self.assertEqual(result["held_after"]["surface_missing_from_excerpt"], 3)
+        with read_database(self.live) as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT context FROM lexeme_pages WHERE page_id=20"
+                ).fetchone()[0],
+                "Это моя большая ко́мната",
+            )
+        self.assertEqual(self.run_audit(True)["repairs"], {})
+
+    def test_checkpoint_with_partial_word_is_held_without_deleting_evidence(self):
+        import json
+        from processing import quality
+
+        with write_database(self.live) as db:
+            db.executescript("""
+                INSERT INTO lexemes(id,lemma,pos) VALUES(31,'комната','NOUN');
+                INSERT INTO pages VALUES(20,1,20,20,'Это некомната с видом на море. Это комната.','fixture');
+                INSERT INTO lexeme_pages VALUES(31,20,'комната','Это комната.',1);
+            """)
+            item = next(
+                i for i in quality.inputs(db, "evidence") if i["word"]["id"] == 31
+            )
+        work = self.root / "quality_old"
+        work.mkdir()
+        (work / "manifest.json").write_text(json.dumps(dict(kind="evidence")))
+        path = work / "saved.json"
+        path.write_text(
+            json.dumps(
+                dict(
+                    input=item,
+                    fingerprint=repair.fingerprint(item),
+                    result=dict(
+                        decision="keep",
+                        confidence="high",
+                        reason="earlier model",
+                        excerpt="комната с видом на море.",
+                    ),
+                )
+            )
+        )
+        original = path.read_bytes()
+        self.assertEqual(
+            quality.plan(self.live, work)["proposals"], {"unresolved_excerpt": 1}
+        )
+        self.assertIsNone(
+            quality.apply(self.live, work, self.backups, confirmed=True)["backup"]
+        )
+        self.assertEqual(path.read_bytes(), original)
+        with read_database(self.live) as db:
+            self.assertIn((31, 20, "комната"), dictionary_audit._links(db))
+
+    def test_complete_sentence_is_not_extended_into_the_next_one(self):
+        from processing.citation_repair import extend_excerpt
+
+        self.assertIsNone(
+            extend_excerpt(
+                "Вот наша квартира. Комната на юге.", "комната", "Вот наша квартира."
+            )
+        )

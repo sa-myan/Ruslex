@@ -178,6 +178,31 @@ def quantity_pattern(lemma, patterns):
     )
 
 
+def quantity_decomposition(lemma, quote):
+    """Explicit textbook analysis, e.g. многоступенчатое = много + ступеней.
+
+    The word on the left is never the witness. Require exactly one free
+    quantifier on the right and an unambiguous plural genitive noun.
+    """
+    if (
+        lemma not in QUANTITY
+        or not isinstance(quote, str)
+        or "=" not in quote
+        or "+" not in quote
+    ):
+        return False
+    text = spelling(quote).replace("*", "")
+    if len(re.findall(rf"(?<![\w-]){lemma}(?![\w-])", text)) != 1:
+        return False
+    match = re.search(
+        rf"(?m)^[ \t|]*(?:(?:\d+[.)]|[-•])[ \t]*)?{lemma}[а-яё]{{3,}}"
+        rf"(?:[ \t]+\([а-яё -]+\))?[ \t]*=[ \t]*{lemma}[ \t]*\+[ \t]*"
+        r"([а-яё]+)[ \t|.,;!]*\r?$",
+        text,
+    )
+    return bool(match and _plural_count(" " + match[1]))
+
+
 def quantity_conflict(lemma, pos, quote):
     """Veto clear conflicts only. Never infer a positive link from adjacency."""
     if (
@@ -193,7 +218,7 @@ def quantity_conflict(lemma, pos, quote):
         return False
     after = re.match(r"[ \t]+([а-яё]+)(?![\w-])", text[hits[0].end() :])
     if not after:
-        return False
+        return pos == "ADVB" and quantity_decomposition(lemma, quote)
     try:
         morph = analyzer()
     except ImportError:
@@ -234,9 +259,13 @@ def _plural_count(after):
     )
 
 
-def context_conflict(lemma, pos, quote):
+def context_conflict(lemma, pos, quote, *, page=None):
     """Only single-use contexts. Never disqualify other uses on the same page."""
     if quantity_conflict(lemma, pos, quote):
+        return True
+    # A short quote can omit the left side of a textbook equation.
+    # The page rule only applies when that is the sole free occurrence.
+    if pos == "ADVB" and quantity_decomposition(lemma, page):
         return True
     if not quote or not isinstance(quote, str):
         return False

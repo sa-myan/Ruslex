@@ -154,7 +154,7 @@ def validate(item, result, kind):
         if word and (
             not book_refs.compatible(word["lemma"], word["pos"], item["link"]["surface"])
             or (result["decision"] == "keep" and book_refs.context_conflict(
-                word["lemma"], word["pos"], result.get("excerpt")
+                word["lemma"], word["pos"], result.get("excerpt"), page=item.get("page")
             ))
         ):
             return dict(decision="uncertain", confidence="high", excerpt="",
@@ -179,15 +179,12 @@ def validate(item, result, kind):
                 "Kept evidence needs a verbatim contextual excerpt"
             )
         if result["decision"] == "keep":
-            target = book_refs.surface_tokens(item["link"]["surface"])
-            quoted = book_refs.surface_tokens(excerpt)
-            if not target or not any(
-                quoted[i : i + len(target)] == target
-                for i in range(len(quoted) - len(target) + 1)
-            ):
+            try:
+                book_refs.exact_proof(item["page"], item["link"]["surface"], excerpt)
+            except ValueError as exc:
                 raise EvidenceExcerptError(
                     "Kept excerpt must contain the attested surface form"
-                )
+                ) from exc
         return result
     patterns = {p["id"] for p in item["patterns"]}
     examples = {e["id"] for e in item["examples"]}
@@ -545,7 +542,16 @@ def proposals(source, work):
         ):
             stale += 1
             continue
-        data["result"] = validate(current[item["key"]], data["result"], manifest["kind"])
+        # Revalidate saved excerpts without deleting existing links or
+        # resubmitting a completed batch if an older validator was looser.
+        try:
+            checked = validate(current[item["key"]], data["result"], manifest["kind"])
+        except EvidenceExcerptError as exc:
+            checked = dict(decision="uncertain", confidence="low", excerpt="", reason=str(exc))
+        if (manifest["kind"] == "evidence" and data["result"].get("decision") == "keep"
+                and checked["decision"] != "keep"):
+            data["excerpt_validation_failed"] = True
+        data["result"] = checked
         valid.append(data)
     if manifest["kind"] == "evidence" and manifest.get("only_candidates"):
         from .occurrence_guard import hold_competing_claims

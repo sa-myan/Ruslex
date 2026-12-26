@@ -114,7 +114,7 @@ def validate_additions(db, changes):
                 not book_refs.contains_surface(tokens(pages[pid]), tokens(surface))
                 or not book_refs.contains_surface(tokens(quote), tokens(surface))
                 or book_refs.clipped_surface(pages[pid], quote, surface)
-                or word_usage.context_conflict(lemma, pos, quote)
+                or word_usage.context_conflict(lemma, pos, quote, page=pages[pid])
             ):
                 raise ValueError(
                     f"Unsupported import citation for {wid} {lemma} on page {pid}"

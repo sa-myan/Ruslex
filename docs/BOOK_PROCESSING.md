@@ -829,6 +829,22 @@ the revised meanings. This can leave an entry without a confirmed link.
 Protected or conflicting proof holds the merge. Standalone adverb repair
 continues to defer these cases to the full audit.
 
+For word formation exercises like многоступенчатое (упаривание) =
+много + ступеней, only the standalone много on the right can support
+the numeral. The rule requires one standalone use and a noun whose
+known readings all indicate genitive plural. The audit rechecks untouched
+pending cards from earlier quantity consolidation against the original
+machine proof, OCR and current review snapshot. `numeral_already_linked`
+means the target already has that reference. `numeral` records a new
+grammar witness. Conflicting decisions stay open. The same evidence
+rule applies to future automatic association.
+
+The audit can extend a saved excerpt to an adjacent missing word when
+the text occurs verbatim once and the word has one matching analysis.
+The action `extend_excerpt` leaves the entry, surface, page and count
+unchanged. Protected examples, competing readings and separate sentences
+stay on hold. The compact report includes up to six `grammar_sample` rows.
+
 The audit flags a `clipped_surface` when a quotation cuts a word and
 creates an apparent match, such as много from немного. New membership
 checks and import promotion verify word boundaries against the source
