@@ -721,3 +721,129 @@ def run(check, json_request, anonymous, reviewer, editor):
         and cli("list")["runs"][0]["id"] == uid,
         "All eight queues work offline and appear in run history",
     )
+
+    # Reproduce an older family proposal followed by a matching placement.
+    # Only the placement was added after the first snapshot. Astra voted later.
+    def placement(w):
+        return families.save_member(
+            db, fid, dict(lexeme_id=w, usage_note="Existing editor note")
+        )
+
+    dup_word = word("тестсохранения")
+    duplicate = family(dup_word, parent=a)
+    db.execute(
+        "UPDATE family_review_items SET status='deferred',reviewer='prior' WHERE id=?",
+        (duplicate,),
+    )
+    placement(dup_word)
+    db.execute(
+        "INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type) VALUES(?,?,'derivation')",
+        (a, dup_word),
+    )
+    changed = word("тестисправленного")
+    changed_id = family(changed)
+    placement(changed)
+    db.execute(
+        "UPDATE lexemes SET lemma='тестисправленногоизменён' WHERE id=?", (changed,)
+    )
+    stale_word = word("тестустаревшего")
+    stale_id = family(stale_word)
+    db.execute(
+        "UPDATE lexemes SET lemma='тестустаревшегоизменён' WHERE id=?", (stale_word,)
+    )
+    ordinary = family(word("тестобычного"))
+    save(
+        "families",
+        12,
+        [(n, "approve") for n in (duplicate, changed_id, stale_id, ordinary)],
+    )
+    records = jobs.plan.records
+
+    def subset(connection, categories):
+        for category, item, mark in records(connection, categories):
+            if category == "families" and item["id"] in (
+                duplicate,
+                changed_id,
+                stale_id,
+                ordinary,
+            ):
+                yield category, item, mark
+
+    def installed():
+        return [
+            db.execute("SELECT * FROM " + t + " ORDER BY id").fetchall()
+            for t in ("word_families", "family_members", "lexeme_relations")
+        ]
+
+    before = installed()
+    dkey = f"families:{duplicate}"
+    with patch.object(jobs.plan, "records", subset):
+        uid, screen = start_auto()
+        check(
+            screen["state"]["summary"]["ready"] == 1
+            and screen["state"]["remaining"] == 0,
+            "Changed ready candidate stays blocked and exact duplicates need no paid opinion",
+        )
+        # Simulate an old runner applying the strict check to both duplicates.
+        strict = family_api.stale
+        with patch.object(family_api, "stale", lambda db, item, **kw: strict(db, item)):
+            failed = cli(
+                "select",
+                uid,
+                base="none",
+                revision=screen["state"]["revision"],
+                include=[dkey, f"families:{changed_id}"],
+            )["state"]
+        check(
+            failed["count"] == 0
+            and sum(failed["blocked"].values()) == 2
+            and failed["summary"]["ready"] == 1,
+            "A zero selection explains every hold and cannot inflate ready totals",
+        )
+        refuses(
+            lambda: cli("duplicates", uid, revision=screen["state"]["revision"]),
+            "Stale duplicate revision blocked",
+        )
+        batch = cli("duplicates", uid, revision=failed["revision"])["state"]
+        show = cli("show", uid)
+        check(
+            batch["count"] == 1
+            and sum(batch["previous_blocks"].values()) == 2
+            and sum(batch["blocked"].values()) == 1
+            and show["report"]["selected"] == [dkey]
+            and batch["summary"]["ready"] == 1,
+            "Retry only satisfied placements and keep material edits blocked",
+        )
+        check(
+            installed() == before
+            and db.execute(
+                "SELECT status FROM family_review_items WHERE id=?", (duplicate,)
+            ).fetchone()[0]
+            == "deferred",
+            "Trial and full ready checks never leak into live data",
+        )
+        check(
+            apply_one(uid, show)["state"]["applied"] == 1
+            and installed() == before
+            and db.execute(
+                "SELECT status FROM family_review_items WHERE id=?", (duplicate,)
+            ).fetchone()[0]
+            == "approved"
+            and db.execute(
+                "SELECT status FROM family_review_items WHERE id=?", (ordinary,)
+            ).fetchone()[0]
+            == "pending",
+            "Duplicate approval only updates review history, preserving all membership, notes and links",
+        )
+        family_api.decide(duplicate, "undo", "editor")
+        check(
+            installed() == before
+            and tuple(
+                db.execute(
+                    "SELECT status,reviewer FROM family_review_items WHERE id=?",
+                    (duplicate,),
+                ).fetchone()
+            )
+            == ("deferred", "prior"),
+            "Undo returns the original deferred status without deleting the pre-existing membership",
+        )

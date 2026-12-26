@@ -1,5 +1,6 @@
 """Persistent review state machine. Only the coordinator executes transitions."""
 
+from collections import Counter
 from contextlib import contextmanager
 import fcntl
 import secrets
@@ -8,6 +9,8 @@ from django.conf import settings
 from types import SimpleNamespace
 import os
 from django.core import signing
+from django.db import transaction
+from .query_helpers import LEXICON
 from lexicon_core import repair
 from lexicon_core.intelligent import read, save, RUN
 from . import (
@@ -128,15 +131,22 @@ def preview(folder, state, user):
                 db, state["config"], cache, answers, state["overrides"]
             )
             digest = plan.signature(rows)
-        selected = (
-            set(selected)
-            if selected is not None
-            else {r["key"] for r in rows if r["tier"] == "ready"}
-        )
+        ready = [r for r in rows if r["tier"] == "ready"]
+        default = {r["key"] for r in ready}
+        selected = set(selected) if selected is not None else default
         chosen = [r for r in rows if r["key"] in selected and r["selectable"]]
         if len(chosen) != len(selected):
             raise ValueError("A selected item is unavailable. Rebuild the review.")
-        actions.execute(db, chosen, user, rehearsal=True)
+        if selected != default and ready:
+            # Classify the full default batch against the original copy. Do
+            # not let its trial writes affect the requested selection.
+            with transaction.atomic(using=LEXICON):
+                actions.execute(db, ready, user, rehearsal=True)
+                transaction.set_rollback(True, using=LEXICON)
+        actions.execute(
+            db, [r for r in chosen if r["selectable"]], user, rehearsal=True
+        )
+        failures = Counter(r["rehearsal_error"] for r in chosen if not r["selectable"])
         chosen = [r for r in chosen if r["selectable"]]
         selected = [r["key"] for r in chosen]
         count = sum(len(ready_key(r)) for r in chosen)
@@ -156,6 +166,8 @@ def preview(folder, state, user):
         phase="plan",
         digest=digest,
         summary=plan.totals(rows),
+        blocked=dict(failures),
+        previous_blocks=state.pop("retry_reasons", {}),
         remaining=len(requests),
         selection=selected,
         count=count,
@@ -242,6 +254,7 @@ def request_action(folder, state, user, payload):
     ):
         state.pop("selection", None)
         state.pop("overrides", None)
+        state.pop("retry_reasons", None)
         state.pop("edits", None)
         state.pop("approval", None)
         update(folder, state, status="queued", phase="plan", error="")
@@ -252,6 +265,34 @@ def request_action(folder, state, user, payload):
         "import_paused",
     ) or payload.get("revision") != state.get("revision"):
         raise ValueError("Reload the current review")
+    if verb == "duplicates" and state["status"] == "review":
+        report = read(folder / "report.json")
+        if not report or repair.fingerprint(report) != state["revision"]:
+            raise ValueError("Plan changed. Rebuild the review.")
+        # Earlier releases marked failed duplicates unselectable. Retry
+        # only status-only proposals after revalidating the plan digest.
+        matches = [
+            r
+            for r in report["rows"]
+            if r["category"] == "families"
+            and r["operation"] == "preserve"
+            and r["action"] == "approve"
+            and r["proposal"].get("existing")
+            and not r.get("combined")
+        ]
+        if not matches:
+            raise ValueError("No duplicate placements to rehearse")
+        reasons = Counter(r["issue"] for r in matches if not r["selectable"])
+        update(
+            folder,
+            state,
+            status="queued",
+            phase="plan",
+            selection=[r["key"] for r in matches],
+            retry_reasons=dict(reasons),
+            edits={},
+        )
+        return
     if verb == "select" and state["status"] == "review":
         keys = payload.get("keys")
         rows = read(folder / "report.json")["rows"]

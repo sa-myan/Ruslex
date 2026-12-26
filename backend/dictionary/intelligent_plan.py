@@ -315,7 +315,10 @@ def build(db, config, cache, answers=None, overrides=None):
     for task in requests:
         record = saved_answer(task, cache, answers or {})
         if not record:
-            missing.append(task)
+            # Existing placements require only a local comparison. Preserve
+            # any earlier advice without commissioning a new model call.
+            if "preserve" not in task["actions"]:
+                missing.append(task)
             continue
         answer = record["answer"]
         key = task["key"]

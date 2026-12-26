@@ -45,6 +45,25 @@ reversals, parent additions and group closures require individual selection.
 Certain protected decisions, such as replacing an existing synonym, remain
 outside the bulk workflow. Leaving them pending does not block other items.
 
+## Rehearse existing family placements
+
+```sh
+./process.sh intelligent-review duplicates "$RUN" --revision "$REV"
+```
+
+This replaces the selection with family proposals marked for preservation
+in the saved plan, including ones blocked in an earlier rehearsal. It excludes
+the ordinary ready batch. The command makes no model calls or live changes.
+It checks the existing placement and any required direct parent link. A new
+matching membership can account for a snapshot difference only when all
+other checked evidence is unchanged. If later confirmed, the decision closes
+the review item and keeps existing memberships, notes and links intact.
+
+The ready count reflects a separate rehearsal of the default batch. The
+rehearsed count refers to the current selection. Check any previous and
+current block reasons, inspect the selected rows, then use the new revision
+for further commands.
+
 ## Change the selection or request another opinion
 
 For example, to rehearse just two selectable rows, substitute keys from your report.

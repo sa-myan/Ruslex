@@ -86,11 +86,7 @@ def run_action(db, row, user):
     record = repair.rows(db, "SELECT * FROM family_review_items WHERE id=?", (rid,))[0]
     original = json.loads(record["payload"])
     if operation == "preserve":
-        if not row["proposal"].get("existing"):
-            raise ValueError("No matching membership")
-        family_api.approve_group(
-            {**row, "proposal": {**row["proposal"], "redundant": True}}, actor
-        )
+        family_api.approve_group(row, actor, preserve=True)
     elif operation == "supplement":
         original["usage_note"] = row["proposal"]["existing"]["usage_note"]
         family_api.decide(rid, "approve", actor, original, automatic=True)
@@ -171,10 +167,9 @@ def execute(db, rows, user, *, rehearsal):
                 raise ValueError(
                     "The reviewed actions no longer fit. Rebuild the preview."
                 ) from exc
+            issue = str(exc)[:240] or "Conflicting evidence"
             row.update(
-                tier="human",
-                issue=str(exc)[:240] or "Conflicting evidence",
-                selectable=False,
+                tier="human", issue=issue, rehearsal_error=issue, selectable=False
             )
     if (
         db.execute("PRAGMA foreign_key_check").fetchone()

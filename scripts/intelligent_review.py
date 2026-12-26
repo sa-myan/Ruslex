@@ -91,6 +91,12 @@ def parse(argv):
         p = add("ask", "Start a separate paid opinion using the same queues")
         p.add_argument("--model", dest="ask", required=True)
         workers(p)
+        revision(
+            add(
+                "duplicates",
+                "Rehearse only existing family placements, keeping stored notes",
+            )
+        )
         p = add("select", "Rehearse a changed selection without writing live data")
         revision(p)
         p.add_argument(
@@ -318,6 +324,12 @@ def display(result, opts, machine):
             state["remaining"],
             "unanswered model tasks",
         )
+    for field, label in (
+        ("previous_blocks", "Previously blocked duplicates"),
+        ("blocked", "Blocked in this selection"),
+    ):
+        for reason, count in state.get(field, {}).items():
+            print(label, count, "·", reason)
     if report:
         print(report["matches"], "matching rows. * marks the rehearsed selection.")
         for row in report["rows"]:
@@ -331,7 +343,10 @@ def display(result, opts, machine):
                     row["operation"],
                     row["label"],
                     "·",
-                    row.get("effect") or row.get("issue") or row.get("reason", ""),
+                    row.get("rehearsal_error")
+                    or row.get("effect")
+                    or row.get("issue")
+                    or row.get("reason", ""),
                 )
     if state.get("backup"):
         print(state["applied"], "decisions saved · backup", state["backup"])

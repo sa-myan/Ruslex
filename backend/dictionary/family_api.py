@@ -89,11 +89,20 @@ def review_counts(connection):
     }
 
 
-def stale(connection, item):
+def stale(connection, item, *, matched_member=None):
     source = json.loads(item["source_snapshot"])
     try:
-        if families.revision(connection, item["lexeme_id"]) != source["word"]:
-            return True
+        current = families.revision(connection, item["lexeme_id"])
+        if current != source["word"]:
+            if matched_member is None:
+                return True
+            # Only a verified, already satisfied placement may account for
+            # the entire difference. Compare every other field as before.
+            current["memberships"] = [
+                m for m in current["memberships"] if m["id"] != matched_member
+            ]
+            if current != source["word"]:
+                return True
         proposal = json.loads(item["payload"])
         parent = proposal["parent_id"]
         if parent is not None and families.word(connection, parent) != next(
@@ -220,8 +229,49 @@ def decide(review_id, action, actor, proposal=None, *, automatic=False):
     return {"status": status}
 
 
+def _matched_placement(connection, item, row):
+    """Verify a status-only closure at the point of writing, including on replay."""
+    proposal = json.loads(item["payload"])
+    reviewed = row["proposal"].get("existing")
+    if (
+        not reviewed
+        or row.get("combined")
+        or row["action"] != "approve"
+        or json.loads(item["created_records"]) != []
+    ):
+        raise ValueError("Inspect this family proposal individually")
+    matches = repair.rows(
+        connection,
+        """
+        SELECT m.id,m.prefix,m.branch,m.usage_note FROM family_members m
+        JOIN word_families f ON f.id=m.family_id
+        WHERE m.lexeme_id=? AND f.family_key=?""",
+        (item["lexeme_id"], proposal["family_key"]),
+    )
+    if (
+        matches != [reviewed]
+        or families.prefix_key(reviewed["prefix"])
+        != families.prefix_key(proposal["prefix"])
+        or reviewed["branch"].strip() != proposal["branch"].strip()
+        or (proposal["usage_note"].strip() and not reviewed["usage_note"].strip())
+    ):
+        raise ValueError("No matching family placement and saved note")
+    parent = proposal["parent_id"]
+    if (
+        parent is not None
+        and not connection.execute(
+            """SELECT 1 FROM lexeme_relations WHERE relation_type='derivation'
+        AND source_lexeme_id=? AND target_lexeme_id=?
+        AND source_sense_id IS NULL AND target_sense_id IS NULL""",
+            (parent, item["lexeme_id"]),
+        ).fetchone()
+    ):
+        raise ValueError("Missing unscoped direct parent for duplicate")
+    return reviewed["id"]
+
+
 @transaction.atomic(using=LEXICON)
-def approve_group(row, actor):
+def approve_group(row, actor, *, preserve=False):
     """One approved placement, with independently retained review payloads."""
     connection = db()
     peers = row.get("combined", [])
@@ -231,10 +281,13 @@ def approve_group(row, actor):
         item = repair.rows(
             connection, "SELECT * FROM family_review_items WHERE id=?", (rid,)
         )[0]
-        if item["status"] not in ("pending", "deferred") or stale(connection, item):
+        matched = _matched_placement(connection, item, row) if preserve else None
+        if item["status"] not in ("pending", "deferred") or stale(
+            connection, item, matched_member=matched
+        ):
             raise ValueError("Word or family changed; rescan before approving")
         originals.append(item)
-    if row["proposal"].get("redundant"):
+    if preserve or row["proposal"].get("redundant"):
         # Exact match verified by review_checks.membership under the same lock.
         connection.execute(
             "UPDATE family_review_items SET status='approved',reviewer=?,reviewed_at=? WHERE id=?",
@@ -242,8 +295,10 @@ def approve_group(row, actor):
         )
     else:
         decide(row["id"], "approve", actor, automatic=True)
-    if not peers:
+    if not peers and not preserve:
         return
+    # For a status-only closure, undo restores even a deferred item and
+    # cannot delete a pre-existing membership or relation.
     created = json.loads(
         connection.execute(
             "SELECT created_records FROM family_review_items WHERE id=?", (row["id"],)
