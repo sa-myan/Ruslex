@@ -229,8 +229,8 @@ def decide(review_id, action, actor, proposal=None, *, automatic=False):
     return {"status": status}
 
 
-def _matched_placement(connection, item, row):
-    """Verify a status-only closure at the point of writing, including on replay."""
+def _matched_placement(connection, item, row, *, supplement=False):
+    """Recheck an existing placement before closing it or adding only its parent."""
     proposal = json.loads(item["payload"])
     reviewed = row["proposal"].get("existing")
     if (
@@ -257,7 +257,14 @@ def _matched_placement(connection, item, row):
     ):
         raise ValueError("No matching family placement and saved note")
     parent = proposal["parent_id"]
-    if (
+    if supplement:
+        if parent is None or connection.execute(
+            """SELECT 1 FROM lexeme_relations WHERE relation_type='derivation'
+               AND source_lexeme_id=? AND target_lexeme_id=?""",
+            (parent, item["lexeme_id"]),
+        ).fetchone():
+            raise ValueError("Expected a missing direct parent")
+    elif (
         parent is not None
         and not connection.execute(
             """SELECT 1 FROM lexeme_relations WHERE relation_type='derivation'
@@ -271,7 +278,7 @@ def _matched_placement(connection, item, row):
 
 
 @transaction.atomic(using=LEXICON)
-def approve_group(row, actor, *, preserve=False):
+def approve_group(row, actor, *, preserve=False, supplement=False):
     """One approved placement, with independently retained review payloads."""
     connection = db()
     peers = row.get("combined", [])
@@ -281,13 +288,34 @@ def approve_group(row, actor, *, preserve=False):
         item = repair.rows(
             connection, "SELECT * FROM family_review_items WHERE id=?", (rid,)
         )[0]
-        matched = _matched_placement(connection, item, row) if preserve else None
+        matched = (
+            _matched_placement(connection, item, row, supplement=supplement)
+            if preserve or supplement else None
+        )
         if item["status"] not in ("pending", "deferred") or stale(
             connection, item, matched_member=matched
         ):
             raise ValueError("Word or family changed; rescan before approving")
         originals.append(item)
-    if preserve or row["proposal"].get("redundant"):
+    if supplement:
+        # stale() already established that the verified membership was the
+        # only addition. Validate the link on this copy of the source, without
+        # rewriting the original proposal, membership or editorial note.
+        item = originals[0]
+        source = json.loads(item["source_snapshot"])
+        source["word"] = families.revision(connection, item["lexeme_id"])
+        proposal = json.loads(item["payload"])
+        proposal["usage_note"] = row["proposal"]["existing"]["usage_note"]
+        created = families.apply_proposal(
+            connection, source, proposal, item["model"], reviewed=True, enforce_branch=True
+        )
+        if [c["table"] for c in created] != ["lexeme_relations"]:
+            raise ValueError("Expected only one new direct parent link")
+        connection.execute(
+            "UPDATE family_review_items SET status='approved',reviewer=?,reviewed_at=?,created_records=? WHERE id=?",
+            (actor, repair.now(), json.dumps(created,ensure_ascii=False), row["id"]),
+        )
+    elif preserve or row["proposal"].get("redundant"):
         # Exact match verified by review_checks.membership under the same lock.
         connection.execute(
             "UPDATE family_review_items SET status='approved',reviewer=?,reviewed_at=? WHERE id=?",
@@ -295,7 +323,7 @@ def approve_group(row, actor, *, preserve=False):
         )
     else:
         decide(row["id"], "approve", actor, automatic=True)
-    if not peers and not preserve:
+    if not peers and not (preserve or supplement):
         return
     # For a status-only closure, undo restores even a deferred item and
     # cannot delete a pre-existing membership or relation.

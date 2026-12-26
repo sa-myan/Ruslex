@@ -15,6 +15,7 @@ def configuration(values, upload):
         "model",
         "workers",
         "escalate",
+        "backlog",
         "all_queues",
         "title",
         "edition",
@@ -58,6 +59,10 @@ def configuration(values, upload):
             else intelligent_plan.CORE
         ),
     )
+    if values.get("backlog"):
+        if upload or values.get("all_queues") or values["backlog"] is not True:
+            raise ValueError("Backlog review is for the three relationship queues")
+        config["backlog"] = True
     if upload is None:
         if "title" in values:
             raise ValueError("Choose an OCR file")
@@ -285,12 +290,10 @@ def execute(options, upload=None):
                 status="failed",
                 error="Interrupted. Check the saved state.",
             )
-        if action in ("select", "duplicates", "apply", "promote"):
+        if action in ("select", "apply", "promote"):
             check_revision(state.get("revision"), options["revision"])
             payload = dict(revision=state["revision"])
-            if action == "duplicates":
-                payload.update(action="duplicates")
-            elif action == "select":
+            if action == "select":
                 payload.update(
                     action="select", **selection(report_for(folder, state), options)
                 )

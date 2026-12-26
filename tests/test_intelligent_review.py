@@ -255,39 +255,31 @@ class AutomationTests(unittest.TestCase):
         self.assertTrue(opts["config"]["escalate"])
         self.assertEqual(opts["config"]["workers"], 2)
 
-    def test_batch_requires_agreement_for_new_parent_and_holds_risky_changes(self):
-        row = dict(
-            category="families",
-            label="текст",
-            action="approve",
-            operation="approve",
-            proposal=dict(kind="family", verified=True, parent=31),
+        opts, _, _ = cli.parse(["intelligent-review", "batch", "--model", MODEL])
+        self.assertFalse(opts["config"]["escalate"])
+        self.assertEqual(opts["config"]["model"], MODEL)
+
+    def test_grouped_batch_counts_each_decision_once(self):
+        leader = dict(
+            key="families:1",
+            tier="ready",
             selectable=True,
-            eligible=True,
-            issue="",
-            tier="human",
-            previous=[dict(action="approve")],
+            category="families",
+            batch_kind="Consolidate",
+            combined=[dict(key="families:2")],
         )
-        self.assertIsNone(cli.batch_kind(row))
-        row["advice"] = dict(answer=dict(action="approve", confidence="high"))
-        self.assertIn("direct parent", cli.batch_kind(row))
-        for delta in (
-            dict(previous=[]),
-            dict(previous=[dict(action="reject")]),
-            dict(advice=dict(answer=dict(action="approve", confidence="medium"))),
-            dict(advice=dict(answer=dict(action="escalate", confidence="high"))),
-            dict(combined=[{"id": 2}]),
-            dict(selectable=False),
-            dict(issue="Derivation cycle"),
-            dict(operation="reverse"),
-            dict(operation="correct"),
-            dict(operation="supplement"),
-            dict(action="reject"),
-        ):
-            self.assertIsNone(cli.batch_kind({**row, **delta}))
-        row.update(operation="preserve", advice=None, issue="Already a member")
-        row["proposal"]["existing"] = dict(id=1)
-        self.assertIn("duplicate", cli.batch_kind(row))
+        peer = dict(key="families:2", tier="grouped")
+        state = dict(status="review", count=2, confirmation="APPLY 2")
+        report = dict(rows=[leader, peer], selected=["families:1"])
+        batch = dict(state=state, report=report)
+        self.assertEqual(len(cli.batch_summary(batch)), 1)
+        state["confirmation"] = "APPLY 1"
+        with self.assertRaises(ValueError):
+            cli.batch_summary(batch)
+        state["confirmation"] = "APPLY 2"
+        leader["combined"].append(dict(key="families:2"))
+        with self.assertRaises(ValueError):
+            cli.batch_summary(batch)
 
     def test_batch_confirmation_is_interactive_and_bound_to_rehearsal(self):
         uid = "a" * 24
@@ -299,6 +291,7 @@ class AutomationTests(unittest.TestCase):
             revision="b" * 64,
             remaining=0,
             confirmation="APPLY 1",
+            config=config,
             summary=dict(total=2, reused=2),
         )
         ready = dict(
@@ -312,6 +305,7 @@ class AutomationTests(unittest.TestCase):
             eligible=True,
             issue="",
             tier="ready",
+            batch_kind="Approve family",
             reason="Test reason",
         )
         result = dict(state=state, report=dict(rows=[ready], selected=[ready["key"]]))
@@ -351,47 +345,15 @@ class AutomationTests(unittest.TestCase):
             self.assertFalse(check.call_args.args[0]["config"]["escalate"])
             self.assertTrue(config["escalate"])
 
-    def test_batch_rehearses_duplicates_with_ready_and_holds_failures(self):
-        state = dict(id="a" * 24, revision="b" * 64)
-        row = dict(
-            category="families",
-            action="approve",
-            eligible=True,
-            selectable=True,
-            tier="ready",
-            operation="approve",
-            key="families:1",
-            issue="",
-            proposal=dict(kind="family", verified=True),
-        )
-        duplicate = dict(
-            row,
-            key="families:2",
-            tier="human",
-            operation="preserve",
-            previous=[dict(action="approve")],
-            proposal=dict(kind="family", verified=True, existing=dict(id=8)),
-        )
-        first = dict(
-            state=state, report=dict(rows=[row, duplicate], selected=[row["key"]])
-        )
-        last = dict(
-            state=state,
-            report=dict(
-                rows=[row, dict(duplicate, selectable=False)], selected=[row["key"]]
-            ),
-        )
-        with patch.object(cli, "advance", return_value=dict(state=state)), patch.object(
-            cli, "command", side_effect=[first, {}, last]
-        ) as invoke:
-            self.assertIs(cli.prepare_batch({}), last)
-            self.assertEqual(
-                invoke.call_args_list[1].args[0],
+    def test_batch_never_reselects_items_on_the_host(self):
+        state = dict(id="a" * 24)
+        with patch.object(
+            cli, "advance", return_value=dict(state=state)
+        ) as start, patch.object(cli, "command") as invoke:
+            cli.prepare_batch(dict(model=MODEL, escalate=False))
+            start.assert_called_once_with(
                 dict(
-                    action="select",
-                    uid=state["id"],
-                    revision=state["revision"],
-                    base="none",
-                    include=["families:1", "families:2"],
-                ),
+                    action="run", config=dict(model=MODEL, escalate=False, backlog=True)
+                )
             )
+            invoke.assert_called_once_with(dict(action="show", uid=state["id"]))

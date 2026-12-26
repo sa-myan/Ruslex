@@ -494,7 +494,7 @@ case "$command" in
     compose run --rm --no-deps promoter python -m processing.cli promote "$@"
     ;;
   help|-h|--help)
-    echo 'intelligent-review [run|batch|list|status|show|select|duplicates|apply|ask|resume|rebuild|promote|corrections|correct] --help'
+    echo 'intelligent-review [run|batch|list|status|show|select|apply|ask|resume|rebuild|promote|corrections|correct] --help'
     echo 'book-import OCR --title TITLE --model PROVIDER/MODEL [--workers 1|2|3]'
     echo 'book-finish NAME --confirm [--model PROVIDER/MODEL] [--workers 1|2|3]'
     echo 'Server workflow: dictionary-finish --confirm [--reuse NAME] [--model PROVIDER/MODEL] [--workers 1|2|3]'

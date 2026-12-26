@@ -79,14 +79,18 @@ def parse(argv):
             return p
 
         model(add("run", "Prepare an inbox review. Offline by default", False))
-        p = add(
-            "batch", "Prepare one batch and offer a single terminal confirmation", False
-        )
+        p = add("batch", "Clear the manual backlog using saved reviews", False)
         workers(p)
-        p.add_argument(
+        mode = p.add_mutually_exclusive_group()
+        mode.add_argument(
+            "--model",
+            dest="saved_model",
+            help="Use saved answers from this model offline",
+        )
+        mode.add_argument(
             "--ask",
             metavar="PROVIDER/MODEL",
-            help="Authorize paid review of unresolved items",
+            help="Authorize AI recheck of items this model has not assessed",
         )
         add("list", "List saved runs", False)
         add("status", "Show progress, counts, approval details and backups")
@@ -101,12 +105,6 @@ def parse(argv):
         p = add("ask", "Start a separate paid opinion using the same queues")
         p.add_argument("--model", dest="ask", required=True)
         workers(p)
-        revision(
-            add(
-                "duplicates",
-                "Rehearse only existing family placements, keeping stored notes",
-            )
-        )
         p = add("select", "Rehearse a changed selection without writing live data")
         revision(p)
         p.add_argument(
@@ -169,13 +167,14 @@ def parse(argv):
             options[key].extend(items)
     if "ask" in options:
         ask = options.pop("ask")
+        saved_model = options.pop("saved_model", None)
         if ask is not None and not ask.strip():
             parser.error("Provide a model name")
         config = {
             k: options.pop(k) for k in list(options) if k not in ("action", "uid")
         }
         options["config"] = dict(
-            **config, model=ask or DEFAULT_MODEL, escalate=bool(ask)
+            **config, model=ask or saved_model or DEFAULT_MODEL, escalate=bool(ask)
         )
     return options, source, machine
 
@@ -190,6 +189,11 @@ def installation(write):
     data = Path(values["DATA_ROOT"])
     if not data.is_absolute() or os.getuid() != int(values["PUID"]) or not os.getuid():
         raise ValueError("Run this as the non-root RusLex deployment account")
+    # Provision the worker cache as the deployment user before Docker
+    # mounts it read-only for exact checkpoint recovery.
+    (data / "processing" / "intelligent-cache").mkdir(
+        mode=0o700, parents=True, exist_ok=True
+    )
     jobs = data / "admin" / "intelligent"
     jobs.mkdir(mode=0o700, parents=True, exist_ok=True)
     if not write:
@@ -334,12 +338,8 @@ def display(result, opts, machine):
             state["remaining"],
             "unanswered model tasks",
         )
-    for field, label in (
-        ("previous_blocks", "Previously blocked duplicates"),
-        ("blocked", "Blocked in this selection"),
-    ):
-        for reason, count in state.get(field, {}).items():
-            print(label, count, "·", reason)
+    for reason, count in state.get("blocked", {}).items():
+        print("Blocked in this selection", count, "·", reason)
     if report:
         print(report["matches"], "matching rows. * marks the rehearsed selection.")
         for row in report["rows"]:
@@ -369,79 +369,33 @@ def display(result, opts, machine):
             )
 
 
-def batch_kind(row):
-    """Offer only normal ready approvals and narrowly defined family actions."""
-    if not row["selectable"] or row.get("combined") or row["action"] != "approve":
-        return None
-    advice = (row.get("advice") or {}).get("answer")
-    operation = row["operation"]
-    if advice and (advice["confidence"] != "high" or advice["action"] != operation):
-        return None
-    proposal = row.get("proposal") or {}
-    if not proposal.get("verified") or not row["eligible"]:
-        return None
-    if operation == "approve" and not row["issue"] and row["tier"] == "ready":
-        return (
-            "family memberships"
-            if proposal["kind"] == "family"
-            else proposal["kind"] + " links"
-        )
-    if row["category"] != "families" or not row.get("previous"):
-        return None
-    if any(v["action"] != "approve" for v in row["previous"]):
-        return None
-    if operation == "preserve" and proposal.get("existing"):
-        return "families · close duplicate, keep membership and note"
-    if (
-        operation == "approve"
-        and advice
-        and not row["issue"]
-        and proposal.get("parent")
-        and not proposal.get("existing")
-    ):
-        return "families · membership with direct parent"
-    return None
-
-
 def prepare_batch(config):
-    # A fresh run leaves every earlier plan, including manual edits, untouched.
-    uid = advance(dict(action="run", config=config))["state"]["id"]
-    show = dict(action="show", uid=uid)
-    result = command(show)
-    report = result["report"]
-    wanted = {r["key"] for r in report["rows"] if batch_kind(r)}
-    if wanted and wanted != set(report["selected"]):
-        command(
-            dict(
-                action="select",
-                uid=uid,
-                revision=result["state"]["revision"],
-                base="none",
-                include=sorted(wanted),
-            )
-        )
-        result = command(show)
-    selected = set(result["report"]["selected"])
-    if not selected <= wanted:
-        raise ValueError("Selection changed. Review the saved run.")
-    return result
+    # The coordinator selects, rehearses and signs the same decisions it
+    # will validate again under the writer lock. The host never infers votes.
+    state = advance(dict(action="run", config=dict(config, backlog=True)))["state"]
+    return command(dict(action="show", uid=state["id"]))
 
 
 def batch_summary(result):
     state, report = result["state"], result["report"]
-    selected = set(report["selected"])
+    rows = {r["key"]: r for r in report["rows"]}
     groups = defaultdict(list)
-    for row in report["rows"]:
-        if row["key"] in selected:
-            kind = batch_kind(row)
-            if not kind:
-                raise ValueError("Unexpected decision in batch")
-            groups[kind].append(row)
+    covered = set()
+    for key in report["selected"]:
+        row = rows[key]
+        kind = row.get("batch_kind")
+        if not kind or row["tier"] != "ready" or not row["selectable"]:
+            raise ValueError("Unexpected decision in batch")
+        group = [key] + [v["key"] for v in row.get("combined", [])]
+        for member in group:
+            if member not in rows or member in covered:
+                raise ValueError("Missing or overlapping proposal")
+            covered.add(member)
+        groups[row["category"] + " · " + kind].append(row)
     count = state["count"]
     if (
         state["status"] != "review"
-        or count != len(selected)
-        or count != sum(map(len, groups.values()))
+        or count != len(covered)
         or state["confirmation"] != f"APPLY {count}"
     ):
         raise ValueError("Batch no longer matches the rehearsal")
@@ -466,16 +420,19 @@ def confirm_batch(result, groups):
     state = result["state"]
     count = state["count"]
     total = state["summary"]["total"]
+    opinions = sum(bool(r.get("advice")) for r in result["report"]["rows"])
     print(
-        "Reused",
+        "Saved audit votes",
         state["summary"]["reused"],
-        "prior decisions ·",
-        state["remaining"],
-        "unanswered model tasks",
+        "· additional answers",
+        opinions,
     )
+    if not state["config"]["escalate"]:
+        print("Offline review · no model calls")
     print(f"Rehearsed {count} of {total} · leaving {total - count} pending")
     for name, rows in sorted(groups.items()):
-        print(len(rows), name, "·", ", ".join(batch_label(r) for r in rows[:2]))
+        n = sum(1 + len(r.get("combined", [])) for r in rows)
+        print(n, name, "·", ", ".join(batch_label(r) for r in rows[:2]))
     failures = Counter(
         r["rehearsal_error"]
         for r in result["report"]["rows"]
@@ -502,6 +459,7 @@ def confirm_batch(result, groups):
                     batch_label(r),
                     "·",
                     terminal_text(r.get("effect") or r["reason"]),
+                    " ".join(x["key"] for x in r.get("combined", [])),
                 )
 
 

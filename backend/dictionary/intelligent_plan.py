@@ -3,8 +3,14 @@
 from collections import defaultdict
 from django.conf import settings
 from lexicon_core import exception_review as queue, repair
-from lexicon_core.intelligent import material, compatible, validate_answer, VERSION
-from . import review_batch, review_repairs, intelligent_actions as actions
+from lexicon_core.intelligent import (
+    material,
+    compatible,
+    validate_answer,
+    VERSION,
+    read,
+)
+from . import review_batch, review_backlog, intelligent_actions as actions
 from .exception_review_api import load_report
 
 CORE = review_batch.CATEGORIES
@@ -61,7 +67,7 @@ def vote_for(category, record, value, model, eligible=True):
     )
 
 
-def collect(db, categories, cache):
+def collect(db, categories, cache, *, preferred=None):
     prior = reports()
     raw, notes, context = {}, {}, {}
     for category, item, mark in records(db, categories):
@@ -82,7 +88,9 @@ def collect(db, categories, cache):
                 continue
         different = len({(v["action"], v["choice"]) for _, v, _ in valid}) > 1
         if valid and not different:
-            name, vote, tag = max(valid, key=lambda x: x[1]["eligible"])
+            name, vote, tag = max(
+                valid, key=lambda x: (x[1]["model"] == preferred, x[1]["eligible"])
+            )
         else:
             name, tag = None, None
             msg = (
@@ -232,19 +240,21 @@ def public_evidence(value):
     return value
 
 
-def tasks(rows, context, model):
+def tasks(rows, context, model, *, backlog=False):
     for row in rows:
         key = row["key"]
         category = row["category"]
         item = context[key]
-        if row["issue"].startswith(("Included with", "Matching family")) or row.get(
-            "combined"
+        if not backlog and (
+            row["issue"].startswith(("Included with", "Matching family"))
+            or row.get("combined")
         ):
             continue
         if category == "pronunciations" and row["action"] == "select":
             continue
         if (
-            not row["issue"]
+            not backlog
+            and not row["issue"]
             and row["eligible"]
             and row["action"] != "reject"
             and not (row["proposal"] or {}).get("parent")
@@ -305,19 +315,36 @@ def saved_answer(task, cache, answers):
 
 
 def build(db, config, cache, answers=None, overrides=None):
-    raw, notes, context = collect(db, config["categories"], cache)
+    backlog = config.get("backlog", False)
+    raw, notes, context = collect(
+        db, config["categories"], cache, preferred=config["model"] if backlog else None
+    )
     initial = inspect(db, raw, notes)
     for item in context.values():
         item["evidence"] = evidence(db, item)
-    requests = list(tasks(initial, context, config["model"]))
+    requests = list(tasks(initial, context, config["model"], backlog=backlog))
     suggestions = {}
     missing = []
     for task in requests:
         record = saved_answer(task, cache, answers or {})
+        if not record and backlog:
+            # A stopped worker may have checkpointed individual results
+            # before it could publish answers.json. Only read an exact task.
+            token = task["token"]
+            checkpoint = read(
+                settings.DATA_DIR / "intelligent-cache" / (token + ".json")
+            )
+            if checkpoint is not None:
+                record = saved_answer(task, cache, {token: checkpoint})
         if not record:
-            # Existing placements require only a local comparison. Preserve
-            # any earlier advice without commissioning a new model call.
-            if "preserve" not in task["actions"]:
+            # Always look up the old specialist answer first. A matching audit
+            # already counts as this model's review, including abstentions.
+            reviewed = any(v["model"] == task["model"] for v in task["prior"])
+            if (
+                not reviewed
+                and "preserve" not in task["actions"]
+                and not (backlog and "reverse" in task["actions"])
+            ):
                 missing.append(task)
             continue
         answer = record["answer"]
@@ -351,7 +378,7 @@ def build(db, config, cache, answers=None, overrides=None):
             "editor",
         )
     rows = inspect(db, raw, notes) if suggestions or overrides else initial
-    queued = {t["key"] for t in requests}
+    queued = {t["key"] for t in (missing if backlog else requests)}
     for row in rows:
         key = row["key"]
         item = context[key]
@@ -371,8 +398,8 @@ def build(db, config, cache, answers=None, overrides=None):
             row["operation"] = "consolidate"
         if p.get("redundant") and row["selectable"]:
             row["operation"] = "preserve"
-        # No implicit rejections, direct derivations, conflicting advice or
-        # extra queue closures in a one-click batch.
+        # Keep the default preview conservative. The explicit backlog
+        # review evaluates these after all earlier votes are available.
         if row["selectable"] and (
             row["action"] == "reject"
             or p.get("parent")
@@ -414,20 +441,6 @@ def build(db, config, cache, answers=None, overrides=None):
                 row["tier"] = "ready"
         if row.get("combined"):
             row["tier"] = "human"
-        if (
-            row["category"] == "paronyms"
-            and p.get("reason") == review_repairs.REVERSED_REASON
-            and row["label"] == "поиграть / проиграть"
-            and item["allow_apply"]
-        ):
-            correction = "Поиграть means to play for a while. Проиграть here means to lose a game."
-            row.update(
-                tier="human",
-                operation="correct",
-                correction=correction,
-                effect=correction,
-                selectable=True,
-            )
         if row["model"] == "editor":
             row["tier"] = "human"
             if row["operation"] != row["action"] and row["operation"] not in (
@@ -446,6 +459,8 @@ def build(db, config, cache, answers=None, overrides=None):
             and not row["selectable"]
         ):
             row["manual"] = ["approve", "reject"]
+    if backlog:
+        review_backlog.classify(db, rows, config["model"])
     return rows, missing
 
 

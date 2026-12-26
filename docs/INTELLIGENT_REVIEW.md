@@ -11,37 +11,60 @@ disconnect. The command prints a run ID before lengthy work. Keep that ID to
 continue. Only one modifying workflow may run at a time. Status and history
 remain available in another terminal.
 
-## Review in one terminal session
+## Clear a manual backlog from saved results
 
-For relationships, families and paronyms, run this from an interactive terminal
-to authorize a paid review of unanswered tasks using two workers.
+Wait for any running worker to finish. If an earlier batch is waiting for
+confirmation, press Enter to keep its plan without applying it. Run this in a
+terminal for pending and deferred family, relationship and paronym proposals.
 
 ```sh
-./process.sh intelligent-review batch --ask openai/gpt-6.3-astra
+./process.sh intelligent-review batch
 ```
 
-Omit `--ask openai/gpt-6.3-astra` for an offline run. Either way the command
-starts a separate plan, reuses matching votes and answers, and leaves older
-plans intact. It scans all pending and deferred items in these queues. Manual
-selections and exclusions from an older plan apply only to that plan.
+This is offline. It reads the existing audit reports, matching Astra answers
+and completed individual checkpoints from interrupted work. No audit name,
+run ID, file transfer or additional model pass is needed. To use saved
+follow-up answers from a different model, add `--model PROVIDER/MODEL`.
 
-The summary groups rehearsed approvals by change and gives examples. In
-addition to ordinary ready approvals, the batch can close verified duplicate
-placements while preserving the existing note. It can include a new family
-membership with a direct parent when all valid earlier votes approve and the
-additional review gives high-confidence approval. The same model may have
-provided both opinions. Changed evidence, failed rehearsals, unresolved
-conflicts, rejections, group closures, corrections and reversals stay out.
+Each run builds a new plan against today's dictionary. Earlier plans and
+reviewer edits remain on disk. An exclusion in an older plan applies only
+to that plan. The summary counts original votes and additional answers
+separately because they can cover the same item.
 
-Type `details` to list every selected proposal and reason. Enter leaves the
-plan available under the printed run ID. Only typing the exact displayed
-`APPLY N` saves the reviewed selection. The writer checks the revision and
-live evidence again and backs up the dictionary. A fresh offline count follows
-automatically. Redirected input, redirected output and `--json` always stop
-before application. For individual adjustments use the saved run with the
-commands below.
+The batch rehearses high-confidence approvals and rejections, including
+direct parents and matching family groups. A rejection closes the proposal
+and leaves the dictionary entry intact. Identical placements are processed
+together while preserving the separate review records. Existing memberships
+and their notes are retained. A missing parent, family prefix correction,
+paronym explanation or narrower scope needs support for that specific change.
+Opposing decisions, unresolved uncertainty, reversals of existing links,
+synonym replacement and failed checks stay in the manual queue.
 
-## Start with existing votes
+The terminal lists counts and examples. Type `details` to see each selected
+change. Press Enter to stop or type the displayed `APPLY N` to confirm the
+whole selection. N counts review items, including every member of a group.
+The writer rechecks the revision and live evidence under lock, verifies a
+backup, then saves the selection in one transaction. A fresh offline count
+follows. Redirecting input or output or using `--json` disables confirmation.
+
+## Recheck the manual queue with another model
+
+When a better model becomes available, replace PROVIDER/MODEL with its ID.
+This is the optional paid path.
+
+```sh
+./process.sh intelligent-review batch --ask PROVIDER/MODEL
+```
+
+The worker only receives actionable requests. A matching earlier audit by
+the chosen model counts as a review even when it abstained. A valid saved
+answer takes precedence over making another call for the same task. Changed
+material needs fresh assessment. A different model can evaluate outstanding
+proposals from older models. Items approved or rejected in the meantime are
+outside the queue. This command uses the same rehearsal and confirmation as
+the offline batch. It does not start a recurring job.
+
+## Inspect a plan or use the basic preview
 
 ```sh
 ./process.sh intelligent-review
@@ -70,29 +93,9 @@ the revision shown by status. A revision identifies a specific reviewed plan.
 
 A star marks a selected proposal. Use `--key` for its evidence, source pages,
 prior votes, dependencies and any grouped decisions. Group closures can cover
-multiple IDs. Rejects, edited explanations, narrower scopes, existing link
-reversals, parent additions and group closures require individual selection.
-Certain protected decisions, such as replacing an existing synonym, remain
-outside the bulk workflow. Leaving them pending does not block other items.
-
-## Rehearse existing family placements
-
-```sh
-./process.sh intelligent-review duplicates "$RUN" --revision "$REV"
-```
-
-This replaces the selection with family proposals marked for preservation
-in the saved plan, including ones blocked in an earlier rehearsal. It excludes
-the ordinary ready batch. The command makes no model calls or live changes.
-It checks the existing placement and any required direct parent link. A new
-matching membership can account for a snapshot difference only when all
-other checked evidence is unchanged. If later confirmed, the decision closes
-the review item and keeps existing memberships, notes and links intact.
-
-The ready count reflects a separate rehearsal of the default batch. The
-rehearsed count refers to the current selection. Check any previous and
-current block reasons, inspect the selected rows, then use the new revision
-for further commands.
+multiple IDs. The basic preview uses a smaller default selection than
+`batch`. It is useful for inspecting individual exceptions. A separate
+rehearsal keeps the ready count stable when selecting a subset.
 
 ## Change the selection or request another opinion
 

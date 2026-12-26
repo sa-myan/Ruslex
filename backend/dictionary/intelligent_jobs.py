@@ -167,7 +167,6 @@ def preview(folder, state, user):
         digest=digest,
         summary=plan.totals(rows),
         blocked=dict(failures),
-        previous_blocks=state.pop("retry_reasons", {}),
         remaining=len(requests),
         selection=selected,
         count=count,
@@ -254,7 +253,6 @@ def request_action(folder, state, user, payload):
     ):
         state.pop("selection", None)
         state.pop("overrides", None)
-        state.pop("retry_reasons", None)
         state.pop("edits", None)
         state.pop("approval", None)
         update(folder, state, status="queued", phase="plan", error="")
@@ -265,34 +263,6 @@ def request_action(folder, state, user, payload):
         "import_paused",
     ) or payload.get("revision") != state.get("revision"):
         raise ValueError("Reload the current review")
-    if verb == "duplicates" and state["status"] == "review":
-        report = read(folder / "report.json")
-        if not report or repair.fingerprint(report) != state["revision"]:
-            raise ValueError("Plan changed. Rebuild the review.")
-        # Earlier releases marked failed duplicates unselectable. Retry
-        # only status-only proposals after revalidating the plan digest.
-        matches = [
-            r
-            for r in report["rows"]
-            if r["category"] == "families"
-            and r["operation"] == "preserve"
-            and r["action"] == "approve"
-            and r["proposal"].get("existing")
-            and not r.get("combined")
-        ]
-        if not matches:
-            raise ValueError("No duplicate placements to rehearse")
-        reasons = Counter(r["issue"] for r in matches if not r["selectable"])
-        update(
-            folder,
-            state,
-            status="queued",
-            phase="plan",
-            selection=[r["key"] for r in matches],
-            retry_reasons=dict(reasons),
-            edits={},
-        )
-        return
     if verb == "select" and state["status"] == "review":
         keys = payload.get("keys")
         rows = read(folder / "report.json")["rows"]

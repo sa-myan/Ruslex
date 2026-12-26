@@ -64,7 +64,8 @@ def family_repairs(db, row):
 def run_action(db, row, user):
     operation = row["operation"]
     rid = row["id"]
-    actor = f"{user.username} (intelligent review: {row['model']})"
+    model = row.get("advice", {}).get("model", row["model"])
+    actor = f"{user.username} (intelligent review: {model})"
     if row["category"] not in review_batch.CATEGORIES:
         exception_review_api.apply_one(row["category"], row, user.username)
         return
@@ -88,8 +89,7 @@ def run_action(db, row, user):
     if operation == "preserve":
         family_api.approve_group(row, actor, preserve=True)
     elif operation == "supplement":
-        original["usage_note"] = row["proposal"]["existing"]["usage_note"]
-        family_api.decide(rid, "approve", actor, original, automatic=True)
+        family_api.approve_group(row, actor, supplement=True)
     elif operation == "correct":
         family_api.decide(
             rid, "approve", actor, {**original, **row["patch"]}, automatic=True

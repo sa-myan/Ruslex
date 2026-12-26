@@ -111,6 +111,7 @@ services:
     volumes:
       - "${DATA_ROOT}/admin/intelligent:/data/admin/intelligent"
       - "${DATA_ROOT}/processing/status:/data/processing-status:ro"
+      - "${DATA_ROOT}/processing/intelligent-cache:/data/intelligent-cache:ro"
       - "${DATA_ROOT}/lexicon:/data/lexicon:ro"
 
   review-apply:
@@ -119,4 +120,5 @@ services:
     volumes:
       - "${DATA_ROOT}/admin/intelligent:/data/admin/intelligent"
       - "${DATA_ROOT}/processing/status:/data/processing-status:ro"
+      - "${DATA_ROOT}/processing/intelligent-cache:/data/intelligent-cache:ro"
       - "${DATA_ROOT}/lexicon:/data/lexicon"
