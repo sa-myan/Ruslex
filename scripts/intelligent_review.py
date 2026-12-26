@@ -1,6 +1,7 @@
 """Foreground-only launcher. Docker stays on the host and AI stays in the worker."""
 
 import argparse
+from collections import Counter, defaultdict
 from contextlib import contextmanager
 import fcntl
 import json
@@ -78,6 +79,15 @@ def parse(argv):
             return p
 
         model(add("run", "Prepare an inbox review. Offline by default", False))
+        p = add(
+            "batch", "Prepare one batch and offer a single terminal confirmation", False
+        )
+        workers(p)
+        p.add_argument(
+            "--ask",
+            metavar="PROVIDER/MODEL",
+            help="Authorize paid review of unresolved items",
+        )
         add("list", "List saved runs", False)
         add("status", "Show progress, counts, approval details and backups")
         p = add("show", "Inspect the reviewed plan, selections or book preview")
@@ -359,8 +369,173 @@ def display(result, opts, machine):
             )
 
 
+def batch_kind(row):
+    """Offer only normal ready approvals and narrowly defined family actions."""
+    if not row["selectable"] or row.get("combined") or row["action"] != "approve":
+        return None
+    advice = (row.get("advice") or {}).get("answer")
+    operation = row["operation"]
+    if advice and (advice["confidence"] != "high" or advice["action"] != operation):
+        return None
+    proposal = row.get("proposal") or {}
+    if not proposal.get("verified") or not row["eligible"]:
+        return None
+    if operation == "approve" and not row["issue"] and row["tier"] == "ready":
+        return (
+            "family memberships"
+            if proposal["kind"] == "family"
+            else proposal["kind"] + " links"
+        )
+    if row["category"] != "families" or not row.get("previous"):
+        return None
+    if any(v["action"] != "approve" for v in row["previous"]):
+        return None
+    if operation == "preserve" and proposal.get("existing"):
+        return "families · close duplicate, keep membership and note"
+    if (
+        operation == "approve"
+        and advice
+        and not row["issue"]
+        and proposal.get("parent")
+        and not proposal.get("existing")
+    ):
+        return "families · membership with direct parent"
+    return None
+
+
+def prepare_batch(config):
+    # A fresh run leaves every earlier plan, including manual edits, untouched.
+    uid = advance(dict(action="run", config=config))["state"]["id"]
+    show = dict(action="show", uid=uid)
+    result = command(show)
+    report = result["report"]
+    wanted = {r["key"] for r in report["rows"] if batch_kind(r)}
+    if wanted and wanted != set(report["selected"]):
+        command(
+            dict(
+                action="select",
+                uid=uid,
+                revision=result["state"]["revision"],
+                base="none",
+                include=sorted(wanted),
+            )
+        )
+        result = command(show)
+    selected = set(result["report"]["selected"])
+    if not selected <= wanted:
+        raise ValueError("Selection changed. Review the saved run.")
+    return result
+
+
+def batch_summary(result):
+    state, report = result["state"], result["report"]
+    selected = set(report["selected"])
+    groups = defaultdict(list)
+    for row in report["rows"]:
+        if row["key"] in selected:
+            kind = batch_kind(row)
+            if not kind:
+                raise ValueError("Unexpected decision in batch")
+            groups[kind].append(row)
+    count = state["count"]
+    if (
+        state["status"] != "review"
+        or count != len(selected)
+        or count != sum(map(len, groups.values()))
+        or state["confirmation"] != f"APPLY {count}"
+    ):
+        raise ValueError("Batch no longer matches the rehearsal")
+    return groups
+
+
+def batch_label(row):
+    p = row["proposal"]
+    label = row["label"]
+    if p.get("parent_label"):
+        label = p["parent_label"] + " → " + label
+    if p.get("family"):
+        label += " (" + p["family"] + ")"
+    return terminal_text(label)
+
+
+def terminal_text(value):
+    return "".join(c if c.isprintable() else " " for c in value)
+
+
+def confirm_batch(result, groups):
+    state = result["state"]
+    count = state["count"]
+    total = state["summary"]["total"]
+    print(
+        "Reused",
+        state["summary"]["reused"],
+        "prior decisions ·",
+        state["remaining"],
+        "unanswered model tasks",
+    )
+    print(f"Rehearsed {count} of {total} · leaving {total - count} pending")
+    for name, rows in sorted(groups.items()):
+        print(len(rows), name, "·", ", ".join(batch_label(r) for r in rows[:2]))
+    failures = Counter(
+        r["rehearsal_error"]
+        for r in result["report"]["rows"]
+        if r.get("rehearsal_error")
+    )
+    for issue, n in failures.items():
+        print("Held", n, "·", terminal_text(issue))
+    if not count or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    while True:
+        try:
+            reply = input(
+                f"Type APPLY {count} to save, details to inspect, or Enter to stop > "
+            )
+        except (EOFError, KeyboardInterrupt):
+            return False
+        if reply != "details":
+            return reply == state["confirmation"]
+        for name, rows in sorted(groups.items()):
+            print(name)
+            for r in rows:
+                print(
+                    r["key"],
+                    batch_label(r),
+                    "·",
+                    terminal_text(r.get("effect") or r["reason"]),
+                )
+
+
+def batch(config, machine):
+    with installation(True):
+        result = prepare_batch(config)
+    state = result["state"]
+    groups = batch_summary(result)
+    if machine:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return
+    if not confirm_batch(result, groups):
+        print("No changes saved. Review run", state["id"])
+        return
+    # Never hold the installation lock waiting for a person. The writer
+    # checks the displayed revision and live evidence again under lock.
+    with installation(True):
+        saved = command(
+            dict(
+                action="apply",
+                uid=state["id"],
+                revision=state["revision"],
+                confirm=state["confirmation"],
+            )
+        )["state"]
+        print(saved["applied"], "saved · backup", saved["backup"], flush=True)
+        fresh = advance(dict(action="run", config=dict(config, escalate=False)))
+        print("Still pending", fresh["state"]["summary"]["total"], "· offline check")
+
+
 def main(argv):
     options, source, machine = parse(argv)
+    if options["action"] == "batch":
+        return batch(options["config"], machine)
     with installation(options["action"] not in READ_ONLY):
         result = advance(options, source)
     display(result, options, machine)

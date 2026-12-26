@@ -11,6 +11,36 @@ disconnect. The command prints a run ID before lengthy work. Keep that ID to
 continue. Only one modifying workflow may run at a time. Status and history
 remain available in another terminal.
 
+## Review in one terminal session
+
+For relationships, families and paronyms, run this from an interactive terminal
+to authorize a paid review of unanswered tasks using two workers.
+
+```sh
+./process.sh intelligent-review batch --ask openai/gpt-6.3-astra
+```
+
+Omit `--ask openai/gpt-6.3-astra` for an offline run. Either way the command
+starts a separate plan, reuses matching votes and answers, and leaves older
+plans intact. It scans all pending and deferred items in these queues. Manual
+selections and exclusions from an older plan apply only to that plan.
+
+The summary groups rehearsed approvals by change and gives examples. In
+addition to ordinary ready approvals, the batch can close verified duplicate
+placements while preserving the existing note. It can include a new family
+membership with a direct parent when all valid earlier votes approve and the
+additional review gives high-confidence approval. The same model may have
+provided both opinions. Changed evidence, failed rehearsals, unresolved
+conflicts, rejections, group closures, corrections and reversals stay out.
+
+Type `details` to list every selected proposal and reason. Enter leaves the
+plan available under the printed run ID. Only typing the exact displayed
+`APPLY N` saves the reviewed selection. The writer checks the revision and
+live evidence again and backs up the dictionary. A fresh offline count follows
+automatically. Redirected input, redirected output and `--json` always stop
+before application. For individual adjustments use the saved run with the
+commands below.
+
 ## Start with existing votes
 
 ```sh
