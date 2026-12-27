@@ -128,7 +128,7 @@ def stale(connection, item, *, matched_member=None):
 
 @api_errors
 @require_http_methods(["GET"])
-def review_next(request):
+def review_next(request, review_id=None):
     denied = require(request, "edit")
     if denied is not None:
         return denied
@@ -137,7 +137,7 @@ def review_next(request):
         "deferred": ("deferred",),
         "done": ("approved", "rejected", "auto_applied"),
     }
-    queue = request.GET.get("queue", "pending")
+    queue = "done" if review_id is not None else request.GET.get("queue", "pending")
     if queue not in queues:
         raise ValueError("Unknown family queue")
     try:
@@ -152,9 +152,14 @@ def review_next(request):
     marks = ",".join("?" for _ in statuses)
     sql = f"""SELECT r.*,l.lemma,l.pos FROM family_review_items r JOIN lexemes l ON l.id=r.lexeme_id
         WHERE l.human_status!='hidden' AND r.status IN ({marks})"""
-    found = repair.rows(
-        connection, sql + " AND r.id>? ORDER BY r.id LIMIT 1", (*statuses, after)
-    ) or repair.rows(connection, sql + " ORDER BY r.id LIMIT 1", statuses)
+    if review_id is not None:
+        found = repair.rows(connection, sql + " AND r.id=?", (*statuses, review_id))
+        if not found:
+            raise LookupError("This decision is no longer available. Refresh the list.")
+    else:
+        found = repair.rows(
+            connection, sql + " AND r.id>? ORDER BY r.id LIMIT 1", (*statuses, after)
+        ) or repair.rows(connection, sql + " ORDER BY r.id LIMIT 1", statuses)
     item = found[0] if found else None
     if item:
         item["source_pages"] = repair.rows(
@@ -186,16 +191,21 @@ def review_decide(request, review_id):
     if denied is not None:
         return denied
     changes = data(request)
-    if set(changes) - {"action", "proposal"}:
+    if set(changes) - {"action", "proposal", "expected_status"}:
         raise ValueError("Unknown family decision fields")
     action = changes.get("action")
     if action not in ("approve", "reject", "defer", "undo"):
         raise ValueError("Invalid family decision")
-    return respond(decide(review_id, action, request.user.username, changes.get("proposal")))
+    return respond(
+        decide(
+            review_id, action, request.user.username, changes.get("proposal"),
+            expected_status=changes.get("expected_status"),
+        )
+    )
 
 
 @transaction.atomic(using=LEXICON)
-def decide(review_id, action, actor, proposal=None, *, automatic=False):
+def decide(review_id, action, actor, proposal=None, *, automatic=False, expected_status=None):
     connection = db()
     found = repair.rows(
         connection, "SELECT * FROM family_review_items WHERE id=?", (review_id,)
@@ -204,6 +214,8 @@ def decide(review_id, action, actor, proposal=None, *, automatic=False):
         raise LookupError("Family suggestion no longer exists")
     item = found[0]
     if action == "undo":
+        if expected_status is not None and item["status"] != expected_status:
+            raise ValueError("This decision changed. Refresh the list.")
         if item["status"] not in ("approved", "auto_applied", "rejected"):
             raise ValueError("No final decision to undo")
         families.undo_proposal(connection, item)

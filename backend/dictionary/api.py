@@ -560,7 +560,7 @@ def review_inbox(request):
 
 @api_errors
 @require_http_methods(["GET"])
-def relationship_review_next(request, paronyms=False):
+def relationship_review_next(request, paronyms=False, review_id=None):
     denied = require(request, "edit")
     if denied is not None:
         return denied
@@ -569,6 +569,8 @@ def relationship_review_next(request, paronyms=False):
     except (TypeError, ValueError) as exc:
         raise services.BadRequest("Invalid relationship review cursor") from exc
     review = paronym_review if paronyms else relationship_review
+    if review_id is not None:
+        return respond(review.next_review("done", review_id=review_id))
     return respond(review.next_review(request.GET.get("queue", "pending"), after))
 
 
@@ -579,7 +581,7 @@ def relationship_review_decide(request, review_id: int, paronyms=False):
     if denied is not None:
         return denied
     payload = data(request)
-    services.fields(payload, {"action", "notes"})
+    services.fields(payload, {"action", "notes", "expected_status"})
     if "action" not in payload:
         raise services.BadRequest("Action required")
     review = paronym_review if paronyms else relationship_review
@@ -589,6 +591,7 @@ def relationship_review_decide(request, review_id: int, paronyms=False):
             payload["action"],
             payload.get("notes", ""),
             actor=request.user.username,
+            expected_status=payload.get("expected_status"),
         )
     )
 

@@ -6,6 +6,7 @@ from django.http import FileResponse, HttpResponse
 from django.conf import settings
 from accounts import api as accounts
 from dictionary import api as dictionary
+from dictionary import decision_history
 from dictionary import backlog_api, exception_review_api, family_api, reference_review_api
 
 
@@ -25,6 +26,8 @@ urlpatterns = [
     path("api/reference-review/gaps", reference_review_api.gaps),
     path("api/reference-review/gaps/<int:word_id>", reference_review_api.gap),
     path("api/reference-review/<int:review_id>/decision", reference_review_api.decide),
+    path("api/family-review/history", decision_history.index, {"category": "family"}),
+    path("api/family-review/history/<int:review_id>", family_api.review_next),
     path("api/family-review/next", family_api.review_next),
     path("api/family-review/<int:review_id>/decision", family_api.review_decide),
     path("api/source-media/<int:media_id>", dictionary.source_media),
@@ -96,7 +99,11 @@ urlpatterns = [
     path("api/review/ai/<slug:name>", exception_review_api.audit),
     path("api/ocr-review/next", dictionary.ocr_review_next),
     path("api/ocr-review/<int:review_id>/decision", dictionary.ocr_review_decide),
+    path("api/relationship-review/history", decision_history.index, {"category": "relationship"}),
+    path("api/relationship-review/history/<int:review_id>", dictionary.relationship_review_next),
     path("api/relationship-review/next", dictionary.relationship_review_next),
+    path("api/paronym-review/history", decision_history.index, {"category": "paronym"}),
+    path("api/paronym-review/history/<int:review_id>", dictionary.relationship_review_next, {"paronyms": True}),
     path(
         "api/paronym-review/next",
         dictionary.relationship_review_next,

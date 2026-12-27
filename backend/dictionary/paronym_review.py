@@ -30,7 +30,7 @@ def counts() -> dict:
     }
 
 
-def next_review(queue: str = "pending", after: int = 0) -> dict:
+def next_review(queue: str = "pending", after: int = 0, *, review_id=None) -> dict:
     queues = {
         "pending": ("pending",),
         "deferred": ("deferred",),
@@ -52,9 +52,17 @@ def next_review(queue: str = "pending", after: int = 0) -> dict:
         "LEFT JOIN senses ss ON ss.id=r.source_sense_id LEFT JOIN senses ts ON ts.id=r.target_sense_id "
         f"WHERE r.review_status IN ({placeholders})"
     )
-    rows = legacy_rows(sql + " AND r.id>%s ORDER BY r.id LIMIT 1", [*statuses, after])
-    if not rows:
-        rows = legacy_rows(sql + " ORDER BY r.id LIMIT 1", list(statuses))
+    if review_id is not None:
+        rows = legacy_rows(
+            sql + " AND r.id=%s AND s.human_status!='hidden' AND t.human_status!='hidden'",
+            [*statuses, review_id],
+        )
+        if not rows:
+            raise LookupError("This decision is no longer available. Refresh the list.")
+    else:
+        rows = legacy_rows(sql + " AND r.id>%s ORDER BY r.id LIMIT 1", [*statuses, after])
+        if not rows:
+            rows = legacy_rows(sql + " ORDER BY r.id LIMIT 1", list(statuses))
     item = rows[0] if rows else None
     if item:
         item["relation_type"] = "paronym"
@@ -164,6 +172,7 @@ def decide(
     actor="manual",
     explanation=None,
     refined_scope=None,
+    expected_status=None,
 ) -> dict:
     if not installed():
         raise BadRequest("Paronym review is not initialized")
@@ -181,6 +190,8 @@ def decide(
         raise BadRequest("Paronym proposal no longer exists")
     item = rows[0]
     if action == "undo":
+        if expected_status is not None and item["review_status"] != expected_status:
+            raise BadRequest("This decision changed. Refresh the list.")
         _undo(item)
         return {"id": item_id, "status": "pending"}
     if item["review_status"] not in {"pending", "deferred"}:

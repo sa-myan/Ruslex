@@ -45,7 +45,7 @@ def counts() -> dict[str, int]:
     }
 
 
-def next_review(queue: str = "pending", after: int = 0) -> dict:
+def next_review(queue: str = "pending", after: int = 0, *, review_id=None) -> dict:
     where = {
         "pending": ("pending",),
         "deferred": ("deferred",),
@@ -68,9 +68,14 @@ def next_review(queue: str = "pending", after: int = 0) -> dict:
         + REVIEWABLE
         + f" AND r.review_status IN ({placeholders})"
     )
-    rows = legacy_rows(sql + " AND r.id>%s ORDER BY r.id LIMIT 1", [*valid, after])
-    if not rows:
-        rows = legacy_rows(sql + " ORDER BY r.id LIMIT 1", list(valid))
+    if review_id is not None:
+        rows = legacy_rows(sql + " AND r.id=%s", [*valid, review_id])
+        if not rows:
+            raise LookupError("This decision is no longer available. Refresh the list.")
+    else:
+        rows = legacy_rows(sql + " AND r.id>%s ORDER BY r.id LIMIT 1", [*valid, after])
+        if not rows:
+            rows = legacy_rows(sql + " ORDER BY r.id LIMIT 1", list(valid))
     item = rows[0] if rows else None
     if item:
         conn = connections[LEXICON]
@@ -104,7 +109,9 @@ def next_review(queue: str = "pending", after: int = 0) -> dict:
 
 
 @transaction.atomic(using=LEXICON)
-def decide(item_id: int, action: object, notes: object = "", *, actor="manual") -> dict:
+def decide(
+    item_id: int, action: object, notes: object = "", *, actor="manual", expected_status=None
+) -> dict:
     if not installed():
         raise BadRequest("Relationship review is not initialized")
     if type(item_id) is not int or item_id < 1:
@@ -117,6 +124,11 @@ def decide(item_id: int, action: object, notes: object = "", *, actor="manual") 
     connection.ensure_connection()
     db = connection.connection
     if action == "undo":
+        if expected_status is not None and not db.execute(
+            "SELECT 1 FROM relationship_review_items WHERE id=? AND review_status=?",
+            (item_id, str(expected_status)),
+        ).fetchone():
+            raise BadRequest("This decision changed. Refresh the list.")
         events = repair.rows(
             db,
             "SELECT * FROM _rx_review_undo WHERE kind='relationship' AND item_id=?",

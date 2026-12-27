@@ -33,6 +33,20 @@ own recovery history. Editors can also see others' changes. Editing off
 still allows skipping, deferring and deciding on authorized proposals.
 OCR admission requires editing because it can create an entry.
 
+## Find and undo a decision
+
+In **Relationships** or **Paronyms**, choose **Previously decided** from
+the queue menu. For **Word families**, choose **Saved decisions and automatic
+assignments**. The list starts with the newest decisions. Search for either
+word, paste a pair, or filter by decision status. Search covers the entire
+list, including rows beyond **Show more**, and ignores Russian stress marks.
+
+Tap a row to open only that proposal. Check its meanings and evidence,
+especially when several rows use the same pair. Tap the row again to close it.
+**Undo decision** reopens the proposal for review. Use **Defer** to keep it
+for later. If someone changed the decision, refresh and check the new
+details before undoing it.
+
 ## Skip and Defer
 
 **Skip** (S) advances to the next available item. Its status and the queue

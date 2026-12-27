@@ -464,6 +464,35 @@ def run(check, json_request, anonymous, reviewer, editor, connections):
         "A stale deferred proposal remains rejectable and the queue advances",
     )
 
+    history = "/api/relationship-review/history"
+    detail = f"{history}/{deferred_ids[0]}"
+    check(
+        all(client.get(url).status_code == 403 for url in (history, detail)
+            for client in (anonymous, reviewer)),
+        "Decision lists and details are restricted to editors",
+    )
+    rows = editor.get(history).json()
+    saved = next(row for row in rows if row["id"] == deferred_ids[0])
+    check(
+        saved["status"] == "rejected" and saved["kind"] == "related"
+        and set(saved) == {"id", "source", "target", "status", "kind", "decided_at"}
+        and not any(row["id"] in deferred_ids[1:] for row in rows)
+        and editor.get(detail).json()["item"]["id"] == deferred_ids[0],
+        "History lists compact decisions and opens the exact pair on demand",
+    )
+    path = f"/api/relationship-review/{deferred_ids[0]}/decision"
+    check(
+        json_request(editor, "patch", path, {"action": "undo", "expected_status": "approved"}).status_code == 400
+        and editor.get(detail).json()["item"]["review_status"] == "rejected",
+        "A stale history tab cannot undo a different decision",
+    )
+    check(
+        json_request(editor, "patch", path, {"action": "undo", "expected_status": "rejected"}).json()["status"] == "deferred"
+        and editor.get(detail).status_code == 404
+        and all(r["id"] != deferred_ids[0] for r in editor.get(history).json()),
+        "Undo removes that decision and a stale link never opens a different proposal",
+    )
+
 
 def check_review_highlights(check, anonymous, reviewer, sql, word_id):
     """Review highlights stay bound to source records, without requiring a lexeme."""

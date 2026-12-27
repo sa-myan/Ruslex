@@ -195,6 +195,14 @@ def run(check, json_request, anonymous, reviewer, editor, connections):
             == 200,
             "Editor approves family membership and a direct derivation",
         )
+        history = "/api/family-review/history"
+        check(
+            reviewer.get(history).status_code == 403
+            and any(row["id"] == rid and row["status"] == "approved"
+                    and "proposal" not in row for row in editor.get(history).json())
+            and editor.get(f"{history}/{rid}").json()["item"]["id"] == rid,
+            "Saved family assignments have compact history and exact details",
+        )
         member_b = next(
             m for m in anonymous.get(base).json()["members"] if m["lexeme_id"] == b
         )

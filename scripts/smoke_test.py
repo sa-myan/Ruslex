@@ -266,6 +266,14 @@ def check_paronym_review(anonymous, reviewer, editor, connections) -> None:
             len(evidence(legacy_rows, a, b)["synonyms"]) == 1,
             "Unrelated whole-entry synonym remains for a separate scope decision",
         )
+        history = "/api/paronym-review/history"
+        check(
+            reviewer.get(history).status_code == 403
+            and any(row["id"] == item_id and row["status"] == "approved"
+                    and "source_snapshot" not in row for row in editor.get(history).json())
+            and editor.get(f"{history}/{item_id}").json()["item"]["notes"] == "Checked meanings",
+            "Paronym history keeps saved notes behind the editor-only detail",
+        )
         links = legacy_rows(
             "SELECT * FROM lexeme_relations WHERE relation_type='paronym' AND source_lexeme_id=%s AND target_lexeme_id=%s",
             [a, b],
