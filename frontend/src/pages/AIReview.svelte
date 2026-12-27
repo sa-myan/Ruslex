@@ -1,10 +1,13 @@
 <script lang="ts">
+  import type { ComponentProps } from 'svelte';
   import BacklogReview from './BacklogReview.svelte';
   import ReviewCorrections from './ReviewCorrections.svelte';
   import CombinedReview from './CombinedReview.svelte';
   import { editMode } from '../lib/session';
   import { errorMessage } from '../lib/errors';
   import { mutate, request } from '../lib/http';
+
+  let { queues, open, refresh }: ComponentProps<typeof BacklogReview> = $props();
 
   type Vote = {
     id: number;
@@ -90,129 +93,131 @@
 </script>
 
 <section class="surface p-4 sm:p-5">
-  <h3 class="text-xl font-semibold mb-3">AI second pass</h3>
+  <h2 class="text-xl font-semibold mb-3">AI second pass</h2>
   {#if corrections}
     <ReviewCorrections close={() => (corrections = false)} />
   {:else if combined !== null}
     <CombinedReview initial={combined} close={() => (combined = null)} />
   {:else}
-    <BacklogReview />
-    <h4 class="font-semibold mb-3">Other audit tools</h4>
-    <div class="mb-5 flex flex-wrap gap-3 items-center">
-      <button class="btn btn-outline btn-sm" disabled={busy} onclick={() => (combined = '')}
-        >Combine audits</button
+    <BacklogReview {queues} {open} {refresh} />
+    <details class="mt-5 border-t border-base-300 pt-3">
+      <summary class="text-sm font-semibold cursor-pointer py-2">Advanced review tools</summary>
+      <div class="mb-5 flex flex-wrap gap-3 items-center">
+        <button class="btn btn-outline btn-sm" disabled={busy} onclick={() => (combined = '')}
+          >Combine audits</button
+        >
+        <button class="btn btn-sm btn-outline" disabled={busy} onclick={() => (corrections = true)}
+          >Source corrections</button
+        >
+        <p class="text-sm">Review relationships, paronyms and families together.</p>
+      </div>
+      <form
+        class="flex flex-wrap gap-2 mb-3"
+        onsubmit={(event) => {
+          event.preventDefault();
+          void load();
+        }}
       >
-      <button class="btn btn-sm btn-outline" disabled={busy} onclick={() => (corrections = true)}
-        >Source corrections</button
-      >
-      <p class="text-sm">Review relationships, paronyms and families together.</p>
-    </div>
-    <form
-      class="flex flex-wrap gap-2 mb-3"
-      onsubmit={(event) => {
-        event.preventDefault();
-        void load();
-      }}
-    >
-      <input
-        class="input"
-        aria-label="Audit name"
-        placeholder="Audit name"
-        bind:value={name}
-        required
-        maxlength="64"
-      />
-      <button class="btn btn-outline" disabled={busy}>Load audit</button>
-    </form>
-    {#if !report}
-      <p class="text-sm opacity-70">
-        Enter the name used with <code>process.sh review-ai run</code>.
-      </p>
-    {/if}
-    {#if error}<div class="alert alert-error mt-3" role="alert">{error}</div>{/if}
-    {#if report}
-      <p class="text-sm mb-3">
-        {report.model} · {report.rows.length} reviewed · {eligible.length} eligible to apply · {report.rows.filter(
-          (item) => item.action === 'abstain',
-        ).length} abstained
-      </p>
-      {#if eligible.length && needsEdit}
-        <p class="text-sm mb-2">
-          Turn on Edit mode to apply OCR admissions that can create entries.
+        <input
+          class="input"
+          aria-label="Audit name"
+          placeholder="Audit name"
+          bind:value={name}
+          required
+          maxlength="64"
+        />
+        <button class="btn btn-outline" disabled={busy}>Load audit</button>
+      </form>
+      {#if !report}
+        <p class="text-sm opacity-70">Open a saved audit by name.</p>
+      {/if}
+      {#if error}<div class="alert alert-error mt-3" role="alert">{error}</div>{/if}
+      {#if report}
+        <p class="text-sm mb-3">
+          {report.model} · {report.rows.length} reviewed · {eligible.length} eligible to apply · {report.rows.filter(
+            (item) => item.action === 'abstain',
+          ).length} abstained
         </p>
-      {/if}
-      {#if eligible.length}
-        <div class="flex flex-wrap gap-2 mb-3">
-          <button
-            type="button"
-            class="btn btn-outline btn-sm"
-            disabled={busy}
-            onclick={() =>
-              (selected =
-                selected.length === eligible.length ? [] : eligible.map((item) => item.id))}
-            >{selected.length === eligible.length ? 'Clear selection' : 'Select eligible'}</button
-          >
-          <button
-            type="button"
-            class="btn btn-primary btn-sm"
-            disabled={busy || needsEdit || !selected.length}
-            onclick={() => void apply()}>Apply selected ({selected.length})</button
-          >
-        </div>
-      {/if}
-      {#if result}
-        <p class="text-sm mb-3" role="status">
-          {result.applied.length} applied · {result.skipped.length} skipped
-        </p>
-      {/if}
-      {#each report.rows as vote (vote.id)}
-        {@const skipped = result?.skipped.find((item) => item.id === vote.id)}
-        <article class="border-t border-base-300 py-3">
-          <div class="flex gap-2 items-center">
-            {#if eligible.some((item) => item.id === vote.id)}
-              <input
-                type="checkbox"
-                class="checkbox checkbox-sm"
-                bind:group={selected}
-                value={vote.id}
-                disabled={busy}
-                aria-label={`Select ${vote.label} (review ${vote.id})`}
-              />
-            {/if}
-            <span class="font-semibold russian">{vote.label}</span>
-            <span class="text-xs opacity-70">#{vote.id}</span>
-          </div>
-          <p class="text-sm mt-1">
-            {#if result?.applied.includes(vote.id)}Applied
-            {:else if skipped}Skipped. {skipped.reason}
-            {:else if vote.action === 'abstain'}Human review
-            {:else}
-              {vote.action} · {vote.confidence} confidence{vote.eligible ? '' : ' · human decision'}
-            {/if}
+        {#if eligible.length && needsEdit}
+          <p class="text-sm mb-2">
+            Turn on Edit mode to apply OCR admissions that can create entries.
           </p>
-          {#if vote.option}
-            <p class="text-sm russian">
-              {vote.option.reading ?? vote.option.lemma ?? vote.option.meaning}{vote.option.pos
-                ? ` · ${vote.option.pos}`
-                : ''}
-            </p>
-          {/if}
-          <p class="text-sm opacity-70">{vote.reason}</p>
-          {#if vote.words?.length}
-            <div class="flex gap-3 flex-wrap text-xs mt-1">
-              {#each vote.words as word (word.id)}
-                <a
-                  class="link link-primary russian"
-                  href={`/word/${word.id}`}
-                  target="_blank"
-                  rel="noopener">{word.lemma}</a
-                >
-              {/each}
+        {/if}
+        {#if eligible.length}
+          <div class="flex flex-wrap gap-2 mb-3">
+            <button
+              type="button"
+              class="btn btn-outline btn-sm"
+              disabled={busy}
+              onclick={() =>
+                (selected =
+                  selected.length === eligible.length ? [] : eligible.map((item) => item.id))}
+              >{selected.length === eligible.length ? 'Clear selection' : 'Select eligible'}</button
+            >
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              disabled={busy || needsEdit || !selected.length}
+              onclick={() => void apply()}>Apply selected ({selected.length})</button
+            >
+          </div>
+        {/if}
+        {#if result}
+          <p class="text-sm mb-3" role="status">
+            {result.applied.length} applied · {result.skipped.length} skipped
+          </p>
+        {/if}
+        {#each report.rows as vote (vote.id)}
+          {@const skipped = result?.skipped.find((item) => item.id === vote.id)}
+          <article class="border-t border-base-300 py-3">
+            <div class="flex gap-2 items-center">
+              {#if eligible.some((item) => item.id === vote.id)}
+                <input
+                  type="checkbox"
+                  class="checkbox checkbox-sm"
+                  bind:group={selected}
+                  value={vote.id}
+                  disabled={busy}
+                  aria-label={`Select ${vote.label} (review ${vote.id})`}
+                />
+              {/if}
+              <span class="font-semibold russian">{vote.label}</span>
+              <span class="text-xs opacity-70">#{vote.id}</span>
             </div>
-          {/if}
-          {#if vote.model !== report.model}<p class="text-xs opacity-65">{vote.model}</p>{/if}
-        </article>
-      {/each}
-    {/if}
+            <p class="text-sm mt-1">
+              {#if result?.applied.includes(vote.id)}Applied
+              {:else if skipped}Skipped. {skipped.reason}
+              {:else if vote.action === 'abstain'}Human review
+              {:else}
+                {vote.action} · {vote.confidence} confidence{vote.eligible
+                  ? ''
+                  : ' · human decision'}
+              {/if}
+            </p>
+            {#if vote.option}
+              <p class="text-sm russian">
+                {vote.option.reading ?? vote.option.lemma ?? vote.option.meaning}{vote.option.pos
+                  ? ` · ${vote.option.pos}`
+                  : ''}
+              </p>
+            {/if}
+            <p class="text-sm opacity-70">{vote.reason}</p>
+            {#if vote.words?.length}
+              <div class="flex gap-3 flex-wrap text-xs mt-1">
+                {#each vote.words as word (word.id)}
+                  <a
+                    class="link link-primary russian"
+                    href={`/word/${word.id}`}
+                    target="_blank"
+                    rel="noopener">{word.lemma}</a
+                  >
+                {/each}
+              </div>
+            {/if}
+            {#if vote.model !== report.model}<p class="text-xs opacity-65">{vote.model}</p>{/if}
+          </article>
+        {/each}
+      {/if}
+    </details>
   {/if}
 </section>

@@ -233,10 +233,47 @@ it('restores editing only for the same editor and clears it on permission loss',
   expect(get(editMode)).toBe(false);
 });
 
+it('returns from a saved batch to the current manual family queue without starting processing', async () => {
+  await open('/review-inbox', editor);
+  const original = vi.mocked(request).getMockImplementation()!;
+  vi.mocked(request).mockImplementation(async (url) => {
+    if (url === '/api/review/backlog')
+      return {
+        batch: {
+          id: 'fixture',
+          status: 'complete',
+          count: 239,
+          applied: 239,
+          total: 767,
+          backup: 'test.db',
+          model: 'fixture',
+          updated: 1700000000,
+        },
+      };
+    if (url === '/api/review/inbox')
+      return {
+        pending: 18,
+        deferred: 2,
+        categories: [
+          { id: 'families', label: 'Word families', pending: 18, deferred: 2, available: true },
+        ],
+      };
+    return original(url);
+  });
+  button('AI second pass')!.click();
+  await vi.waitFor(() => expect(text()).toContain('239 decisions saved'));
+  expect(text()).toContain('20 pending or deferred');
+  expect(text()).not.toContain('528');
+  button('Word families')!.click();
+  await vi.waitFor(() => expect(text()).toContain('Word family review'));
+  expect(mutate).not.toHaveBeenCalled();
+});
+
 it('allows reading an OCR second pass but requires editing to apply admissions', async () => {
   await open('/review-inbox', editor);
   button('AI second pass')!.click();
   flushSync();
+  document.querySelector<HTMLElement>('main details summary')!.click();
   const field = document.querySelector<HTMLInputElement>('main input[aria-label="Audit name"]')!;
   field.value = 'fixture';
   field.dispatchEvent(new Event('input', { bubbles: true }));

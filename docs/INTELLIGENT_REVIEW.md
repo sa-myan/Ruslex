@@ -13,22 +13,35 @@ remain available in another terminal.
 
 ## Finish a saved batch on the site
 
-Editors can open **Review inbox → AI second pass** to see the latest eligible
-batch. A CLI backlog batch is shared with editors on the same installation.
-A preview prepared on the site is private to the editor who created it.
-The site never launches a processing worker or makes a paid call.
+Prepare the batch in the server terminal. To leave the results for an editor
+without a terminal prompt, run this from the deployed checkout.
 
-Select a category or **Inspect decisions** to search the selection. Filters
-only affect the display. **Apply** opens a confirmation for the entire batch.
-**Confirm and save** checks the signed selection, revalidates live evidence
-under the same locks as the CLI and creates a verified backup before writing.
-The signed-in editor is recorded on the decisions. A saved batch cannot be
-applied a second time.
+```sh
+./process.sh intelligent-review batch --inbox
+```
 
-If the evidence changed, choose **Prepare from saved results** to rehearse
-a fresh batch using existing Astra reports and saved answers. A worker
-checkpoint from an unfinished run becomes available to the site after the
-CLI has incorporated it in a plan. Use the CLI for new model calls.
+This uses saved answers only. For a deliberate model recheck, add
+`--ask PROVIDER/MODEL`. Leave out `--inbox` to keep the terminal confirmation.
+Both paths use the same selection and count, including every item in a group.
+Build the processing image and deploy the website from the same commit when
+upgrading so that both use the same review rules.
+
+Open **Review inbox → AI second pass** as an editor. **Inspect decisions**
+lets you search the batch. Filters only change the view. **Batch details**
+shows the run ID, model, date and breakdown. **Apply** opens a confirmation
+for the whole batch. Saving rechecks the selection and live evidence under
+the CLI locks, creates a verified backup and records the signed-in editor.
+The website cannot prepare a replacement batch or run a model.
+
+The page follows the latest accessible backlog run, including a run still
+in progress or stopped by an error. A newer batch invalidates a confirmation
+from an old tab. Reload to check the current result. If evidence changed,
+prepare a fresh batch from the terminal. If a save was interrupted, check
+the run and dictionary before retrying. A completed batch shows its receipt
+and the current manual queues, including deferred items. The backup name is
+under **Batch details**. Older private site previews stay private to their
+creator. Individual audits and source corrections are under **Advanced
+review tools**.
 
 ## Clear a manual backlog from saved results
 

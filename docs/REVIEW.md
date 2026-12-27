@@ -12,10 +12,12 @@ permissions. Turning Edit mode on or off keeps the current review open.
 | Admit OCR forms, including through AI second pass | No | No | Yes |
 | Type a pronunciation or change a family proposal before approval | No | No | Yes |
 
-To finish an AI backlog review started from the command line, open
-**Review inbox → AI second pass**. Inspect the latest batch and confirm the
-displayed count to save it. See [saved batches](INTELLIGENT_REVIEW.md#finish-a-saved-batch-on-the-site)
-for details on permissions, backups and preparing a new preview.
+Processing runs in the server terminal. Open **Review inbox → AI second pass**
+to inspect and confirm the latest prepared batch. After saving, choose a
+remaining queue to continue manual review. Its count reflects the current
+inbox. **Batch details** contains the receipt and backup name. Expand
+**Advanced review tools** for named audits, combined audits and source
+corrections. See [saved batches](INTELLIGENT_REVIEW.md#finish-a-saved-batch-on-the-site).
 
 **Edit mode** is an editor-only interface switch. It starts off for a new
 session and ignores the former combined switch. It survives a refresh in

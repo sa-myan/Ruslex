@@ -1055,36 +1055,44 @@ def run(check, json_request, anonymous, reviewer, editor):
             "Undo removes only the new parent link",
         )
 
-        # Fresh web previews read saved reviews and never dispatch a worker.
+        # The browser cannot prepare, choose a model or silently replace a plan.
         import fcntl
-        from dictionary import backlog_api
 
+        before = set(jobs.root().iterdir())
+        check(
+            editor.get(endpoint).json()["batch"]["status"] == "running"
+            and submit(editor, action="preview").status_code == 400
+            and set(jobs.root().iterdir()) == before,
+            "A running CLI batch hides older plans and no browser request creates a run",
+        )
+        uid, screen = start_auto(backlog=True)
+        old = editor.get(endpoint).json()["batch"]
+        uid, screen = start_auto(backlog=True)
+        new = editor.get(endpoint).json()["batch"]
+        approval = dict(action="apply", ticket=new["ticket"], count=new["count"])
+        check(
+            new["id"] == uid
+            and new["count"] == old["count"] == 1
+            and submit(editor, **dict(approval, ticket=old["ticket"])).status_code == 400
+            and cli("status", old["id"])["state"]["status"] == "review",
+            "A stale tab cannot apply an older batch even if the new count is identical",
+        )
         with (jobs.root() / "runner.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             check(
-                submit(editor, action="preview").status_code == 400,
-                "Web and CLI previews share the installation lock",
+                submit(editor, **approval).status_code == 400
+                and cli("status", uid)["state"]["status"] == "review",
+                "Browser save respects the CLI installation lock",
             )
-        with patch.object(backlog_api, "DEFAULT_MODEL", "fixture/astra"):
-            new = submit(editor, action="preview").json()["batch"]
-            check(
-                new["status"] == "review"
-                and new["count"] == 1
-                and editor.get(endpoint).json()["batch"]["id"] == new["id"],
-                "Offline browser preparation reuses the saved checkpoint",
-            )
-            db.execute(
-                "UPDATE family_review_items SET reason='new evidence' WHERE id=?",
-                (supplemented,),
-            )
-            check(
-                submit(
-                    editor, action="apply", ticket=new["ticket"], count=new["count"]
-                ).status_code
-                == 400
-                and db.execute(
-                    "SELECT status FROM family_review_items WHERE id=?", (supplemented,)
-                ).fetchone()[0]
-                == "pending",
-                "Evidence changed since browser preview prevents application",
-            )
+        db.execute(
+            "UPDATE family_review_items SET reason='new evidence' WHERE id=?",
+            (supplemented,),
+        )
+        check(
+            submit(editor, **approval).status_code == 400
+            and db.execute(
+                "SELECT status FROM family_review_items WHERE id=?", (supplemented,)
+            ).fetchone()[0] == "pending"
+            and editor.get(endpoint).json()["batch"] == dict(id=uid, status="failed"),
+            "Changed evidence prevents application and never revives an older batch",
+        )

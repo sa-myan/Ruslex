@@ -46,8 +46,8 @@ function click(label: string) {
   button!.click();
   flushSync();
 }
-function start() {
-  view = mount(BacklogReview, { target: document.body });
+function start(props = {}) {
+  view = mount(BacklogReview, { target: document.body, props });
   flushSync();
 }
 afterEach(async () => {
@@ -60,7 +60,8 @@ it('opens the CLI batch, filters the preview and saves the exact count only on c
   vi.mocked(mutate).mockResolvedValueOnce({
     batch: { ...batch, status: 'complete', backup: 'before.db', applied: 3 },
   });
-  start();
+  const refresh = vi.fn();
+  start({ refresh });
   await vi.waitFor(() => expect(document.body.textContent).toContain('3 of 8'));
   expect(request).toHaveBeenCalledWith(endpoint);
   click('Inspect decisions');
@@ -84,22 +85,51 @@ it('opens the CLI batch, filters the preview and saves the exact count only on c
   await vi.waitFor(() => expect(document.body.textContent).toContain('before.db'));
   expect(document.body.textContent).not.toContain('Apply 3 decisions');
   expect(mutate).toHaveBeenCalledTimes(1);
+  expect(refresh).toHaveBeenCalledTimes(1);
 });
 
-it('prepares from saved data only and blocks retries on a stale preview', async () => {
-  vi.mocked(request).mockResolvedValueOnce({ batch: null });
-  vi.mocked(mutate)
-    .mockResolvedValueOnce({ batch })
-    .mockRejectedValueOnce(new Error('Evidence changed'));
+it('shows current manual counts separately from the saved receipt and opens a queue', async () => {
+  const open = vi.fn();
+  vi.mocked(request).mockResolvedValueOnce({
+    batch: { ...batch, status: 'complete', backup: 'before.db', applied: 3 },
+  });
+  start({
+    open,
+    queues: [
+      { id: 'families', label: 'Word families', pending: 1, deferred: 1 },
+      { id: 'paronyms', label: 'Paronyms', pending: 1, deferred: 0 },
+      { id: 'lexemes', label: 'Vocabulary', pending: 60, deferred: 0 },
+    ],
+  });
+  await vi.waitFor(() => expect(document.body.textContent).toContain('3 decisions saved'));
+  expect(document.body.textContent).toContain('3 pending or deferred');
+  expect(document.body.textContent).not.toContain('Vocabulary');
+  expect(document.querySelector('details')?.open).toBe(false);
+  document.querySelector('button')!.click();
+  expect(open).toHaveBeenCalledWith('families');
+  expect(mutate).not.toHaveBeenCalled();
+});
+
+it('only reads existing batches and blocks retries after a stale save', async () => {
+  vi.mocked(request).mockResolvedValueOnce({ batch: null }).mockResolvedValueOnce({ batch });
+  vi.mocked(mutate).mockRejectedValueOnce(new Error('Evidence changed'));
   start();
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Check saved AI results'));
-  click('Prepare from saved results');
-  expect(mutate).toHaveBeenCalledWith(endpoint, 'POST', { action: 'preview' });
+  await vi.waitFor(() => expect(document.body.textContent).toContain('No batch prepared'));
+  expect(document.querySelectorAll('button')).toHaveLength(1);
+  click('Reload');
   await vi.waitFor(() => expect(document.body.textContent).toContain('3 of 8'));
+  expect(mutate).not.toHaveBeenCalled();
   click('Apply 3 decisions');
   click('Confirm and save 3');
   await vi.waitFor(() => expect(document.body.textContent).toContain('Evidence changed'));
-  click('Apply 3 decisions');
-  expect(document.body.textContent).not.toContain('Confirm and save');
-  expect(mutate).toHaveBeenCalledTimes(2);
+  expect(document.body.textContent).not.toContain('Apply 3 decisions');
+  expect(mutate).toHaveBeenCalledTimes(1);
+});
+
+it.each(['running', 'failed'])('cannot apply a %s batch', async (status) => {
+  vi.mocked(request).mockResolvedValueOnce({ batch: { id: batch.id, status } });
+  start();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('terminal'));
+  expect(document.querySelectorAll('button')).toHaveLength(1);
+  expect(mutate).not.toHaveBeenCalled();
 });

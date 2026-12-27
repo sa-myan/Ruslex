@@ -368,7 +368,7 @@ category across books. `--limit` accepts up to 200 items. Use the reported
 resume an interrupted pass, use the original audit name and options. It
 keeps its own checkpoints and never changes a book's model settings or
 replays its extraction. Keep saved audit names private and load completed
-results in **Review inbox → AI second pass** as an Editor.
+results in **Review inbox → AI second pass → Advanced review tools** as an Editor.
 
 Eligible high-confidence recommendations can be selected and applied
 together. The application uses the normal review checks and refuses
@@ -379,7 +379,7 @@ proposals involving existing synonym links remain individual decisions.
 
 #### Combine saved relationship, paronym and family audits
 
-1. As an Editor, open **Review inbox → AI second pass → Combine audits**.
+1. As an Editor, open **Review inbox → AI second pass → Advanced review tools → Combine audits**.
    Pick individual reports or use the group button for names ending in
    `_relationships_NN`, `_paronyms_NN` and `_families_NN` with a common
    prefix. Check the report names and counts before continuing. A single
@@ -432,7 +432,7 @@ proposals involving existing synonym links remain individual decisions.
   are selected. Rejections, groups, redundant placements, changed and blocked
   decisions are skipped. Inspect the skipped list and run **Review selection**.
   A file cannot authorize a save.
-- **AI second pass → Source corrections** reads the linked textbook pages for
+- **AI second pass → Advanced review tools → Source corrections** reads the linked textbook pages for
   flagged spelling candidates. **Download source checks** exports excerpts
   and page IDs without authorization tickets. Check the original page and
   intended meaning before confirming a spelling. An existing destination

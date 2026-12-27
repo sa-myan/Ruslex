@@ -3,6 +3,23 @@
   import { request, mutate } from '../lib/http';
   import { errorMessage } from '../lib/errors';
 
+  type Queue = { id: string; label: string; pending: number; deferred: number };
+  let {
+    queues = [],
+    open,
+    refresh,
+  }: {
+    queues?: Queue[];
+    open?: (id: string) => void;
+    refresh?: () => Promise<void>;
+  } = $props();
+  const manual = $derived(
+    queues.filter(
+      (q) => ['relationships', 'paronyms', 'families'].includes(q.id) && q.pending + q.deferred > 0,
+    ),
+  );
+  const remaining = $derived(manual.reduce((n, q) => n + q.pending + q.deferred, 0));
+
   type Change = {
     key: string;
     category: string;
@@ -19,16 +36,18 @@
     reason: string;
     effect: string;
   };
-  type Batch = {
-    id: string;
-    model: string;
-    updated: number;
-    total: number;
-    count: number;
-  } & (
-    | { status: 'review'; changes: Change[]; ticket: string }
-    | { status: 'complete'; applied: number; backup: string }
-  );
+  type Batch =
+    | { id: string; status: 'running' | 'failed' }
+    | ({
+        id: string;
+        model: string;
+        updated: number;
+        total: number;
+        count: number;
+      } & (
+        | { status: 'review'; changes: Change[]; ticket: string }
+        | { status: 'complete'; applied: number; backup: string }
+      ));
   type Result = { batch: Batch | null };
 
   const endpoint = '/api/review/backlog';
@@ -68,7 +87,7 @@
     void run('load');
   });
 
-  async function run(action: 'load' | 'preview' | 'apply') {
+  async function run(action: 'load' | 'reload' | 'apply') {
     if (busy) return;
     const current = batch;
     if (action === 'apply' && (!confirming || current?.status !== 'review' || !current.count))
@@ -77,24 +96,24 @@
     error = '';
     busy = {
       load: 'Loading saved review',
-      preview: 'Checking saved results against the dictionary',
+      reload: 'Loading saved review',
       apply: 'Backing up and saving decisions',
     }[action];
     try {
       const result =
-        action === 'load'
-          ? await request<Result>(endpoint)
-          : await mutate<Result>(
-              endpoint,
-              'POST',
-              action === 'apply' && current?.status === 'review'
-                ? { action, ticket: current.ticket, count: current.count }
-                : { action },
-            );
+        action === 'apply' && current?.status === 'review'
+          ? await mutate<Result>(endpoint, 'POST', {
+              action,
+              ticket: current.ticket,
+              count: current.count,
+            })
+          : await request<Result>(endpoint);
+      if (action !== 'load') void refresh?.();
       batch = result.batch;
       query = filter = '';
       expanded = false;
     } catch (e) {
+      batch = null;
       error = errorMessage(e);
     } finally {
       busy = '';
@@ -102,110 +121,72 @@
   }
 </script>
 
-<section aria-label="Saved review" aria-busy={!!busy} class="mb-6 pb-5 border-b border-base-300">
-  <div class="flex items-center justify-between flex-wrap gap-2 mb-3">
-    <h4 class="font-semibold">Manual review queue</h4>
-    <button class="btn btn-ghost btn-sm" disabled={!!busy} onclick={() => run('load')}
-      >Reload</button
-    >
-  </div>
+<section aria-label="Saved review" aria-busy={!!busy}>
   {#if busy}
     <p class="text-sm flex items-center gap-2 py-3" role="status">
       <span class="loading loading-spinner loading-sm"></span>{busy}…
     </p>
-  {/if}
-  {#if error}
+  {:else if error}
     <p class="alert alert-error mb-3" role="alert">{error}</p>
-  {/if}
-  {#if batch}
-    <div class="rounded-xl border border-base-300 p-4 bg-base-200/40">
-      <div class="flex gap-3 items-start justify-between flex-wrap">
-        <div>
-          <p class="kicker">
-            {batch.status === 'complete'
-              ? 'Saved'
-              : batch.count
-                ? 'Ready to apply'
-                : 'No decisions ready'}
-          </p>
-          <p class="font-bold text-2xl mt-1">{batch.count} of {batch.total} decisions</p>
-          <p class="text-sm opacity-75">
-            {batch.total - batch.count}
-            {batch.status === 'complete' ? 'left' : 'will stay'} in manual review
-          </p>
-        </div>
-        {#if batch.status === 'review' && batch.count && !confirming}
-          <button
-            class="btn btn-primary"
-            disabled={!!busy || !!error}
-            onclick={() => (confirming = true)}>Apply {batch.count} decisions</button
-          >
-        {/if}
-      </div>
-      {#if batch.status === 'complete'}
-        <p class="text-sm mt-3 break-words" role="status">
-          {batch.applied} decisions saved. Backup <code>{batch.backup}</code>
-        </p>
-      {:else if confirming}
+    <p class="text-sm">Reload to check the latest batch before continuing.</p>
+  {:else if batch?.status === 'running'}
+    <p role="status">A batch is in progress. Reload when the terminal finishes.</p>
+  {:else if batch?.status === 'failed'}
+    <p role="alert">This batch stopped. Check the run in the server terminal before retrying.</p>
+    <code class="text-xs break-all">{batch.id}</code>
+  {:else}
+    {#if batch?.status === 'review' && batch.count}
+      <p class="font-semibold text-lg">{batch.count} of {batch.total} decisions ready</p>
+      <p class="text-sm opacity-75 mt-1">
+        {batch.total - batch.count} would stay in manual review.
+      </p>
+      {#if confirming}
         <div
-          class="bg-base-100 border border-primary/40 rounded-lg mt-3 p-3"
+          class="border border-primary rounded-xl p-3 mt-4"
           role="group"
           aria-label="Confirm batch"
         >
-          <p class="font-semibold">Save all {batch.count} decisions to the dictionary?</p>
+          <p class="font-semibold">Save all {batch.count} decisions?</p>
           <p class="text-sm my-2">
-            RusLex will recheck the full batch and create a backup first. Search and filters only
-            change the view.
+            RusLex will recheck every decision and create a backup. This includes items hidden by
+            filters.
           </p>
-          <div class="flex flex-wrap gap-2">
+          <div class="flex gap-2 flex-wrap">
             <button class="btn btn-primary" onclick={() => run('apply')}
               >Confirm and save {batch.count}</button
             >
             <button class="btn btn-outline" onclick={() => (confirming = false)}>Cancel</button>
           </div>
         </div>
-      {/if}
-      <p class="text-xs mt-3 opacity-70 break-all">
-        {batch.model} · {new Date(batch.updated * 1000).toLocaleString()} · {batch.id}
-      </p>
-    </div>
-    {#if groups.length}
-      <div class="divide-y divide-base-300 mt-3">
-        {#each groups as [name, n] (name)}
-          <button
-            class="flex w-full items-center justify-between gap-3 text-left text-sm py-2 hover:text-primary"
-            aria-pressed={expanded && filter === name}
-            onclick={() => {
-              filter = name;
-              expanded = true;
-              query = '';
-            }}
+      {:else}
+        <div class="flex flex-wrap gap-2 mt-4">
+          <button class="btn btn-primary" onclick={() => (confirming = true)}
+            >Apply {batch.count} decisions</button
           >
-            <span>{name}</span><span class="font-semibold tabular-nums">{n} ›</span>
-          </button>
-        {/each}
-      </div>
-      <button
-        class="btn btn-outline btn-sm mt-3"
-        aria-expanded={expanded}
-        onclick={() => {
-          expanded = !expanded;
-          query = filter = '';
-        }}
-      >
-        {expanded ? 'Hide decisions' : 'Inspect decisions'}
-      </button>
+          <button
+            class="btn btn-outline"
+            aria-expanded={expanded}
+            onclick={() => {
+              expanded = !expanded;
+              query = filter = '';
+            }}>{expanded ? 'Hide decisions' : 'Inspect decisions'}</button
+          >
+        </div>
+      {/if}
       {#if expanded}
+        <p class="mt-3 text-sm">
+          Filters change the view only. Confirmation saves the whole batch.
+        </p>
         <div class="flex flex-wrap gap-2 my-3">
           <input
-            class="input input-sm grow min-w-0"
+            class="input input-sm w-full min-w-0"
             type="search"
             aria-label="Search decisions"
             placeholder="Find a word or family"
             bind:value={query}
           />
           <select
-            class="select select-sm max-w-full"
+            class="select select-sm w-full min-w-0"
             aria-label="Filter decisions"
             bind:value={filter}
           >
@@ -253,22 +234,55 @@
           {/each}
         </div>
       {/if}
+    {:else}
+      {#if batch?.status === 'complete'}
+        <p class="text-lg font-semibold text-success" role="status">
+          {batch.applied} decisions saved
+        </p>
+      {:else if batch?.status === 'review'}
+        <p role="status">No decisions ready to apply in this batch.</p>
+      {:else}
+        <p>No batch prepared. You can continue manual review.</p>
+      {/if}
+      {#if queues.length}
+        <p class="mt-2 text-sm">
+          {remaining} pending or deferred across families, relationships and paronyms.
+        </p>
+        {#if open}
+          <div class="mt-3 divide-y divide-base-300">
+            {#each manual as q (q.id)}
+              <button
+                class="flex w-full gap-2 items-center justify-between text-left text-sm py-3 hover:text-primary"
+                onclick={() => open?.(q.id)}
+              >
+                <span>{q.label}</span><span class="shrink-0 tabular-nums"
+                  >{q.pending}{q.deferred ? ' + ' + q.deferred + ' deferred' : ''} →</span
+                >
+              </button>
+            {/each}
+          </div>
+        {/if}
+      {/if}
     {/if}
-  {:else if !busy && !error}
-    <p class="text-sm mb-3">
-      Check saved AI results for family, relationship and paronym decisions.
-    </p>
+    {#if batch?.status === 'review' || batch?.status === 'complete'}
+      <details class="mt-3 text-xs opacity-80">
+        <summary class="py-2 cursor-pointer"
+          >Batch details · {new Date(batch.updated * 1000).toLocaleDateString()}</summary
+        >
+        <p class="break-all">{batch.model} · {new Date(batch.updated * 1000).toLocaleString()}</p>
+        <p class="break-all">Run <code>{batch.id}</code></p>
+        {#if batch.status === 'complete'}<p class="break-all">
+            Backup <code>{batch.backup}</code>
+          </p>{/if}
+        {#each groups as [name, n] (name)}
+          <div class="flex justify-between gap-3 mt-2">
+            <span>{name}</span><strong class="tabular-nums">{n}</strong>
+          </div>
+        {/each}
+      </details>
+    {/if}
   {/if}
-  {#if !confirming}
-    <div class="mt-4 flex gap-2 items-center flex-wrap">
-      <button
-        class="btn btn-sm"
-        class:btn-primary={!batch}
-        class:btn-outline={!!batch}
-        disabled={!!busy}
-        onclick={() => run('preview')}>Prepare from saved results</button
-      >
-      <span class="text-xs opacity-70">No new AI calls</span>
-    </div>
+  {#if !confirming && !busy}
+    <button class="btn btn-ghost btn-sm mt-2" onclick={() => run('reload')}>Reload</button>
   {/if}
 </section>

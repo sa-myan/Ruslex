@@ -9,10 +9,9 @@ from django.views.decorators.http import require_http_methods
 from lexicon_core.intelligent import RUN, read
 from . import intelligent_jobs as jobs
 from .api import api_errors, data, require, respond
-from .intelligent_cli import configuration, report_for
+from .intelligent_cli import report_for
 
 SALT = "ruslex.backlog.editor.v1"
-DEFAULT_MODEL = "openai/gpt-6.3-astra"
 
 
 @contextmanager
@@ -32,18 +31,18 @@ def writer():
 
 def visible(state, uid, user):
     # Only backlog batches belong to this interface. Installation batches
-    # are shared with editors. Browser previews belong to their creator.
+    # are shared with editors. Keep existing private previews with their creator.
     return (
         state.get("id") == uid
         and state.get("owner") in (jobs.operator().pk, user.pk)
         and state.get("config", {}).get("backlog") is True
         and not state["config"].get("title")
-        and (state.get("status"), state.get("phase"))
-        in (("review", "plan"), ("complete", "saved"))
     )
 
 
 def latest(user):
+    # Include interrupted and in-progress batches. Otherwise a failed save
+    # could silently expose an older, still actionable selection.
     newest = None
     for path in jobs.root().glob("*/state.json"):
         uid = path.parent.name
@@ -65,11 +64,11 @@ def selection(folder, state):
     for key in report["selected"]:
         row = rows[key]
         if not row.get("batch_kind") or row["tier"] != "ready" or not row["selectable"]:
-            raise ValueError("This selection needs a new preview.")
+            raise ValueError("Prepare a new batch in the terminal.")
         keys = jobs.ready_key(row)
         for member in keys:
             if member not in rows or member in covered:
-                raise ValueError("The group changed. Prepare a new preview.")
+                raise ValueError("The group changed. Prepare a new batch in the terminal.")
             covered.add(member)
         proposal = row["proposal"]
         changes.append(
@@ -99,11 +98,17 @@ def selection(folder, state):
         len(covered) != state["count"]
         or state["confirmation"] != f"APPLY {len(covered)}"
     ):
-        raise ValueError("Batch count changed. Prepare a new preview.")
+        raise ValueError("Batch count changed. Prepare a new batch in the terminal.")
     return changes
 
 
 def describe(state, user):
+    phase = (state["status"], state["phase"])
+    if phase not in (("review", "plan"), ("complete", "saved")):
+        return dict(
+            id=state["id"],
+            status="failed" if state["status"] == "failed" else "running",
+        )
     result = dict(
         id=state["id"],
         model=state["config"]["model"],
@@ -119,21 +124,6 @@ def describe(state, user):
         [user.pk, state["id"], state["revision"], state["count"]], salt=SALT
     )
     return dict(result, ticket=ticket, changes=changes)
-
-
-def prepare(user):
-    config = configuration(dict(backlog=True, model=DEFAULT_MODEL), None)
-    uid = jobs.create(user, config)["id"]
-    folder = jobs.directory(uid)
-    with jobs.guarded(folder) as state:
-        try:
-            jobs.preview(folder, state, user)
-        except Exception:
-            jobs.update(
-                folder, state, status="failed", error="Could not prepare the batch."
-            )
-            raise
-        return describe(state, user)
 
 
 def apply_saved(user, payload):
@@ -152,11 +142,14 @@ def apply_saved(user, payload):
         or payload["count"] != count
     ):
         raise ValueError("Confirm the displayed batch.")
+    current = latest(user)
+    if not current or current["id"] != uid:
+        raise ValueError("A newer batch is available. Reload before confirming.")
     folder = jobs.directory(uid)
     with jobs.guarded(folder) as state:
         if (
             not visible(state, uid, user)
-            or state["status"] != "review"
+            or (state["status"], state["phase"]) != ("review", "plan")
             or state["revision"] != revision
             or state["count"] != count
         ):
@@ -194,9 +187,7 @@ def backlog(request):
         state = latest(user)
         return respond(dict(batch=describe(state, user) if state else None))
     payload = data(request)
+    if payload.pop("action", None) != "apply":
+        raise ValueError("Only an existing batch can be confirmed here.")
     with writer():
-        if payload == {"action": "preview"}:
-            return respond(dict(batch=prepare(user)))
-        if payload.pop("action", None) == "apply":
-            return respond(dict(batch=apply_saved(user, payload)))
-    raise ValueError("Unknown review action.")
+        return respond(dict(batch=apply_saved(user, payload)))

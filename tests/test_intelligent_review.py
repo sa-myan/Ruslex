@@ -251,6 +251,14 @@ class AutomationTests(unittest.TestCase):
     def test_batch_requires_explicit_paid_flag(self):
         opts, _, _ = cli.parse(["intelligent-review", "batch"])
         self.assertFalse(opts["config"]["escalate"])
+        self.assertFalse(opts["inbox"])
+        inbox, _, _ = cli.parse(["intelligent-review", "batch", "--inbox"])
+        self.assertTrue(inbox["inbox"])
+        self.assertEqual(opts["config"], inbox["config"])
+        with patch.object(cli, "batch") as prepare:
+            cli.main(["intelligent-review", "batch", "--inbox"])
+            prepare.assert_called_once_with(opts["config"], False, inbox=True)
+
         opts, _, _ = cli.parse(["intelligent-review", "batch", "--ask", MODEL])
         self.assertTrue(opts["config"]["escalate"])
         self.assertEqual(opts["config"]["workers"], 2)
@@ -325,6 +333,7 @@ class AutomationTests(unittest.TestCase):
             cli.batch(config, False)
             tty.return_value = True
             cli.batch(config, True)
+            cli.batch(config, False, inbox=True)
             reply.assert_not_called()
             reply.side_effect = [
                 "",

@@ -47,6 +47,7 @@
   }
   function open(category: string): void {
     selected = category;
+    if (category === 'ai') void refresh();
   }
   function back(): void {
     selected = '';
@@ -62,28 +63,29 @@
   ></svelte:head
 >
 
-<div class="mb-6">
-  <p class="kicker">Review desk</p>
-  <h2 class="text-3xl font-bold">Review inbox</h2>
-  <p class="text-sm opacity-70 mt-2">
-    Choose a queue to review pending decisions.
-    {#if $canReview}For optional proofreading, open <a class="link" href="/content-review"
-        >Review when convenient</a
-      >.{/if}
-  </p>
-</div>
-
+{#if selected !== 'ai'}
+  <div class="mb-6">
+    <p class="kicker">Review desk</p>
+    <h2 class="text-3xl font-bold">Review inbox</h2>
+    <p class="text-sm opacity-70 mt-2">
+      Choose a queue to review pending decisions.
+      {#if $canReview}For optional proofreading, open <a class="link" href="/content-review"
+          >Review when convenient</a
+        >.{/if}
+    </p>
+  </div>
+{/if}
 {#if selected}
   <div class="mb-5 flex gap-2 items-center">
     <button class="btn btn-outline btn-sm" onclick={back}>← Review inbox</button>
-    <span class="text-sm opacity-60"
-      >{report?.categories.find((c) => c.id === selected)?.label ??
-        (selected === 'ai' ? 'AI second pass' : selected)}</span
-    >
+    {#if selected !== 'ai'}<span class="text-sm opacity-60"
+        >{report?.categories.find((c) => c.id === selected)?.label ?? selected}</span
+      >{/if}
   </div>
   {#key selected}
     {#if selected === 'ai' && $canEdit}
-      <AIReview />
+      {#if error}<div class="alert alert-error mb-3" role="alert">{error}</div>{/if}
+      <AIReview queues={busy || error ? [] : (report?.categories ?? [])} {open} {refresh} />
     {:else if selected === 'references' && $canEdit}
       <ReferenceReview />
     {:else if selected === 'ocr' && $canEdit}

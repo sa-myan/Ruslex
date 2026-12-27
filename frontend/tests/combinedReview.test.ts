@@ -64,6 +64,10 @@ async function start() {
     .mockResolvedValueOnce([...audits, { ...audits[0], name: 'other' }]);
   view = mount(AIReview, { target: document.body });
   flushSync();
+  const tools = document.querySelector('details')!;
+  expect(tools.open).toBe(false);
+  tools.querySelector('summary')!.click();
+  expect(tools.open).toBe(true);
   click('Combine audits');
   await vi.waitFor(() => expect(button('Run preflight').disabled).toBe(true));
   await vi.waitFor(() => expect(button('Select m1_astra (9)').disabled).toBe(false));

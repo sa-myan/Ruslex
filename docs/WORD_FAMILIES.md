@@ -69,7 +69,7 @@ Before any automatic family insert, the promoter checks the whole proposed
 derivation graph together with stored links. All edges completing a cycle
 stay in review, independent of insertion order. Prefixes must occur on the
 headword. Existing branch assignments and usage notes are protected. Use
-**Review inbox → AI second pass → Combine audits** to inspect duplicate
+**Review inbox → AI second pass → Advanced review tools → Combine audits** to inspect duplicate
 proposals and cycle paths in saved second-pass reports.
 
 `book-status` includes `word_families`; it cannot claim all automatic stages complete until family application succeeds. To resume just that stage:

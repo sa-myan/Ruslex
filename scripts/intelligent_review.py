@@ -81,6 +81,11 @@ def parse(argv):
         model(add("run", "Prepare an inbox review. Offline by default", False))
         p = add("batch", "Clear the manual backlog using saved reviews", False)
         workers(p)
+        p.add_argument(
+            "--inbox",
+            action="store_true",
+            help="Leave the batch in the review inbox without prompting or applying",
+        )
         mode = p.add_mutually_exclusive_group()
         mode.add_argument(
             "--model",
@@ -171,7 +176,9 @@ def parse(argv):
         if ask is not None and not ask.strip():
             parser.error("Provide a model name")
         config = {
-            k: options.pop(k) for k in list(options) if k not in ("action", "uid")
+            k: options.pop(k)
+            for k in list(options)
+            if k not in ("action", "uid", "inbox")
         }
         options["config"] = dict(
             **config, model=ask or saved_model or DEFAULT_MODEL, escalate=bool(ask)
@@ -469,13 +476,18 @@ def confirm_batch(result, groups):
                 )
 
 
-def batch(config, machine):
+def batch(config, machine, *, inbox=False):
     with installation(True):
         result = prepare_batch(config)
     state = result["state"]
     groups = batch_summary(result)
     if machine:
         print(json.dumps(result, ensure_ascii=False, indent=2))
+        return
+    if inbox:
+        print("Review inbox → AI second pass · run", state["id"])
+        print(state["count"], "of", state["summary"]["total"], "decisions ready")
+        print("No dictionary changes applied.")
         return
     if not confirm_batch(result, groups):
         print("No changes saved. Review run", state["id"])
@@ -499,7 +511,7 @@ def batch(config, machine):
 def main(argv):
     options, source, machine = parse(argv)
     if options["action"] == "batch":
-        return batch(options["config"], machine)
+        return batch(options["config"], machine, inbox=options["inbox"])
     with installation(options["action"] not in READ_ONLY):
         result = advance(options, source)
     display(result, options, machine)
