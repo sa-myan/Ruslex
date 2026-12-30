@@ -129,6 +129,36 @@ finish_dictionary() {
 command=${1:-help}
 shift || true
 case "$command" in
+  review-check)
+    if [ "$#" -eq 0 ]; then
+      compose run --rm --no-deps -T rehearsal python -m processing.review_check inspect
+      exit 0
+    fi
+    if [ "$#" -ne 2 ] || [ "$1" != --ask ]; then
+      echo 'Usage: ./process.sh review-check [--ask PROVIDER/MODEL]' >&2
+      exit 2
+    fi
+    model=$2
+    ensure_state
+    receipt=$(compose run --rm --no-deps -T worker python -m processing.review_check preview --model "$model")
+    if [ "$receipt" != "-" ]; then
+      case "$receipt" in *[!a-f0-9]*) echo 'Invalid preview receipt' >&2; exit 1 ;; esac
+      [ "${#receipt}" -eq 64 ] || exit 1
+      if [ -t 0 ]; then
+        printf 'Type SAVE MEANINGS to add the displayed meanings, or Enter to leave them unchanged > '
+        IFS= read -r answer || answer=''
+        if [ "$answer" = 'SAVE MEANINGS' ]; then
+          compose run --rm --no-deps -T promoter python -m processing.review_check apply --confirm "$receipt"
+        else
+          echo 'No meanings saved.'
+        fi
+      else
+        echo 'Noninteractive run. No meanings saved.'
+      fi
+    fi
+    compose run --rm --no-deps -T worker python -m processing.review_check inspect --model "$model"
+    exec python3 -B scripts/intelligent_review.py intelligent-review batch --inbox --ask "$model"
+    ;;
   intelligent-review|book-import)
     exec python3 -B scripts/intelligent_review.py "$command" "$@"
     ;;
@@ -494,6 +524,7 @@ case "$command" in
     compose run --rm --no-deps promoter python -m processing.cli promote "$@"
     ;;
   help|-h|--help)
+    echo 'review-check [--ask PROVIDER/MODEL]  Check coverage and past decisions, optionally prepare a second pass'
     echo 'intelligent-review [run|batch|list|status|show|select|apply|ask|resume|rebuild|promote|corrections|correct] --help'
     echo 'book-import OCR --title TITLE --model PROVIDER/MODEL [--workers 1|2|3]'
     echo 'book-finish NAME --confirm [--model PROVIDER/MODEL] [--workers 1|2|3]'

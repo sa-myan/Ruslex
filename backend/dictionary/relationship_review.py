@@ -110,7 +110,7 @@ def next_review(queue: str = "pending", after: int = 0, *, review_id=None) -> di
 
 @transaction.atomic(using=LEXICON)
 def decide(
-    item_id: int, action: object, notes: object = "", *, actor="manual", expected_status=None
+    item_id: int, action: object, notes: object = "", *, actor="manual", expected_status=None, manual_scope=None
 ) -> dict:
     if not installed():
         raise BadRequest("Relationship review is not initialized")
@@ -138,6 +138,7 @@ def decide(
             raise BadRequest("No decision to undo")
         event = events[0]
         created = json.loads(event["created_relation"])
+        removed = created.pop("_removed_synonyms", [])
         if created:
             created = legacy_snapshot(created)
             current = repair.rows(
@@ -148,6 +149,10 @@ def decide(
                     "The relationship changed; Undo would overwrite later work"
                 )
             db.execute("DELETE FROM lexeme_relations WHERE id=?", (created["id"],))
+        if removed:
+            from .paronym_review import restore_synonyms
+            with connection.cursor() as cur:
+                restore_synonyms(cur, removed)
         db.execute(
             "UPDATE relationship_review_items SET review_status=?,reviewed_at=NULL WHERE id=?",
             (event["previous_status"], item_id),
@@ -173,7 +178,15 @@ def decide(
             raise BadRequest("Decision is final; no silent rewriting of reviewed items")
         approved = action == "approve"
         if approved:
-            if repair.installed(db):
+            removed = []
+            if manual_scope is not None:
+                sid_a, sid_b = manual_scope
+                if kind=="paronym":
+                    from .paronym_data import synonyms, replacement_synonyms
+                    removed = replacement_synonyms(synonyms(legacy_rows,a,b),a,sid_a,sid_b)
+                    for old in removed:
+                        cur.execute("DELETE FROM lexeme_relations WHERE id=%s",[old["id"]])
+            elif repair.installed(db):
                 saved = repair.rows(
                     db,
                     "SELECT source_snapshot FROM relationship_review_items WHERE id=?",
@@ -240,6 +253,8 @@ def decide(
                     db, "SELECT * FROM lexeme_relations WHERE id=last_insert_rowid()"
                 )
                 if relation:
+                    if removed:
+                        relation[0]["_removed_synonyms"] = removed
                     created = json.dumps(
                         relation[0], ensure_ascii=False, sort_keys=True
                     )

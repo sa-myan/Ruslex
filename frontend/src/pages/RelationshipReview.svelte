@@ -9,9 +9,17 @@
   import ReviewActions from '../components/ReviewActions.svelte';
   interface Props {
     paronyms?: boolean;
+    unified?: boolean;
+    focusId?: number;
+    initialKind?: string;
   }
-  let { paronyms = false }: Props = $props();
-  let endpoint = $derived(paronyms ? '/api/paronym-review' : '/api/relationship-review');
+  let { paronyms = false, unified = false, focusId, initialKind }: Props = $props();
+  const space = $derived(unified ? 'links' : String(paronyms));
+  let kind = $state(untrack(() => initialKind ?? readState<string>('rel-kind', '')));
+  const filter = $derived(unified && kind ? '&kind=' + encodeURIComponent(kind) : '');
+  let endpoint = $derived(
+    unified ? '/api/link-review' : paronyms ? '/api/paronym-review' : '/api/relationship-review',
+  );
   type Relation = {
     id: number;
     source_lexeme_id: number;
@@ -44,6 +52,23 @@
       notes: string;
     }[];
     stale?: boolean;
+    selected_meanings?: string[];
+    source_sense_id?: number | null;
+    target_sense_id?: number | null;
+    choices?: { id: number; meaning: string }[][];
+    revision?: string;
+    synonyms?: {
+      id: number;
+      source_lexeme_id: number;
+      source_sense_id: number | null;
+      target_sense_id: number | null;
+      notes: string;
+    }[];
+    warnings?: string[];
+    source_missing?: boolean;
+    target_missing?: boolean;
+    original?: number;
+    category?: string;
     preserved_synonym_count?: number;
   };
   type Result = {
@@ -53,17 +78,30 @@
     total: number;
   };
   type Queue = 'pending' | 'deferred' | 'all' | 'done';
-  let queue = $state<Queue>(untrack(() => readState(`rel-queue:${paronyms}`, 'pending')));
+  let queue = $state<Queue>(untrack(() => readState(`rel-queue:${space}`, 'pending')));
   let result = $state<Result | null>(null);
-  let after = $state(untrack(() => readState(`rel-after:${paronyms}`, 0)));
+  let after = $state(untrack(() => readState(`rel-after:${space}${filter}`, 0)));
+  let scope = $state<(number | null)[]>([null, null]);
+  const replacements = $derived.by(() => {
+    const item = result?.item;
+    if (!item?.synonyms) return item?.synonym_links ?? [];
+    if (!scope[0] || !scope[1]) return [];
+    return item.synonyms.filter((link) => {
+      const [a, b] = link.source_lexeme_id === item.source_lexeme_id ? scope : [scope[1], scope[0]];
+      return link.source_sense_id === a && link.target_sense_id === b;
+    });
+  });
   let note = $state('');
   let error = $state('');
   let notice = $state('');
   let busy = $state(false);
   let seq = 0;
   let loadingRequest: AbortController | null = null;
+  function noteKey(item: Relation) {
+    return `rel-note:${unified ? item.category === 'paronyms' : paronyms}:${item.original ?? item.id}`;
+  }
   $effect(() => {
-    if (result?.item) writeState(`rel-note:${paronyms}:${result.item.id}`, note);
+    if (result?.item) writeState(noteKey(result.item), note);
   });
   onMount(() => {
     if (queue !== 'done') void load();
@@ -85,7 +123,7 @@
     busy = true;
     error = '';
     try {
-      const res = await request<Result>(`${endpoint}/next?queue=${queue}&after=${after}`, {
+      const res = await request<Result>(`${endpoint}/next?queue=${queue}&after=${after}${filter}`, {
         signal: controller.signal,
       });
       if (
@@ -106,9 +144,14 @@
         );
       if (seq === now) {
         result = res;
-        note = readState(`rel-note:${paronyms}:${res.item?.id}`, res.item?.notes ?? '');
-        writeState(`rel-after:${paronyms}`, after);
-        writeState(`rel-queue:${paronyms}`, queue);
+        scope = [res.item?.source_sense_id, res.item?.target_sense_id].map((sid, i) =>
+          !res.item?.stale && res.item?.choices?.[i]?.some((c) => c.id === sid)
+            ? (sid ?? null)
+            : null,
+        );
+        note = res.item ? readState(noteKey(res.item), res.item.notes ?? '') : '';
+        writeState(`rel-after:${space}${filter}`, after);
+        writeState(`rel-queue:${space}`, queue);
       }
     } catch (err) {
       if (now === seq)
@@ -132,6 +175,9 @@
       await mutate(`${endpoint}/${id}/decision`, 'PATCH', {
         action,
         notes: note,
+        ...(action === 'approve' && result?.item?.choices
+          ? { scope, revision: result.item.revision }
+          : {}),
       });
       notice =
         action === 'approve'
@@ -164,7 +210,7 @@
     result = null;
     notice = '';
     error = '';
-    writeState(`rel-queue:${paronyms}`, queue);
+    writeState(`rel-queue:${space}`, queue);
     if (queue !== 'done') void load();
   }
 </script>
@@ -205,10 +251,41 @@
         <option value="done">Previously decided</option>
       </select>
     </label>
+    {#if unified}
+      <label class="field">
+        <span>Relationship type</span>
+        <select
+          value={kind}
+          disabled={busy}
+          onchange={(e) => {
+            kind = e.currentTarget.value;
+            writeState('rel-kind', kind);
+            changeQueue(queue);
+          }}
+        >
+          <option value="">All types</option>
+          <option value="paronym">Paronyms</option>
+          <option value="synonym">Synonyms</option>
+          <option value="antonym">Antonyms</option>
+          <option value="derivation">Derivations</option>
+          <option value="aspect_pair">Aspect pairs</option>
+          <option value="related">Related words</option>
+        </select>
+      </label>
+    {/if}
     {#if queue !== 'done'}<span class="badge badge-outline">{result?.total ?? '—'} items</span>{/if}
   </div>
   {#if queue === 'done'}
-    <DecisionHistory {endpoint} {details} onUndone={undone} bind:saving={busy} />
+    {#key filter}
+      <DecisionHistory
+        {focusId}
+        {endpoint}
+        historyQuery={filter.replace('&', '?')}
+        {details}
+        onUndone={undone}
+        bind:saving={busy}
+      />
+    {/key}
   {:else}
     {#if error}
       <p class="text-error my-3" role="alert">{error}</p>
@@ -250,13 +327,40 @@
         rel="noopener noreferrer">{item.target_lemma} ↗</a
       >
     </div>
-    {#if queue === 'done' || item.source_meaning || item.target_meaning}
+    {#if unified || queue === 'done' || item.source_meaning || item.target_meaning}
       <p class="text-sm opacity-80">
-        {item.source_meaning ?? 'Any meaning'} ↔ {item.target_meaning ?? 'Any meaning'}
+        {item.source_missing
+          ? 'No active meaning'
+          : item.source_meaning || (unified ? 'Meaning unspecified' : 'Any meaning')} ↔ {item.target_missing
+          ? 'No active meaning'
+          : item.target_meaning || (unified ? 'Meaning unspecified' : 'Any meaning')}
       </p>
     {/if}
+    {#if item.selected_meanings}
+      <p class="text-sm">Approved meanings · {item.selected_meanings.join(' ↔ ')}</p>
+    {/if}
+    {#each item.warnings ?? [] as warning}
+      <p class="text-sm border-l-2 border-warning pl-2">{warning}</p>
+    {/each}
     <p class="text-sm">{item.reason}</p>
     {#if item.review_status === 'pending' || item.review_status === 'deferred'}
+      {#if item.choices && !item.source_missing && !item.target_missing && (item.stale || !item.source_sense_id || !item.target_sense_id)}
+        {#each item.choices as options, i}
+          <label class="field w-full">
+            <span>Current meaning of {i === 0 ? item.source_lemma : item.target_lemma}</span>
+            <select
+              bind:value={scope[i]}
+              disabled={busy ||
+                (!item.stale && Boolean(i === 0 ? item.source_sense_id : item.target_sense_id))}
+            >
+              <option value={null}>Select a meaning</option>
+              {#each options as option}
+                <option value={option.id}>{option.meaning}</option>
+              {/each}
+            </select>
+          </label>
+        {/each}
+      {/if}
       <ReviewActions
         subject={`${item.source_lemma} → ${item.target_lemma}`}
         {busy}
@@ -265,7 +369,7 @@
             label: 'Approve',
             key: 'a',
             variant: 'btn-success',
-            disabled: item.stale,
+            disabled: item.choices ? !scope[0] || !scope[1] : item.stale,
             run: () => decide('approve'),
           },
           { label: 'Reject', key: 'r', variant: 'btn-error', run: () => decide('reject') },
@@ -276,20 +380,24 @@
     {/if}
     {#if item.stale && (item.review_status === 'pending' || item.review_status === 'deferred')}
       <p class="text-warning text-sm" role="status">
-        Words, meanings or synonym links changed since this audit. Run a fresh audit to approve a
-        current proposal.
+        Words, meanings or synonym links changed since this audit.
+        {#if item.choices}Check the evidence and select both current meanings before approval.
+        {:else}Run a fresh audit to approve a current proposal.{/if}
       </p>
     {/if}
     {#if queue !== 'done'}
-      {#if item.preserved_synonym_count}<p class="text-sm opacity-65">
-          {item.preserved_synonym_count} synonym link(s) in other scopes will be preserved.
+      {@const preserved = item.synonyms
+        ? item.synonyms.length - replacements.length
+        : item.preserved_synonym_count}
+      {#if preserved}<p class="text-sm opacity-65">
+          {preserved} synonym link(s) in other scopes will be preserved.
         </p>{/if}
-      {#if item.synonym_links?.length}
+      {#if replacements.length}
         <div class="border border-base-300 rounded-lg p-3 text-sm">
           <h4 class="font-semibold">
-            Synonym links replaced on approval ({item.synonym_links.length})
+            Synonym links replaced on approval ({replacements.length})
           </h4>
-          {#each item.synonym_links as link (link.id)}
+          {#each replacements as link (link.id)}
             <p class="mt-2">
               #{link.id} · {link.source_sense_id === null && link.target_sense_id === null
                 ? 'Whole entries'

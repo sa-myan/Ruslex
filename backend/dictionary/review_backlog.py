@@ -31,6 +31,10 @@ def decision(row, index, competing):
     p = row["proposal"] or {}
     if op == "reject" and not row["issue"] and supported(row, "reject"):
         return "Reject proposal"
+    if p.get("kind") in ("synonym", "antonym", "paronym"):
+        scope = row.get("refine") if op=="refine" else p.get("senses")
+        if not scope or len(scope)!=2 or None in scope:
+            return None
     if op == "correct" and row["category"] == "paronyms":
         # Only an explicit, validated replacement. Rejecting a bad explanation
         # alone does not constitute approval of a replacement.

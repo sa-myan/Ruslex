@@ -73,6 +73,24 @@ class ContextMeaningTests(unittest.TestCase):
             kw.setdefault("provider", respond)
         return cm.execute(self.live, self.work, self.backups, action=action, **kw)
 
+    def test_review_check_requires_exact_preview_and_never_adds_membership(self):
+        from processing import review_check
+        with patch.object(review_check, "WORK", self.work.parent), patch.object(
+            review_check, "opencode", side_effect=respond
+        ) as provider:
+            before = self.live.read_bytes()
+            token = review_check.preview(self.live, MODEL)
+            self.assertEqual(self.live.read_bytes(), before)
+            self.assertEqual(token, review_check.preview(self.live, MODEL))
+            self.assertEqual(provider.call_count, 1)
+            with self.assertRaises(ValueError):
+                review_check.apply(self.live, self.backups, "old")
+            result = review_check.apply(self.live, self.backups, token)
+            self.assertTrue(Path(result["backup"]).exists())
+            self.assertEqual((result["senses"], result["references"]), (1, 0))
+            with self.assertRaises(ValueError):
+                review_check.apply(self.live, self.backups, token)
+
     def prior(self, reason, actor="old"):
         with write_database(self.live) as db:
             db.execute(

@@ -199,10 +199,19 @@
         <span class="badge badge-neutral">{entry.lexical_category ?? partLabel(entry.pos)}</span>
         {#each entry.lexical_links ?? [] as link}
           <a class="link link-primary text-sm" href={`/word/${link.id}`}>
-            {link.canonical ? 'See' : 'Related entry'} {link.lemma} · {link.pos} ({link.role})
+            {link.canonical ? 'See' : 'Related entry'}
+            {link.lemma} · {link.pos} ({link.role})
           </a>
         {/each}
-        {#if entry.identity_kind}<span class="badge badge-outline">{entry.identity_kind === 'geography' ? 'Place' : entry.identity_kind === 'person' ? 'Person' : entry.identity_kind === 'title' ? 'Title or brand' : 'Organization'}</span>{/if}
+        {#if entry.identity_kind}<span class="badge badge-outline"
+            >{entry.identity_kind === 'geography'
+              ? 'Place'
+              : entry.identity_kind === 'person'
+                ? 'Person'
+                : entry.identity_kind === 'title'
+                  ? 'Title or brand'
+                  : 'Organization'}</span
+          >{/if}
         {#if entry.aspect}<span class="badge badge-outline">{entry.aspect}</span>{/if}
         {#if entry.animacy}<span class="badge badge-outline">{entry.animacy}</span>{/if}
         {#if $canReview}<span class="badge badge-warning">{entry.human_status}</span>{/if}
@@ -264,6 +273,9 @@
     </section>
   {/if}
 
+  {#if !visibleSenses.some((sense) => sense.meaning?.trim())}
+    <p class="surface p-4 mb-4 text-sm">No active meaning is recorded for this entry.</p>
+  {/if}
   {#if visibleSenses.length || $editMode}
     <div class="flex justify-between items-center mb-3">
       <h3 class="text-xl font-semibold">Meanings</h3>
@@ -431,16 +443,24 @@
     <section class="surface p-5 mt-5">
       <div class="panel-header">
         <h3 class="text-xl font-semibold">Book references</h3>
-        <button class="btn btn-outline btn-sm" onclick={() => navigate(`/word/${wordId}/references`)}>All pages</button>
+        <button
+          class="btn btn-outline btn-sm"
+          onclick={() => navigate(`/word/${wordId}/references`)}>All pages</button
+        >
       </div>
       {#each entry.book_references as book}
         <div class="py-2 border-b border-base-300">
           <strong>{book.title}{book.edition ? ` · ${book.edition}` : ''}</strong>
-          <p class="text-sm opacity-70">{book.page_count} referenced pages · {book.verified_page_count} with saved evidence</p>
+          <p class="text-sm opacity-70">
+            {book.page_count} referenced pages · {book.verified_page_count} with saved evidence
+          </p>
         </div>
       {/each}
       {#if entry.reference_page_count > entry.source_page_count}
-        <p class="text-sm opacity-70 mt-3">Confirmed book occurrences may include vocabulary listings without a saved contextual example.</p>
+        <p class="text-sm opacity-70 mt-3">
+          Confirmed book occurrences may include vocabulary listings without a saved contextual
+          example.
+        </p>
       {/if}
     </section>
   {/if}

@@ -62,6 +62,14 @@ class ProcessingLauncherTest(unittest.TestCase):
     def log_lines(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
+    def test_review_checks_default_to_no_network_or_writes(self):
+        result = self.run_command("review-check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.log_lines()), 1)
+        self.assertIn("rehearsal python -m processing.review_check inspect", self.log_lines()[0])
+        self.assertNotEqual(self.run_command("review-check", "--confirm").returncode, 0)
+        self.assertEqual(len(self.log_lines()), 1)
+
     def test_baseline_only_uses_rehearsal(self):
         result = self.run_command("dictionary-baseline")
         self.assertEqual(result.returncode, 0, result.stderr)

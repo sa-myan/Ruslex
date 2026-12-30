@@ -7,6 +7,8 @@
   const labels = { approved: 'Approved', rejected: 'Rejected', auto_applied: 'Automatic' };
   type Row = {
     id: number;
+    original?: number;
+    category?: string;
     source: string;
     target?: string;
     kind?: string;
@@ -15,11 +17,15 @@
   };
   let {
     endpoint,
+    focusId,
+    historyQuery = '',
     details,
     onUndone,
     saving = $bindable(false),
   }: {
     endpoint: string;
+    focusId?: number;
+    historyQuery?: string;
     details: Snippet<[Item]>;
     onUndone: (id: number) => void;
     saving?: boolean;
@@ -48,7 +54,10 @@
     rows.filter((row) => {
       if (status && status !== row.status) return false;
       if (!terms.length) return true;
-      const text = normalize([row.source, row.target, row.kind, '#' + row.id].join(' '));
+      if (/^#\d+$/.test(query)) return query === '#' + (row.original ?? row.id);
+      const text = normalize(
+        [row.source, row.target, row.kind, '#' + (row.original ?? row.id)].join(' '),
+      );
       return terms.every((term) => text.includes(term));
     }),
   );
@@ -70,8 +79,20 @@
     loading = true;
     listError = '';
     try {
-      const result = await request<Row[]>(endpoint + '/history', { signal: controller.signal });
-      if (!controller.signal.aborted) rows = result;
+      const result = await request<Row[]>(endpoint + '/history' + historyQuery, {
+        signal: controller.signal,
+      });
+      if (!controller.signal.aborted) {
+        rows = result;
+        if (focusId && !query) {
+          const row = rows.find((r) => r.id === focusId);
+          if (row) {
+            query = '#' + (row.original ?? row.id);
+            loading = false;
+            await toggle(row);
+          } else listError = 'The saved decision has changed. Refresh the checks.';
+        }
+      }
     } catch (e) {
       if (!controller.signal.aborted) listError = errorMessage(e);
     } finally {
@@ -178,7 +199,11 @@
                   >{row.source}{row.target ? ' → ' + row.target : ''}</span
                 >
                 <span class="block text-xs opacity-65 mt-1"
-                  >{row.kind ? row.kind + ' · ' : ''}#{row.id}</span
+                  >{row.kind ? row.kind + ' · ' : ''}{row.category === 'paronyms'
+                    ? 'P'
+                    : row.original
+                      ? 'R'
+                      : ''}#{row.original ?? row.id}</span
                 >
               </span>
               <span

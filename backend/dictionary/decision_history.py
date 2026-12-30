@@ -1,10 +1,32 @@
 """Compact editor-only indexes. Fetch evidence only for the selected decision."""
 
+import json
+
+from django.conf import settings
+from django.db import transaction
+from lexicon_core import relationship_audit
 from django.views.decorators.http import require_http_methods
 
 from . import family_api, paronym_review, relationship_review
 from .api import api_errors, require, respond
-from .query_helpers import legacy_rows
+from .query_helpers import LEXICON, legacy_rows
+
+
+@api_errors
+@require_http_methods(["GET"])
+@transaction.atomic(using=LEXICON)
+def checks(request):
+    denied = require(request, "edit")
+    if denied is not None:
+        return denied
+    from . import unified_review
+    report, _ = relationship_audit.audit(unified_review.database())
+    path = settings.DATA_DIR / "processing-status" / "decision-checks.json"
+    saved = {}
+    if path.is_file() and not path.is_symlink():
+        saved = json.loads(path.read_text())
+    result = relationship_audit.summarize(report, saved.get("opinions", {}))
+    return respond(dict(result, model=saved.get("model"), created=saved.get("created")))
 
 
 @api_errors
@@ -13,6 +35,9 @@ def index(request, category):
     denied = require(request, "edit")
     if denied is not None:
         return denied
+    if category == "unified":
+        from . import unified_review
+        return respond(unified_review.history(request.GET.get("kind")))
     if category == "family":
         family_api.db()  # Check the family schema before using it.
         sql = """SELECT r.id, l.lemma AS source, r.status,

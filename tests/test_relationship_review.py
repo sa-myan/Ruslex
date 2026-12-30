@@ -80,6 +80,43 @@ class RelationshipReviewTests(unittest.TestCase):
                 "SELECT review_status,notes FROM relationship_review_items"
             ).fetchone(), ("rejected", "Human rejected"))
 
+    def test_audit_identifies_conflicting_scopes_without_reopening_rejections(self):
+        from dictionary.paronym_data import SCHEMA as PARONYMS
+        from lexicon_core import relationship_audit as checks
+        from processing import review_check
+        initialize(self.db, self.root / "backups")
+        with sqlite3.connect(self.db) as db:
+            db.executescript(PARONYMS)
+            db.executescript("""
+                INSERT INTO paronym_review_items(id,proposal_key,source_lexeme_id,target_lexeme_id,
+                    source_sense_id,target_sense_id,source_snapshot,reason,model,created_at)
+                VALUES(1,'p',1,2,1,2,'{}','Test','old','now');
+                INSERT INTO relationship_review_items(id,proposal_key,book_id,source_lexeme_id,target_lexeme_id,
+                    relation_type,source_sense_id,target_sense_id,created_at)
+                VALUES(1,'r',1,2,1,'paronym',2,1,'now'),
+                      (2,'r2',1,1,2,'paronym',1,NULL,'now');
+            """)
+            self.assertEqual({r["id"] for r in checks.project(checks.proposals(db))},{3,4})
+            db.execute("UPDATE relationship_review_items SET review_status='rejected' WHERE id=1")
+            self.assertEqual([r["id"] for r in checks.project(checks.proposals(db))],[4])
+            db.execute("UPDATE senses SET meaning=' ' WHERE id=2")
+            self.assertEqual([r["id"] for r in checks.gaps(db)], [2])
+        before = self.db.read_bytes()
+        calls = []
+        def vote(prompt,*args):
+            calls.append(prompt)
+            self.assertNotIn("human data",prompt)
+            self.assertNotIn("rejected",prompt)
+            return dict(vote="approve",confidence="high",reason="Synthetic disagreement.")
+        first = review_check.inspect(self.db,self.root,"test/fixture",vote)
+        self.assertGreater(first["advice"],0)
+        self.assertEqual(review_check.inspect(self.db,self.root,"test/fixture",vote)["new_opinions"],0)
+        self.assertEqual(first["new_opinions"],len(calls))
+        self.assertEqual(before,self.db.read_bytes())
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE senses SET meaning='different reading' WHERE id=2")
+        self.assertEqual(review_check.inspect(self.db,self.root)["advice"],0)
+
     def test_invalid_or_missing_source_is_not_staged(self):
         initialize(self.db, self.root / "backups")
         bogus = {**self.proposal, "source_sense_id": 999}

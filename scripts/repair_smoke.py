@@ -401,6 +401,35 @@ def run(check, json_request, anonymous, reviewer, editor, connections):
         "Generic relationship approval has guarded Undo",
     )
 
+    second = sql.execute(
+        "INSERT INTO senses(lexeme_id,meaning) VALUES(?, 'smoke evidence')", (peer,)
+    ).lastrowid
+    old = sql.execute(
+        "INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type,source_sense_id,target_sense_id,notes) VALUES(?,?,'synonym',?,?,'retain me')",
+        (peer,wid,second,meaning)
+    ).lastrowid
+    unified_id = 2 * sql.execute(
+        "INSERT INTO relationship_review_items(proposal_key,book_id,source_lexeme_id,target_lexeme_id,relation_type,reason,created_at,source_snapshot) VALUES('unified-smoke',1,?,?,'paronym','Test',datetime('now'),?)",
+        (wid,peer,snapshot)
+    ).lastrowid
+    manual_url = f"/api/link-review/{unified_id}/decision"
+    card = editor.get(f"/api/link-review/next?kind=paronym&after={unified_id-1}").json()["item"]
+    check(card["stale"] and card["id"]==unified_id and
+          json_request(editor,"patch",manual_url,{"action":"approve"}).status_code==400,
+          "Recovered meanings require explicit selection on a stale book proposal")
+    response = json_request(editor,"patch",manual_url,{"action":"approve","scope":[meaning,second],
+        "revision":card["revision"]})
+    check(response.status_code==200 and
+          not sql.execute("SELECT 1 FROM lexeme_relations WHERE id=? AND relation_type='synonym'",(old,)).fetchone()
+          and editor.get(f"/api/link-review/history/{unified_id}").json()["item"]["selected_meanings"][1]=="smoke evidence",
+          "Legacy paronym records retain the explicit scope chosen after recovery")
+    check(json_request(editor,"patch",manual_url,{"action":"undo","expected_status":"approved"}).status_code==200
+          and sql.execute("SELECT notes FROM lexeme_relations WHERE id=?",(old,)).fetchone()[0]=="retain me",
+          "Undo restores the original scoped synonym and notes")
+    sql.execute("DELETE FROM relationship_review_items WHERE proposal_key='unified-smoke'")
+    sql.execute("DELETE FROM lexeme_relations WHERE id=?",(old,))
+    sql.execute("DELETE FROM senses WHERE id=?",(second,))
+
     # This runner also copies real dictionaries, which may already have
     # deferred work. Measure that baseline and address our own new fixtures
     # explicitly; never assume five fixtures are the whole queue.
@@ -448,7 +477,8 @@ def run(check, json_request, anonymous, reviewer, editor, connections):
     inbox = editor.get("/api/review/inbox").json()
     category = next(row for row in inbox["categories"] if row["id"] == "relationships")
     check(
-        category["deferred"] == deferred.json()["total"],
+        category["deferred"] == editor.get("/api/link-review/next?queue=deferred").json()["total"]
+        and all(row["id"] != "paronyms" for row in inbox["categories"]),
         "Relationship inbox and deferred queue use the same count",
     )
     decision = json_request(

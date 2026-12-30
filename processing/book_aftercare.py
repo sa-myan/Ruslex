@@ -8,6 +8,8 @@ from __future__ import annotations
 from pathlib import Path
 import json
 
+from lexicon_core import relationship_audit
+from lexicon_core.book_refs import table as reference_table
 from . import book_finish
 from .storage import atomic_json
 
@@ -59,6 +61,9 @@ def run(live: Path, work: Path, backups: Path, reference: Path, *,
     results["relationship_review"] = relation_stage(
         live, report, backups, confirmed=True,
         dedicated_paronyms=book_finish.required(work, book))
+    with read_database(live) as db:
+        results["meaning_coverage"] = book_coverage(db, book)
+    atomic_json(work / "book_meaning_gaps.json", results["meaning_coverage"])
     outcome = {"book": book, "stages": results,
                "manual_review": "Open the review inbox for remaining exceptions",
                "live_mutation": "backup_guarded_additive"}
@@ -69,3 +74,14 @@ def run(live: Path, work: Path, backups: Path, reference: Path, *,
         "all_stages_completed": True,
     })
     return outcome
+
+
+def book_coverage(db, book):
+    # Include previously imported headwords that recur in this book.
+    ids = {r[0] for r in db.execute(
+        f"SELECT DISTINCT lp.lexeme_id FROM {reference_table(db)} lp "
+        "JOIN pages p ON p.id=lp.page_id JOIN books b ON b.id=p.book_id WHERE b.title=?", (book,)
+    )}
+    gaps = [row["id"] for row in relationship_audit.gaps(db) if row["id"] in ids]
+    return {"missing": len(gaps), "entries": gaps,
+            "review": "Review inbox → Review checks → Missing meanings"}

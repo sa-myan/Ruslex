@@ -560,7 +560,7 @@ def review_inbox(request):
 
 @api_errors
 @require_http_methods(["GET"])
-def relationship_review_next(request, paronyms=False, review_id=None):
+def relationship_review_next(request, paronyms=False, review_id=None, unified=False):
     denied = require(request, "edit")
     if denied is not None:
         return denied
@@ -568,6 +568,11 @@ def relationship_review_next(request, paronyms=False, review_id=None):
         after = int(request.GET.get("after", "0"))
     except (TypeError, ValueError) as exc:
         raise services.BadRequest("Invalid relationship review cursor") from exc
+    if unified:
+        from . import unified_review
+        return respond(unified_review.next_review(
+            request.GET.get("queue", "pending"), after, request.GET.get("kind"), review_id
+        ))
     review = paronym_review if paronyms else relationship_review
     if review_id is not None:
         return respond(review.next_review("done", review_id=review_id))
@@ -576,15 +581,20 @@ def relationship_review_next(request, paronyms=False, review_id=None):
 
 @api_errors
 @require_http_methods(["PATCH"])
-def relationship_review_decide(request, review_id: int, paronyms=False):
+def relationship_review_decide(request, review_id: int, paronyms=False, unified=False):
     denied = require(request, "edit")
     if denied is not None:
         return denied
     payload = data(request)
-    services.fields(payload, {"action", "notes", "expected_status"})
+    allowed = {"action", "notes", "expected_status"}
+    if unified:
+        allowed.update(("scope", "revision"))
+    services.fields(payload, allowed)
     if "action" not in payload:
         raise services.BadRequest("Action required")
     review = paronym_review if paronyms else relationship_review
+    if unified:
+        from . import unified_review as review
     return respond(
         review.decide(
             review_id,
@@ -592,6 +602,7 @@ def relationship_review_decide(request, review_id: int, paronyms=False):
             payload.get("notes", ""),
             actor=request.user.username,
             expected_status=payload.get("expected_status"),
+            **({k: payload.get(k) for k in ("scope","revision")} if unified else {}),
         )
     )
 

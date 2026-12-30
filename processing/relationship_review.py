@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from lexicon_core.book_refs import table as reference_table
 from lexicon_core.repair import pair_evidence
-from lexicon_core.relationships import SYMMETRIC, canonical
+from lexicon_core.relationships import SYMMETRIC, canonical, narrower, paronym_scopes
 
 import hashlib
 import json
@@ -194,12 +194,17 @@ def stage(live: Path, report_file: Path, backups: Path, *, confirmed: bool, dedi
     count = 0
     with write_database(live) as db:
         db.execute("BEGIN IMMEDIATE")
-        for row in report["validated"]:
+        scopes = paronym_scopes(db, pending=True)
+        for row in sorted(report["validated"], key=lambda r: _canonical(r)[3:].count(None)):
             if not _valid(db, row, report["book_id"]):
                 raise RuntimeError("Relationship proposal changed during staging")
             key = _canonical(row)
             if _live_relation(db, key) or existing_paronym_review(db, key, dedicated=True):
                 continue
+            if key[2] == "paronym":
+                if narrower(scopes[key[:2]], key[3:]):
+                    continue
+                scopes[key[:2]].add(key[3:])
             why = row.get("review_reason") or row.get("reason", "")
             if not isinstance(why, str):
                 why = ""

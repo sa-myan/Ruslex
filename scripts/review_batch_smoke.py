@@ -879,13 +879,20 @@ def run(check, json_request, anonymous, reviewer, editor):
         (pending_again, "abstain"),
     ]
     save("families", 13, votes)
-    pair = paronym(word("тестпара"), word("тестпары"))
+    # Replaying an explanation must never imply whole-entry approval.
+    x,y = word("тестпара"),word("тестпары")
+    senses = [db.execute("INSERT INTO senses(lexeme_id,meaning) VALUES(?,?)",
+                         (w,f"test meaning {w}")).lastrowid for w in (x,y)]
+    pair = paronym(x,y)
+    db.execute("UPDATE paronym_review_items SET source_sense_id=?,target_sense_id=? WHERE id=?",
+               (*senses,pair))
+    unscoped = paronym(word("тестнеясно"),word("тестясно"))
     annotated = paronym(word("тестзаметка"), word("тестзаметки"))
     db.execute(
         "UPDATE paronym_review_items SET notes='editor note' WHERE id=?", (annotated,)
     )
-    save("paronyms", 13, [(pair, "abstain"), (annotated, "approve")])
-    ids = {"families": {i for i, _ in votes}, "paronyms": {pair, annotated}}
+    save("paronyms", 13, [(pair, "abstain"), (annotated, "approve"), (unscoped,"approve")])
+    ids = {"families": {i for i, _ in votes}, "paronyms": {pair, annotated, unscoped}}
 
     def outstanding(connection, categories):
         for category, item, mark in records(connection, categories):
@@ -933,6 +940,8 @@ def run(check, json_request, anonymous, reviewer, editor):
         booked = {
             fkey(i) for i in [parented, rejected, corrected, group, supplemented]
         } | {f"paronyms:{pair}"}
+        check(row(screen,f"paronyms:{unscoped}")["tier"] != "ready",
+              "An unscoped vote cannot create a whole-entry link in the backlog")
         check(
             set(screen["report"]["selected"]) == booked
             and screen["state"]["count"] == len(booked) + 1
@@ -1028,8 +1037,8 @@ def run(check, json_request, anonymous, reviewer, editor):
         )
         uid, screen = start_auto(backlog=True, escalate=True)
         check(
-            screen["state"]["count"] == 0 and len(screen["report"]["rows"]) == 4,
-            "Repeat operation leaves contested, uncertain and editor-annotated items manual without paid calls",
+            screen["state"]["count"] == 0 and len(screen["report"]["rows"]) == 5,
+            "Repeat operation leaves contested, uncertain, unscoped and editor-annotated items manual without paid calls",
         )
         newer = cli(
             "run", config=dict(model="fixture/newer", backlog=True, escalate=True)

@@ -12,6 +12,7 @@
   import FamilyReview from './FamilyReview.svelte';
   import OcrReview from './OcrReview.svelte';
   import ReferenceReview from './ReferenceReview.svelte';
+  import ReviewChecks from './ReviewChecks.svelte';
   import AIReview from './AIReview.svelte';
 
   type Category = {
@@ -22,6 +23,15 @@
     available: boolean;
   };
   type Inbox = { categories: Category[]; pending: number; deferred: number; note: string };
+  let focusId = $state<number>();
+  function inspect(key: string) {
+    const family = key.startsWith('F');
+    const id = Number(key.slice(1));
+    focusId = family ? id : 2 * id + Number(key.startsWith('P'));
+    if (!family) writeState('rel-kind', '');
+    writeState(family ? 'family-queue' : 'rel-queue:links', 'done');
+    selected = family ? 'families' : 'relationships';
+  }
   let report = $state<Inbox | null>(null);
   let selected = $state(readState('review-category', ''));
   $effect(() => writeState('review-category', selected));
@@ -50,6 +60,7 @@
     if (category === 'ai') void refresh();
   }
   function back(): void {
+    focusId = undefined;
     selected = '';
     void refresh();
   }
@@ -86,6 +97,8 @@
     {#if selected === 'ai' && $canEdit}
       {#if error}<div class="alert alert-error mb-3" role="alert">{error}</div>{/if}
       <AIReview queues={busy || error ? [] : (report?.categories ?? [])} {open} {refresh} />
+    {:else if selected === 'checks' && $canEdit}
+      <ReviewChecks {inspect} />
     {:else if selected === 'references' && $canEdit}
       <ReferenceReview />
     {:else if selected === 'ocr' && $canEdit}
@@ -99,11 +112,11 @@
     {:else if selected === 'meanings' && $canEdit}
       <SenseCleanup />
     {:else if selected === 'paronyms' && $canEdit}
-      <RelationshipReview paronyms />
+      <RelationshipReview unified initialKind="paronym" />
     {:else if selected === 'families' && $canEdit}
-      <FamilyReview />
+      <FamilyReview {focusId} />
     {:else if selected === 'relationships' && $canEdit}
-      <RelationshipReview />
+      <RelationshipReview unified {focusId} />
     {:else}
       <div class="surface p-5">You do not have permission for this review type.</div>
     {/if}
@@ -121,6 +134,9 @@
         </div>
         <div class="flex flex-wrap gap-2">
           {#if $canEdit}
+            <button class="btn btn-outline btn-sm" onclick={() => open('checks')}
+              >Review checks</button
+            >
             <button class="btn btn-outline btn-sm" onclick={() => open('ai')}>AI second pass</button
             >
           {/if}

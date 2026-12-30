@@ -108,7 +108,7 @@ def check_change(db, a, b, kind, sa, sb, *, replacing=None, allow_existing=False
     if reason == "synonym_paronym_conflict":
         raise ValueError(
             "Synonym and paronym conflict for the same meanings. "
-            "Review the existing link or use the dedicated Paronyms queue."
+            "Review the existing link or filter Relationships by Paronyms."
         )
     return True
 

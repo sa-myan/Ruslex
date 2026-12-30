@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import RelationshipReview from '../src/pages/RelationshipReview.svelte';
-import { request } from '../src/lib/http';
+import { request, mutate } from '../src/lib/http';
 
 vi.mock('../src/lib/http', () => ({ request: vi.fn(), mutate: vi.fn() }));
 const requestMock = vi.mocked(request);
@@ -208,3 +208,53 @@ it.each([false, true])(
     });
   },
 );
+
+it('filters combined paronyms and requires a fresh choice after recovery', async () => {
+  const row = {
+    ...item,
+    id: 31,
+    original: 15,
+    category: 'paronyms',
+    relation_type: 'paronym',
+    stale: true,
+    source_sense_id: 41,
+    target_sense_id: null,
+    target_meaning: null,
+    choices: [[{ id: 41, meaning: 'read' }], [{ id: 82, meaning: 'finish reading' }]],
+    synonyms: [
+      { id: 39, source_lexeme_id: 2, source_sense_id: 82, target_sense_id: 41, notes: 'A note' },
+    ],
+    revision: 'current',
+  };
+  requestMock.mockResolvedValue({ installed: true, total: 1, item: row, counts: {} });
+  component = mount(RelationshipReview, { target: document.body, props: { unified: true } });
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Meaning unspecified'));
+  function choose(index: number, value: number) {
+    const el = document.querySelectorAll('select')[index];
+    el.selectedIndex = value;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+  }
+  choose(1, 1);
+  await vi.waitFor(() =>
+    expect(requestMock.mock.calls.at(-1)?.[0]).toBe(
+      '/api/link-review/next?queue=pending&after=0&kind=paronym',
+    ),
+  );
+  const approve = () =>
+    [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Approve'))!;
+  await vi.waitFor(() => expect(approve()?.disabled).toBe(true));
+  choose(2, 1);
+  choose(3, 1);
+  expect(document.body.textContent).toContain('A note');
+  expect(approve().disabled).toBe(false);
+  approve().click();
+  await vi.waitFor(() =>
+    expect(mutate).toHaveBeenCalledWith('/api/link-review/31/decision', 'PATCH', {
+      action: 'approve',
+      notes: '',
+      scope: [41, 82],
+      revision: 'current',
+    }),
+  );
+});

@@ -11,6 +11,64 @@ disconnect. The command prints a run ID before lengthy work. Keep that ID to
 continue. Only one modifying workflow may run at a time. Status and history
 remain available in another terminal.
 
+## Check existing decisions
+
+**Review inbox → Relationships** includes both book and dictionary proposals.
+Use the type filter for paronyms, synonyms, antonyms, aspect pairs, derivations
+or related words. Word families keep their own queue. Previously decided
+lists both sources. R and P identify book and dictionary records with
+independent IDs, histories, notes and undo checks. Exact duplicates share one
+card. A deferral takes priority and an existing decision suppresses a duplicate
+card. Different meaning pairs stay distinct. Source tables and old audits are
+retained, so raw table counts may exceed the number of cards.
+
+An unspecified meaning means that the proposal lacks a selection. A missing
+meaning means the word has no usable active gloss. For a synonym, antonym or
+paronym, fill in missing selections before approving. If the evidence changed,
+select both meanings against the current evidence. Check the synonym
+replacements shown for the selected meanings. A concurrent edit invalidates
+the preview. Defer anything you cannot confirm.
+
+**Review inbox → Review checks** is an editor-only, read-only report.
+It lists missing meanings across visible entries, duplicate and conflicting
+scopes, invalid links, and decisions that may disagree with the current
+dictionary. Some legitimate later edits also trigger warnings. Expand a
+finding and use **Inspect decision** to open its history. Use Undo only after
+checking the evidence. For links without a review record, use the word page.
+New imports record coverage in `book_meaning_gaps.json` before promotion and
+again during aftercare. This includes older entries encountered in the book.
+
+A server-side count needs no model or live writes.
+
+```sh
+./process.sh review-check
+```
+
+For a targeted paid review run the following in an interactive server terminal.
+
+```sh
+./process.sh review-check --ask openai/gpt-6.3-astra
+```
+
+1. The worker previews missing meanings supported by exact textbook excerpts.
+   This includes kept entries with no sense history. Protected entries, deleted
+   or inactive meanings and meaning-dependent reference decisions remain for
+   inspection. Type `SAVE MEANINGS` only if you accept all displayed additions.
+   Enter or noninteractive input skips them. The offline promoter verifies
+   the exact preview and backs up before adding senses. It adds no book links.
+2. An independent check covers individual relationship and family approvals
+   and rejections, questionable live links and selected cases with incomplete
+   meaning scope. It withholds the old verdict and private review notes.
+   It reuses matching checks by evidence, model and prompt. Structural checks
+   cover all visible decisions and the live graph, including automatic links.
+   **AI flags** shows high-confidence disagreements and suggestions, never
+   automatic reversals. A flag is advisory and disappears if its evidence
+   changes. This feature does not evaluate unrelated queues such as OCR.
+3. The normal second pass reuses compatible saved audits and checkpoints,
+   requests outstanding eligible tasks and leaves its preview under
+   **AI second pass**. Inspect it before confirming. No relationship or family
+   changes are saved by this command. Run the same command to resume.
+
 ## Finish a saved batch on the site
 
 Prepare the batch in the server terminal. To leave the results for an editor

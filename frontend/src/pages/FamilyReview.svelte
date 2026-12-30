@@ -42,6 +42,7 @@
     }[];
   };
   type Result = { item: Item | null; total: number; counts: Record<string, number> };
+  let { focusId }: { focusId?: number } = $props();
   let queue = $state(readState('family-queue', 'pending')),
     after = $state(0),
     result = $state<Result | null>(null),
@@ -138,7 +139,13 @@
 >
 {#if queue === 'done'}
   <section class="surface p-4 sm:p-5">
-    <DecisionHistory endpoint="/api/family-review" {details} onUndone={undone} bind:saving={busy} />
+    <DecisionHistory
+      {focusId}
+      endpoint="/api/family-review"
+      {details}
+      onUndone={undone}
+      bind:saving={busy}
+    />
   </section>
 {:else}
   <p class="text-sm opacity-65">{busy ? 'Loading…' : `${result?.total ?? 0} items`}</p>

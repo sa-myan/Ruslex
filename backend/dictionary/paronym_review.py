@@ -79,9 +79,13 @@ def next_review(queue: str = "pending", after: int = 0, *, review_id=None) -> di
             item["target_sense_id"],
         )
         item["preserved_synonym_count"] = len(all_synonyms) - len(item["synonym_links"])
+        try:
+            snapshot = json.loads(item["source_snapshot"])
+        except (ValueError, TypeError):
+            snapshot = None
         item["stale"] = evidence(
             legacy_rows, item["source_lexeme_id"], item["target_lexeme_id"]
-        ) != json.loads(item["source_snapshot"])
+        ) != snapshot
         item["source_pages"] = legacy_rows(
             """SELECT p.id AS page_id,p.pdf_page,p.printed_page,b.title,
                       l.id AS lexeme_id,l.lemma,lp.surface,lp.context
@@ -132,30 +136,7 @@ def _undo(item: dict) -> None:
                 cur.execute(
                     "DELETE FROM lexeme_relations WHERE id=%s", [expected["id"]]
                 )
-        for row in removed:
-            existing = legacy_rows(
-                "SELECT * FROM lexeme_relations WHERE id=%s", [row["id"]]
-            )
-            if existing:
-                raise BadRequest(
-                    "A previous synonym ID is now in use; inspect the relationships before undoing"
-                )
-            cur.execute(
-                """INSERT INTO lexeme_relations(id,source_lexeme_id,target_lexeme_id,relation_type,
-                   source_sense_id,target_sense_id,notes) VALUES(%s,%s,%s,%s,%s,%s,%s)""",
-                [
-                    row[k]
-                    for k in (
-                        "id",
-                        "source_lexeme_id",
-                        "target_lexeme_id",
-                        "relation_type",
-                        "source_sense_id",
-                        "target_sense_id",
-                        "notes",
-                    )
-                ],
-            )
+        restore_synonyms(cur, removed)
         cur.execute(
             """UPDATE paronym_review_items SET review_status='pending',reviewed_at=NULL,
                created_relation='',removed_synonyms='[]' WHERE id=%s""",
@@ -172,6 +153,7 @@ def decide(
     actor="manual",
     explanation=None,
     refined_scope=None,
+    manual_scope=None,
     expected_status=None,
 ) -> dict:
     if not installed():
@@ -200,7 +182,15 @@ def decide(
     removed, created = [], ""
     if action == "approve":
         current = evidence(legacy_rows, a, b)
-        if current != json.loads(item["source_snapshot"]):
+        try:
+            snapshot = json.loads(item["source_snapshot"])
+        except (ValueError, TypeError):
+            snapshot = None
+        if manual_scope is not None:
+            # The unified editor has verified the displayed live revision in
+            # this transaction. Preserve the original proposal for undo.
+            item = dict(item,source_sense_id=manual_scope[0],target_sense_id=manual_scope[1])
+        elif current != snapshot:
             raise BadRequest(
                 "Words, meanings or synonym links changed since the AI audit; run a fresh audit before approving"
             )
@@ -308,3 +298,30 @@ def decide(
             ],
         )
     return {"id": item_id, "status": status, "synonyms_replaced": len(removed)}
+
+
+def restore_synonyms(cur, removed):
+    for row in removed:
+        existing = legacy_rows(
+            "SELECT * FROM lexeme_relations WHERE id=%s", [row["id"]]
+        )
+        if existing:
+            raise BadRequest(
+                "A previous synonym ID is now in use; inspect the relationships before undoing"
+            )
+        cur.execute(
+            """INSERT INTO lexeme_relations(id,source_lexeme_id,target_lexeme_id,relation_type,
+               source_sense_id,target_sense_id,notes) VALUES(%s,%s,%s,%s,%s,%s,%s)""",
+            [
+                row[k]
+                for k in (
+                    "id",
+                    "source_lexeme_id",
+                    "target_lexeme_id",
+                    "relation_type",
+                    "source_sense_id",
+                    "target_sense_id",
+                    "notes",
+                )
+            ],
+        )

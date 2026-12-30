@@ -246,7 +246,7 @@
       {/if}
       {#if queues.length}
         <p class="mt-2 text-sm">
-          {remaining} pending or deferred across families, relationships and paronyms.
+          {remaining} pending or deferred across families and relationships (including paronyms).
         </p>
         {#if open}
           <div class="mt-3 divide-y divide-base-300">

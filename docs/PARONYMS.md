@@ -81,10 +81,13 @@ several audit runs.
 ./process.sh paronyms stage paronyms_all_v1 --confirm
 ```
 
-Open **Review inbox → Paronyms** with Editor permission. The A/R/D/S shortcuts
-approve, reject, defer and skip. In the previously decided queue, U undoes a
-recorded decision. Approval is disabled when definitions or synonym links have
-changed since the audit. A fresh audit supplies current evidence for those pairs.
+Open **Review inbox → Relationships** with Editor permission and choose
+**Paronyms** in the type filter. The A/R/D/S shortcuts approve, reject, defer
+and skip. If evidence changed, select both current meanings again. Review
+the exact synonym links shown for replacement. Other scopes stay intact.
+In **Previously decided**, expand a row to inspect it or use guarded Undo.
+See [Review checks](INTELLIGENT_REVIEW.md#check-existing-decisions) for
+missing meanings and possible mistakes.
 
 Staging can be repeated and can also run while a longer audit is still in progress.
 Existing decisions and notes are preserved. Changes to the live dictionary after a

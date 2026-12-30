@@ -216,6 +216,17 @@ def check_paronym_review(anonymous, reviewer, editor, connections) -> None:
             ],
         )
         item_id = cur.lastrowid
+    key = 2 * item_id + 1
+    unified = f"/api/link-review/{key}/decision"
+    next_link = f"/api/link-review/next?kind=paronym&after={key-1}"
+    check(all(client.get(url).status_code == 403
+              for client in (anonymous,reviewer)
+              for url in (next_link,"/api/link-review/history","/api/review/checks")),
+          "Combined queue and decision checks are editor-only")
+    card = editor.get(next_link).json()["item"]
+    check(card["id"] == key and card["original"] == item_id and card["category"] == "paronyms",
+          "Unified paronym queue uses stable source identity")
+    scope = {"scope":[sid_a,sid_b], "revision":card["revision"]}
     path = f"/api/paronym-review/{item_id}/decision"
     next_path = f"/api/paronym-review/next?after={item_id - 1}"
     try:
@@ -246,6 +257,8 @@ def check_paronym_review(anonymous, reviewer, editor, connections) -> None:
             == 400,
             "Concurrent synonym edits block stale AI approval",
         )
+        check(json_request(editor, "patch", unified, {"action":"approve", **scope}).status_code == 400,
+              "Unified approval checks concurrent synonym edits")
         check(
             len(evidence(legacy_rows, a, b)["synonyms"]) == 2,
             "Stale approval does not remove any synonym",
@@ -256,7 +269,7 @@ def check_paronym_review(anonymous, reviewer, editor, connections) -> None:
                 [first_synonym],
             )
         response = json_request(
-            editor, "patch", path, {"action": "approve", "notes": "Checked meanings"}
+            editor, "patch", unified, {"action": "approve", "notes": "Checked meanings", **scope}
         )
         check(
             response.status_code == 200 and response.json()["synonyms_replaced"] == 1,
@@ -266,6 +279,10 @@ def check_paronym_review(anonymous, reviewer, editor, connections) -> None:
             len(evidence(legacy_rows, a, b)["synonyms"]) == 1,
             "Unrelated whole-entry synonym remains for a separate scope decision",
         )
+        check(editor.get("/api/review/checks").json()["totals"]["links"] > 0
+              and editor.get(f"/api/link-review/history/{key}").json()["item"]["notes"]=="Checked meanings"
+              and any(r["id"]==key for r in editor.get("/api/link-review/history?kind=paronym").json()),
+              "Live checks retain the original notes and precise history ID")
         history = "/api/paronym-review/history"
         check(
             reviewer.get(history).status_code == 403

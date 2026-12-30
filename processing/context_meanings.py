@@ -92,18 +92,19 @@ def removed_sense_ids(db):
     }
 
 
-def _candidates(db, entry_ids, *, review_lists=False, exclusions=None):
+def _candidates(db, entry_ids, *, review_lists=False, exclusions=None, include_kept=False):
     # Never refill a deliberately disabled sense or invalidate an existing
     # membership witness (its fingerprint includes the exact active sense list).
     rows = repair.rows(
         db,
         """SELECT id,lemma,pos,entry_type,human_status,aspect,animacy,notes
-        FROM lexemes l WHERE human_status IN ('unreviewed','followup')
+        FROM lexemes l WHERE (human_status IN ('unreviewed','followup')
+                             OR (? AND human_status='kept'))
         AND (EXISTS(SELECT 1 FROM lexeme_book_refs WHERE lexeme_id=l.id)
              OR EXISTS(SELECT 1 FROM lexeme_book_occurrences
                        WHERE lexeme_id=l.id AND kind='attestation'))
         AND NOT EXISTS(SELECT 1 FROM senses WHERE lexeme_id=l.id)
-        ORDER BY id""",
+        ORDER BY id""", (include_kept,),
     )
     associated = {
         r[0]

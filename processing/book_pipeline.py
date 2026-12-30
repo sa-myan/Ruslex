@@ -475,6 +475,12 @@ def advance(
         )
         if not auto_file.is_file():
             atomic_json(auto_file, auto)
+        from .book_aftercare import book_coverage
+        with read_database(workspace / "candidate.db") as db:
+            coverage = book_coverage(db, book)
+        if coverage["missing"]:
+            announce("coverage", f'{coverage["missing"]} entries have no active meaning. See Review checks after import.')
+        atomic_json(workspace / "book_meaning_gaps.json", coverage)
         atomic_json(
             workspace / "book_completion.json",
             {
@@ -486,6 +492,7 @@ def advance(
                 "relationship_review": len(rel_report["needs_review"]),
                 "construction_proposals": len(construction_report["proposals"]),
                 "auto_review": auto,
+                "meaning_coverage": coverage,
             },
         )
     announce("complete", "AI processing complete; review the promotion plan")

@@ -90,23 +90,12 @@ def summary(*, can_review: bool, can_edit: bool) -> dict:
             "pending": counts.get("pending", 0), "deferred": counts.get("deferred", 0),
             "available": _has("sense_cleanup_items"),
         })
-        if _has("relationship_review_items"):
-            from .relationship_review import counts as relationship_counts
-            counts = relationship_counts()
-        else:
-            counts = {}
+        from . import unified_review
+        counts = unified_review.counts()
         categories.append({
             "id": "relationships", "label": "Relationships",
-            "pending": counts.get("pending", 0), "deferred": counts.get("deferred", 0),
-            "available": _has("relationship_review_items"),
-        })
-        counts = {row["review_status"]: row["n"] for row in legacy_rows(
-            "SELECT review_status,COUNT(*) n FROM paronym_review_items GROUP BY review_status"
-        )} if _has("paronym_review_items") else {}
-        categories.append({
-            "id": "paronyms", "label": "Paronyms",
-            "pending": counts.get("pending", 0), "deferred": counts.get("deferred", 0),
-            "available": _has("paronym_review_items"),
+            "pending": counts["pending"], "deferred": counts["deferred"],
+            "available": _has("relationship_review_items") or _has("paronym_review_items"),
         })
     if can_edit and _has("book_reference_review"):
         from lexicon_core import reference_review

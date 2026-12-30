@@ -33,6 +33,11 @@ def reports():
 
 
 def records(db, categories):
+    allowed = None
+    if {"relationships", "paronyms"}.issubset(categories):
+        from lexicon_core import relationship_audit
+        allowed = {(r["category"], r["original"])
+                   for r in relationship_audit.project(relationship_audit.proposals(db))}
     for category in categories:
         table, key, condition, statuses = queue.selection(category)
         if not queue.table_exists(db, table) or (
@@ -43,6 +48,9 @@ def records(db, categories):
         for raw in repair.rows(
             db, f"SELECT * FROM {table} WHERE {condition} ORDER BY {key}", statuses
         ):
+            if (allowed is not None and category in ("relationships", "paronyms")
+                    and (category, raw[key]) not in allowed):
+                continue
             item = queue.item(db, category, raw[key])
             if item:
                 mark = material(category, item)
