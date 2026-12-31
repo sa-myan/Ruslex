@@ -19,7 +19,7 @@ def preview(request):
     if not latest.is_file():
         return respond({"available": False})
     mode = request.GET.get("mode") or json.loads(latest.read_text())["mode"]
-    if mode not in ("pilot", "full"):
+    if mode not in ("pilot", "full", "previous"):
         raise ValueError("Invalid comparison")
     path = root / (mode + ".json")
     if not path.is_file() or path.is_symlink():
@@ -41,7 +41,38 @@ def preview(request):
             and query != str(row["id"])
         ):
             return False
+        if kind == "queue":
+            return row.get("queued", False)
+        if kind == "unavailable":
+            return not row.get("comparable")
+        if kind.startswith("prefer-"):
+            return (
+                row.get("comparable")
+                and (row.get("judgment") or {}).get("prefer") == kind[7:]
+            )
+        if kind == "technical":
+            return any(
+                t[0] == "semantic"
+                and t[1]
+                in (
+                    "science",
+                    "technology",
+                    "engineering",
+                    "energy",
+                    "industry",
+                    "mathematics",
+                    "medicine",
+                    "safety",
+                    "materials",
+                )
+                for s in row["before"]
+                for t in s.get("tags", [])
+            )
+        if kind == "graph":
+            return bool((row.get("editorial") or {}).get("links"))
         if kind == "ready":
+            if "selection" in row:
+                return row["selection"] in ("B", "C")
             return bool(row["groups"] and not row["hold"])
         if kind == "held":
             return bool(row["hold"])
@@ -59,6 +90,8 @@ def preview(request):
             available=True,
             total=len(rows),
             matches=len(filtered),
+            previous=mode == "previous",
+            has_previous=(root / "previous.json").is_file(),
             has_full=(root / "full.json").is_file(),
             active=(
                 json.loads(pointer.read_text())["revision"]

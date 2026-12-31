@@ -81,6 +81,17 @@ class ContextMeaningTests(unittest.TestCase):
         before = self.live.read_bytes()
 
         def opinion(prompt, *args):
+            from processing.sense_trials import FRESH
+
+            if prompt.startswith(FRESH):
+                self.assertNotIn('"cat"', prompt)
+                self.assertIn("кошек", prompt)
+                return dict(
+                    confidence="low",
+                    reason="Insufficient evidence.",
+                    senses=[],
+                    links=[],
+                )
             self.assertIn("cat", prompt)
             self.assertNotIn("private note", prompt)
             return dict(

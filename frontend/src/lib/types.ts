@@ -207,6 +207,9 @@ export interface ParticipleData {
 }
 
 export interface LearnerGroup {
+  patterns?: string[];
+  tags?: Record<string,string[]>;
+  examples?: {russian:string; english:string}[];
   ids: number[];
   meaning: string;
   alternatives: string[];

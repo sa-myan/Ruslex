@@ -61,3 +61,78 @@ it('compares saved suggestions with a learner view without offering to apply the
     await unmount(view);
   }
 });
+
+it('shows A, B and C independently, includes a source link and separates the vote from any hold', async () => {
+  vi.mocked(request).mockResolvedValue({
+    available: true,
+    mode: 'pilot',
+    total: 1,
+    matches: 1,
+    held: 1,
+    ready: 0,
+    revision: '123456789abc',
+    model: 'astra',
+    calls: 4,
+    reused: 0,
+    preferences: { C: 1 },
+    strategy: 'best',
+    compared: 1,
+    rows: [
+      {
+        id: 200,
+        lemma: 'объект',
+        before: [{ id: 3, meaning: 'subject', patterns: [], readings: [], tags: [] }],
+        action: 'clarify',
+        selection: 'hold',
+        hold: 'An editor has reviewed this word.',
+        examples: 0,
+        links: 1,
+        groups: [{ ids: [3], meaning: 'target', alternatives: [], usage: [] }],
+        passages: 2,
+        fresh: {
+          confidence: 'high',
+          reason: 'The context identifies the target.',
+          senses: [
+            {
+              meaning: 'focus of study',
+              description: '',
+              tags: {},
+              patterns: [],
+              examples: [
+                {
+                  russian: 'Это объект исследования.',
+                  english: 'This is the subject of the study.',
+                },
+              ],
+              evidence: { page: 235, book: 1, pdf: 13 },
+            },
+          ],
+        },
+        judgment: {
+          prefer: 'C',
+          confidence: 'high',
+          reason: 'The fresh reading clarifies the target.',
+          issues: [],
+        },
+      },
+    ],
+  });
+  const view = mount(SenseComparison, { target: document.body });
+  try {
+    flushSync();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('C · Fresh'));
+    for (const part of [
+      'A · Current',
+      'B · Revised',
+      'focus of study',
+      'Это объект исследования.',
+      'An editor has reviewed this word.',
+      'The fresh reading clarifies the target.',
+    ])
+      expect(document.body.textContent).toContain(part);
+    expect(document.querySelector('a[href="/textbook-page/235"]')).toBeTruthy();
+    expect(document.querySelectorAll('button')).toHaveLength(1);
+  } finally {
+    await unmount(view);
+  }
+});

@@ -63,6 +63,10 @@ class ProcessingLauncherTest(unittest.TestCase):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
     def test_sense_comparisons_use_read_only_containers_and_follow_future_books(self):
+        self.assertEqual(self.run_command("senses", "compare").returncode, 0)
+        self.assertIn(
+            "worker python -m processing.learner_senses compare", self.log_lines()[-1]
+        )
         self.assertEqual(self.run_command("senses", "pilot").returncode, 0)
         self.assertIn(
             "worker python -m processing.learner_senses pilot", self.log_lines()[-1]

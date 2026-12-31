@@ -3,7 +3,51 @@
   import { request } from '../lib/http';
   import { errorMessage } from '../lib/errors';
   import type { LearnerGroup } from '../lib/types';
+  type Draft = {
+    reason: string;
+    confidence: string;
+    stress: string;
+    aspect: string;
+    senses: {
+      meaning: string;
+      description: string;
+      patterns: string[];
+      tags: Record<string, string[]>;
+      examples: { russian: string; english: string }[];
+      evidence: { book: number; pdf: number; page: number; printed: number };
+    }[];
+  };
+  const labels: Record<string, string> = {
+    A: 'A · Current',
+    B: 'B · Revised',
+    C: 'C · Fresh',
+    hold: 'Held',
+    review: 'Uncertain',
+    tie: 'Tie',
+  };
   type Card = {
+    fresh?: Draft;
+    selection?: string;
+    judgment?: { prefer: string; reason: string; confidence: string; issues: string[] };
+    problem?: string;
+    revision_hold?: string;
+    passages?: number;
+    editorial?: {
+      links: {
+        kind: string;
+        target: string;
+        reason: string;
+        sense: number;
+        state: string;
+        previous: string[];
+        target_id: number | null;
+      }[];
+      history: { ref: string; status: string }[];
+      checks: string[];
+      families: string[][];
+      readings: string[];
+      aspect: string | null;
+    };
     id: number;
     lemma: string;
     pos: string;
@@ -33,6 +77,12 @@
     revision: string;
     active?: string;
     has_full: boolean;
+    previous?: boolean;
+    has_previous?: boolean;
+    compared?: number;
+    preferences?: Record<string, number>;
+    strategy?: string;
+    queue_counts?: Record<string, number>;
     rows: Card[];
     matches: number;
     total: number;
@@ -111,6 +161,17 @@
     <div class="surface p-4 space-y-3">
       <div class="flex gap-2 flex-wrap items-center">
         <span class="kicker">{report.mode === 'pilot' ? 'Pilot' : 'Full dictionary'}</span>
+        {#if report.has_previous}
+          <button
+            class="btn btn-ghost btn-sm"
+            onclick={() => {
+              mode = report?.previous ? 'pilot' : 'previous';
+              query = '';
+              category = '';
+              void load();
+            }}>{report.previous ? 'Latest pilot' : 'Previous pilot'}</button
+          >
+        {/if}
         {#if report.has_full}
           <button
             class="btn btn-ghost btn-sm"
@@ -125,6 +186,24 @@
           </button>
         {/if}
       </div>
+      {#if report.previous}<p class="text-warning">Archived pilot for comparison only</p>{/if}
+      {#if report.preferences}
+        <p class="text-sm">
+          The same model compares all three versions after drafting C from the textbook alone. Its
+          preferences are advisory.
+        </p>
+        <div class="flex gap-2 flex-wrap text-sm">
+          {#each ['A', 'B', 'C', 'tie', 'review'] as choice}
+            <span class="badge badge-outline"
+              >{labels[choice]} · {report.preferences[choice] ?? 0}</span
+            >
+          {/each}
+        </div>
+        <p class="text-xs opacity-80">
+          {report.compared} complete comparisons · {report.total - (report.compared ?? 0)} incomplete
+          or missing a current meaning · {report.strategy} strategy
+        </p>
+      {/if}
       <p class="text-lg font-semibold">
         {report.total} entries · {report.ready} proposed changes · {report.held} held
       </p>
@@ -135,7 +214,7 @@
         Original meanings, examples and relationships retain their IDs.
       </p>
       <p class="text-xs opacity-70">
-        {report.model} · {report.calls} calls · {report.reused} cached answers · {report.recovered ??
+        {report.model} · {report.calls} calls · {report.reused} entries fully reused · {report.recovered ??
           0} saved suggestions · {report.revision.slice(0, 12)}
       </p>
     </div>
@@ -161,6 +240,15 @@
         }}
       >
         <option value="">All entries</option>
+        {#if report.preferences}
+          {#each Object.entries(labels) as [key, label]}{#if key !== 'hold'}<option
+                value={'prefer-' + key}>Model vote · {label}</option
+              >{/if}{/each}
+          <option value="technical">Technical tags</option>
+          <option value="unavailable">No comparison verdict</option>
+          <option value="graph">Suggested links</option>
+          <option value="queue">New review list</option>
+        {/if}
         <option value="ready">Proposed changes</option>
         <option value="held">Held for review</option>
         <option value="simple">One original meaning</option>
@@ -179,13 +267,20 @@
             rel="noopener noreferrer">{card.lemma} ↗</a
           >
           <span class="opacity-60 text-xs">{card.pos} · #{card.id}</span>
-          <span class="badge badge-outline ml-auto">{actions[card.action]}</span>
+          <span class="badge badge-outline ml-auto"
+            >{card.selection ? labels[card.selection] : actions[card.action]}</span
+          >
         </div>
-        <div class="grid gap-3 md:grid-cols-2 text-sm">
+        <div
+          class={report.preferences
+            ? 'grid gap-3 lg:grid-cols-3 text-sm wrap-anywhere'
+            : 'grid gap-3 md:grid-cols-2 text-sm'}
+        >
           <div class="rounded-xl bg-base-200/60 p-3 space-y-3">
             <h3 class="text-xs font-semibold uppercase tracking-wide">
-              {card.saved_model ? 'Saved suggestion · unconfirmed' : 'Before'}
+              {card.saved_model ? 'A · No live meaning' : 'A · Current'}
             </h3>
+            {#if card.saved_model}<p class="text-warning">Saved suggestion · unconfirmed</p>{/if}
             {#each card.before as s, i}
               <div>
                 <strong>{i + 1}. {s.meaning}</strong>
@@ -205,7 +300,7 @@
           </div>
           <div class="rounded-xl border border-primary/30 p-3 space-y-3">
             <h3 class="text-xs font-semibold uppercase tracking-wide text-primary">
-              Proposed learner view
+              B · Revised · {actions[card.action]}
             </h3>
             {#each card.groups as g, i}
               <div>
@@ -228,9 +323,84 @@
                   ? 'Keep the original meanings and examples.'
                   : 'No replacement proposed.'}
               </p>{/each}
+            <p class="text-xs opacity-80">{card.reason}</p>
+            {#if card.revision_hold && card.revision_hold !== card.hold}<p class="text-xs">
+                B held · {card.revision_hold}
+              </p>{/if}
           </div>
+          {#if report.preferences}
+            <div class="rounded-xl bg-success/5 border border-success/30 p-3 space-y-3">
+              <h3 class="text-xs font-semibold uppercase tracking-wide">
+                C · Fresh · {card.passages} passages
+              </h3>
+              {#if card.fresh}
+                {#if card.fresh.stress || card.fresh.aspect}<p class="font-medium">
+                    {[card.fresh.stress, card.fresh.aspect].filter(Boolean).join(' · ')}
+                  </p>{/if}
+                {#each card.fresh.senses as sense, i}
+                  <div class="space-y-1">
+                    <strong>{i + 1}. {sense.meaning}</strong>
+                    {#if sense.description}<p>{sense.description}</p>{/if}
+                    {#each sense.patterns as pattern}<p class="russian" lang="ru">
+                        {pattern}
+                      </p>{/each}
+                    {#each sense.examples as example}
+                      <div class="pl-2 border-l-2 border-success/40">
+                        <p lang="ru" class="russian">{example.russian}</p>
+                        <p class="opacity-75">{example.english}</p>
+                      </div>
+                    {/each}
+                    <p class="text-xs opacity-80">{Object.values(sense.tags).flat().join(' · ')}</p>
+                    <a
+                      class="link text-xs"
+                      href={'/textbook-page/' + sense.evidence.page}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      >Evidence · Book {sense.evidence.book} · PDF {sense.evidence.pdf} ↗</a
+                    >
+                  </div>
+                {/each}
+                <p class="text-xs opacity-80">{card.fresh.reason}</p>
+              {/if}
+              {#if card.problem}<p>{card.problem}</p>{/if}
+            </div>
+          {/if}
         </div>
-        <p class="text-sm">{card.reason}</p>
+        {#if card.judgment}
+          <div class="text-sm space-y-1">
+            <b>Model vote · {labels[card.judgment.prefer]} · {card.judgment.confidence}</b>
+            <p>{card.judgment.reason}</p>
+            {#each card.judgment.issues as issue}<p>• {issue}</p>{/each}
+          </div>
+        {/if}
+        {#if card.editorial && (card.editorial.links.length || card.editorial.history.length || card.editorial.checks.length || card.editorial.families.length)}
+          <details class="text-sm space-y-2">
+            <summary class="cursor-pointer font-medium"
+              >{card.editorial.links.length} suggested links · {card.editorial.history.length} review
+              records · preview only</summary
+            >
+            {#if card.editorial.families.length}<p>
+                Current families · {card.editorial.families
+                  .map((f) => f.filter(Boolean).join(' · '))
+                  .join(', ')}
+              </p>{/if}
+            {#if card.editorial.checks.length}<p>
+                Check {card.editorial.checks.join(', ')} against {card.editorial.readings.join(
+                  ', ',
+                ) || 'no saved stress'} · {card.editorial.aspect || 'no saved aspect'}
+              </p>{/if}
+            {#each card.editorial.links as link}
+              <div class="border-l-2 pl-2">
+                <b>C{link.sense + 1} · {link.kind.replaceAll('_', ' ')} · {link.target}</b>
+                <p>{link.reason}</p>
+                <small>{link.state} {link.previous.join(', ')}</small>
+              </div>
+            {/each}
+            <p class="text-xs">
+              {card.editorial.history.map((h) => h.ref + ' · ' + h.status).join(' / ')}
+            </p>
+          </details>
+        {/if}
         {#if card.hold}<p class="text-sm pl-2 border-l-2 border-warning">
             <b>Held</b> · {card.hold}
           </p>{/if}
@@ -262,7 +432,7 @@
     {/if}
   {:else if report && !busy}
     <p class="surface p-4">
-      No sample yet. Run <code>./process.sh senses pilot</code> in the server terminal, then refresh.
+      No sample yet. Run <code>./process.sh senses compare</code> in the server terminal, then refresh.
     </p>
   {/if}
 </section>

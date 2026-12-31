@@ -10,6 +10,7 @@ These commands run independently of the website.
 
 | You want to… | Read |
 | --- | --- |
+| Compare current, revised and independently generated meanings | [Three-way pilot](docs/INTELLIGENT_REVIEW.md#compare-the-current-dictionary-revisions-and-independent-drafts) |
 | Run CLI reviews, optional model checks and book imports | [Intelligent review](docs/INTELLIGENT_REVIEW.md) |
 | Track milestones, release criteria and the stabilization checklist | [Release plan](docs/ROADMAP.md) |
 | Understand review queues, optional proofreading and Edit mode | [Review and editing](docs/REVIEW.md) |

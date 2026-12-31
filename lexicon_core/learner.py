@@ -172,6 +172,14 @@ def current(root, db, wid):
             or repair.fingerprint(word) != record["source"]
         ):
             return None
+        if "dependencies" in record:
+            from . import learner_sources
+
+            if (
+                learner_sources.dependencies(db, only=wid).get(wid)
+                != record["dependencies"]
+            ):
+                return None
         ids = [i for g in record["groups"] for i in g["ids"]]
         if sorted(ids) != [s["id"] for s in word["senses"]] or guard(
             word, record["groups"]

@@ -321,17 +321,34 @@
           </div>
           {#if group.alternatives.length}<p>{group.alternatives.join(' · ')}</p>{/if}
           {#each group.usage as note}<p class="text-sm">{note}</p>{/each}
-          {#each originals as original}
-            {#each original.patterns.filter((p) => p.active) as p}
-              <p class="russian text-sm text-primary">{p.pattern}</p>
-            {/each}
-            {#each original.examples.filter((e) => e.active) as example}
+          {#if group.examples}
+            {#if group.tags}<div class="flex gap-1 flex-wrap">
+                {#each Object.values(group.tags).flat() as tag}<span class="badge badge-sm"
+                    >{tag}</span
+                  >{/each}
+              </div>{/if}
+            {#each group.patterns ?? [] as pattern}<p class="russian text-sm text-primary">
+                {pattern}
+              </p>{/each}
+            {#each group.examples as example}
               <div class="pl-3 border-l-2 border-base-300">
-                <p class="russian">{example.russian}</p>
+                <p class="russian" lang="ru">{example.russian}</p>
                 <p class="text-sm opacity-75">{example.english}</p>
               </div>
             {/each}
-          {/each}
+          {:else}
+            {#each originals as original}
+              {#each original.patterns.filter((p) => p.active) as p}
+                <p class="russian text-sm text-primary">{p.pattern}</p>
+              {/each}
+              {#each original.examples.filter((e) => e.active) as example}
+                <div class="pl-3 border-l-2 border-base-300">
+                  <p class="russian">{example.russian}</p>
+                  <p class="text-sm opacity-75">{example.english}</p>
+                </div>
+              {/each}
+            {/each}
+          {/if}
         </section>
       {/each}
     {/if}

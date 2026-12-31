@@ -180,6 +180,26 @@ def run(check, json_request, anonymous, reviewer, editor, connections):
             and not editor.get(comparisons, {"filter": "complex"}).json()["rows"],
             "Sense comparison respects the entry and review filters",
         )
+        sample = dict(
+            item,
+            comparable=True,
+            judgment=dict(prefer="C"),
+            selection="hold",
+            queued=True,
+        )
+        (location / "previous.json").write_text(
+            json.dumps(dict(mode="pilot", rows=[sample]))
+        )
+
+        def filtered(kind):
+            return editor.get(comparisons, {"mode": "previous", "filter": kind}).json()
+
+        check(
+            filtered("prefer-C")["rows"] == [sample]
+            and filtered("queue")["previous"]
+            and not filtered("ready")["matches"],
+            "Model preference and eligibility stay separate for archived pilots",
+        )
     # Attachments share the full textbook permission boundary, including HEAD.
     import hashlib
 

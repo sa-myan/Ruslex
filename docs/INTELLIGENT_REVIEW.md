@@ -11,52 +11,90 @@ disconnect. The command prints a run ID before lengthy work. Keep that ID to
 continue. Only one modifying workflow may run at a time. Status and history
 remain available in another terminal.
 
-## Compare learner meanings before a larger run
+## Compare the current dictionary, revisions and independent drafts
 
-New vocabulary, expression and missing-meaning prompts ask for distinct Russian
-concepts, with translation alternatives, grammar and contextual uses kept together.
-Figurative, technical and stress contrasts still matter. Existing import checkpoints
-and review decisions stay valid. No external dictionary is downloaded.
+Run `./process.sh senses compare` on the server. The older `pilot` name also
+works. This command uses the on-demand worker and a read-only dictionary. It
+can make paid model calls. Default settings are two workers and
+`openai/gpt-6.3-astra`. Use `--workers 1` for lower concurrency. There is no
+automatic fallback to another model. Resume with exactly the same command.
 
-Start with `./process.sh senses pilot`. The default is two workers and
-`openai/gpt-6.3-astra`. Open **Review inbox → Sense comparison** as an editor.
-Compare up to 24 entries, including simple, complex, technical and linked words
-where available. This screen only reads reports. Select **Held for review** to
-inspect uncertain or protected cases. No need to decide every row. Follow a word
-link for the source entry. The sample is deliberately varied and cannot estimate
-how often a change is needed across the whole dictionary.
+Open **Review inbox → Sense comparison** as an editor. There are up to 48
+entries, 24 per page. Selection mixes recurring reference words, long entries,
+simple words, technical terms, linked words and other entry types where
+available. The sample is intentionally varied. Vote shares are descriptive
+and cannot predict how often a model will win across the dictionary.
 
-The terminal prints the revision after each run. Use at least the first 12
-characters. The following operations are separate decisions.
+| Column | What it uses |
+| --- | --- |
+| A · Current | Active stored senses and a sample of their examples. If a meaning is missing, an applicable earlier recovery suggestion is shown separately as unconfirmed. |
+| B · Revised | Existing meanings, examples, grammar, links and evidence. A second call checks eligible changes. |
+| C · Fresh | Only the lemma, part of speech, entry type and up to 12 unmodified OCR windows selected from the source pages. Each meaning must quote its attested form in context. New practice examples are generated separately. |
 
-1. Only after reviewing the sample, use `./process.sh senses full --approve PILOT_REVISION`
-   to prepare the full comparison with the same model. This can make thousands
-   of calls. Refresh the website to inspect the result.
-2. Only if satisfied, run `./process.sh senses publish --confirm FULL_REVISION`.
-   This switches on a reversible reading view. The editor still edits the
-   originals. An entry changed after comparison blocks publication. Regenerate
-   the full plan if needed.
-3. To return to the original view use `./process.sh senses disable --confirm ACTIVE_REVISION`
-   with the revision printed at publication. This also stops import refreshes.
+C receives no old definitions, decisions, model-generated examples, saved
+quotes or answer keys. Source locations still depend on the available book
+references and morphology matches. A literal quotation verifies the wording.
+Interpreting the passage still requires judgment. Follow **Evidence** to see
+the original page. Only after C is generated does a separate call to the same
+model compare all three. Incomplete comparisons stay outside the vote counts.
 
-Only high-confidence groupings and clarifications that pass a separate check
-by the same model can appear in the reading view. Kept and follow-up entries,
-curated definitions, conflicting readings or tags, and merges touching a
-sense-specific link are protected. Splits, missing meanings, saved recovery
-suggestions and disagreements are preview-only. This workflow never writes
-to the dictionary, resolves review queues or modifies an earlier decision.
-An edited entry automatically falls back to its original cards.
+Use **One original meaning**, **Three or more meanings**, **Technical tags**
+and the vote filters to inspect the differences. **New review list** shows
+entries with unresolved meanings or fresh proposals to check. The worker
+compares proposed links, family parents, aspect and stress against current
+records and previous review statuses where available. Existing rejections
+stay in history. The new list is a separate preview. It never empties the live
+inbox or installs generated graph edges, family memberships or pronunciations.
 
-Repeat an interrupted command with the same arguments. Completed answers in
-`/work/audits/learner` are keyed by model, instructions and entry evidence.
-The worker also checks saved review-check proposals against current evidence
-for words without active meanings. They appear as unconfirmed suggestions.
-Previous relationship and family decisions remain in their own audits.
-After publication, book-finish also prepares a new comparison. Unchanged
-answers are reused. If interrupted, use `./process.sh senses refresh`.
-A changed review policy requires a new pilot before continuing.
-Publication always requires the new revision. Disabling the view leaves
-the import guidance, reports and cached answers intact.
+### After reviewing the pilot
+
+Stop after the comparison until you have chosen a strategy. The full run can
+use thousands of model calls. Use the first 12 or more characters of the
+current pilot revision. A pilot from the previous two-column policy cannot
+authorize it.
+
+1. Prepare the full report with `./process.sh senses full --strategy best --approve PILOT_REVISION`.
+   Use the same `--model` if you specified one. All strategies build the
+   comparison. **best** accepts eligible winners from B or C and keeps A on
+   ties. **fresh** limits replacements to eligible C winners. **revised**
+   uses B's independent checks for eligibility regardless of the vote.
+2. Inspect the new report on the site. Only if satisfied, use
+   `./process.sh senses publish --confirm FULL_REVISION`. Offline replay
+   checks current inputs and saved answers before switching the reading view.
+   The original IDs, notes, examples, active links and review decisions remain
+   intact. Edit mode continues to use the originals.
+3. To return to the original cards and stop import refreshes, run
+   `./process.sh senses disable --confirm ACTIVE_REVISION` with the revision
+   printed at publication. Reports and checkpoints remain available.
+
+A new C card can include original definitions, examples, patterns and tags.
+Publication requires high confidence, a favorable check and a complete mapping
+of old meanings to new groups. Missing meanings, splits, unsupported additions,
+kept or follow-up entries and curated definitions are protected. Merges cannot
+cross incompatible readings, labels or sense-specific links. Source changes
+invalidate the affected cards. A changed pilot requires another comparison.
+
+### New books and model upgrades
+
+Vocabulary, expression and missing-meaning prompts already distinguish core
+Russian concepts from contextual translations and grammar. No external
+dictionary is downloaded. After the first publication, book-finish and
+book-import also prepare an incremental full comparison using the published
+model and strategy. The worker reads current entries and reuses matching
+checkpoints. Changed cards still require a separate publication. Resume an
+interrupted refresh with `./process.sh senses refresh`.
+
+For a new model run `./process.sh senses compare --model PROVIDER/MODEL`.
+Review the previous and latest pilots on the site. The published model stays
+in use until a new full plan is explicitly published. A policy change also
+requires a new pilot. Cache keys include the model ID, stage instructions and
+inputs. If a provider silently changes a model behind the same ID, use a
+distinct versioned ID to force a separate trial.
+
+The server retains stage responses, versioned plans and staged review lists
+under `/work/audits/learner`. Only the latest pilot, prior distinct pilot,
+full preview and reading releases need to be visible to the web container.
+No manual file transfer is required.
 
 ## Check existing decisions
 
