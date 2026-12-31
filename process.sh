@@ -178,6 +178,15 @@ case "$command" in
     compose run --rm --no-deps -T worker python -m processing.review_check inspect --model "$model"
     exec python3 -B scripts/intelligent_review.py intelligent-review batch --inbox --ask "$model"
     ;;
+  proofread)
+    if [ "${1:-}" != --help ]; then ensure_state; fi
+    exec python3 -B scripts/proofread.py "$@"
+    ;;
+  book-start)
+    ensure_state
+    python3 -B scripts/proofread.py book-start "$@"
+    compose run --rm --no-deps worker python -m processing.cli book-start "$@"
+    ;;
   intelligent-review|book-import)
     exec python3 -B scripts/intelligent_review.py "$command" "$@"
     ;;
@@ -585,6 +594,7 @@ case "$command" in
   help|-h|--help)
     echo 'senses {compare|pilot|full --strategy best|fresh|revised --approve REV|refresh|publish --confirm REV|disable --confirm REV}'
     echo 'review-check [--ask PROVIDER/MODEL]  Check coverage and past decisions, optionally prepare a second pass'
+    echo 'proofread [PDF_PACK.zip] [--sample | --preview] [--details] [--workers 1|2] [--model PROVIDER/MODEL]'
     echo 'ocr-cleanup [--preview] [--offline | --model PROVIDER/MODEL] [--details]'
     echo 'intelligent-review [run|batch|list|status|show|select|apply|ask|resume|rebuild|promote|corrections|correct] --help'
     echo 'book-import OCR --title TITLE --model PROVIDER/MODEL [--workers 1|2|3]'

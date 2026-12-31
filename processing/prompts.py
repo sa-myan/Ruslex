@@ -73,7 +73,9 @@ abstain with {"id":123,"hold":"short English reason","aspect":null,
 name alone. Prefer an independently supported reading when uses are mixed.
 INPUT: """
 
-PAGE_TASK = """Mine ACTUAL multiword lexical units from the following Russian
+PAGE_TASK = """If supplied, suggested_reading is a PDF-assisted interpretation.
+Every attestation must still quote the literal original markdown.
+Mine ACTUAL multiword lexical units from the following Russian
 textbook pages. Ignore tables of alphabet symbols, exercises made of single
 letters, OCR debris, arbitrary freely formed combinations, and ordinary noun
 government like 'ключи от квартиры'.

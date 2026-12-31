@@ -11,6 +11,7 @@ const markdown = new MarkdownIt({ html: false, breaks: true }).use(katex, {
 
 // Correct only visible text, keeping Markdown destinations and media keys intact.
 markdown.renderer.rules.text = (tokens, index, _options, env) => {
+  if (env?.verbatim) return markdown.utils.escapeHtml(tokens[index].content);
   const { spellings } = env as { spellings?: Record<string, string> };
   return markdown.utils.escapeHtml(russianReading(tokens[index].content, true, spellings));
 };
@@ -53,7 +54,9 @@ export function renderTextbookMarkdown(
   source: string,
   images: Record<string, string> = {},
   spellings: Record<string, string> = {},
+  verbatim = false,
 ): string {
+  if (verbatim) return markdown.render(source, { images, verbatim });
   const env = { images, spellings };
   const tokens = markdown.parse(source, env);
   // Line breaks, paragraphs and table cells split phrases across text nodes.

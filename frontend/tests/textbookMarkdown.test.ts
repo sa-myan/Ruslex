@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { renderTextbookMarkdown } from '../src/lib/textbookMarkdown';
 
 describe('textbook Markdown', () => {
+  it('keeps visible source characters on request while still escaping HTML', () => {
+    const source = 'взбíтыми <div>';
+    const html = renderTextbookMarkdown(source, {}, { взбíтыми: 'взби́тыми' }, true);
+    expect(html).toContain('взбíтыми &lt;div&gt;');
+  });
+
   it('renders exercise numbering, vocabulary tables and dialogue lines with their stress marks', () => {
     const html = renderTextbookMarkdown(
       [

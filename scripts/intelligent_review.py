@@ -513,6 +513,8 @@ def main(argv):
     if options["action"] == "batch":
         return batch(options["config"], machine, inbox=options["inbox"])
     with installation(options["action"] not in READ_ONLY):
+        if options["action"] == "book-import" and source and source.with_suffix(".proof.pdf").is_file():
+            run("./process.sh", "proofread", *argv, stdout=sys.stderr)
         result = advance(options, source)
     display(result, options, machine)
 

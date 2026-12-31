@@ -380,10 +380,19 @@ def import_book(
         "new_forms_for_AI": 0,
         "book_id": book_id,
     }
+    from lexicon_core import proofreading
+    readings = proofreading.Readings()
+    profiles = {}
+    for num, raw in selected:
+        layer = readings.page(title, edition, num, raw)
+        if layer:
+            profiles[num] = proofreading.apply(raw, layer["edits"])
+    counts["proofread_pages_with_edits"] = len(profiles)
     # Discover useful uppercase spellings before caching per-surface analyses:
     # otherwise a later page cannot contribute evidence to a cached analysis.
     abbreviation_hints = set()
-    for _, markdown in selected:
+    for num, raw in selected:
+        markdown = profiles.get(num, raw)
         possible = {
             candidate
             for candidate in re.findall(
@@ -406,7 +415,7 @@ def import_book(
                 )
             counts["pages_skipped"] += 1
             continue
-        tokens = tokenize(markdown)
+        tokens = tokenize(profiles.get(physical, markdown))
         frequencies = Counter(form for form, _ in tokens)
         contexts = {}
         for form, context in tokens:

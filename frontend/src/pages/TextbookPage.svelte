@@ -25,6 +25,8 @@
     pdf_page: number;
     printed_page: number;
     markdown: string;
+    proofread_markdown?: string;
+    corrections?: {before: string; after: string}[];
     ocr_spellings?: Record<string, string>;
     source?: string;
     highlight?: { surface: string; context: string } | null;
@@ -33,6 +35,8 @@
   let page = $state<TextbookPage | null>(null);
   let book = $state<BookContents | null>(null);
   let pageHtml = $state('');
+  let sourceHtml = $state('');
+  let original = $state(false);
   let busy = $state(true);
   let error = $state('');
   let article = $state<HTMLElement>();
@@ -56,7 +60,11 @@
         import('../lib/textbookMarkdown'),
       ]);
       book ??= await request<BookContents>(`/api/books/${value.book_id}/pages`);
-      pageHtml = renderTextbookMarkdown(value.markdown, value.images, value.ocr_spellings);
+      sourceHtml = renderTextbookMarkdown(value.markdown, value.images, {}, true);
+      pageHtml = value.proofread_markdown !== undefined
+        ? renderTextbookMarkdown(value.proofread_markdown, value.images, {}, true)
+        : renderTextbookMarkdown(value.markdown, value.images, value.ocr_spellings);
+      original = !!(value.highlight && value.proofread_markdown !== undefined);
       page = value;
       writeState(`book:${value.book_id}`, value.page_id);
       busy = false;
@@ -113,7 +121,22 @@
         target="_blank"
         rel="noopener noreferrer">Open original PDF page ↗</a
       >{/if}
-    {#if page.ocr_spellings && Object.keys(page.ocr_spellings).length}
+    {#if page.corrections?.length}
+      <div class="flex flex-wrap items-center gap-3 mt-3">
+        <strong class="text-sm">{original ? 'Original OCR' : 'PDF-checked reading'}</strong>
+        <button class="btn btn-sm btn-outline" onclick={() => { original = !original; }}>
+          {original ? 'Show corrected reading' : 'Show original OCR'}
+        </button>
+      </div>
+      <details class="text-sm mt-3">
+        <summary class="cursor-pointer">{page.corrections.length} spelling and text corrections</summary>
+        <ul lang="ru" class="russian mt-2">
+          {#each page.corrections as edit}
+            <li>{edit.before} → {edit.after}</li>
+          {/each}
+        </ul>
+      </details>
+    {:else if page.ocr_spellings && Object.keys(page.ocr_spellings).length}
       <details class="text-sm mt-3">
         <summary class="cursor-pointer">Suggested OCR readings</summary>
         <p class="opacity-75 mt-2">
@@ -132,7 +155,7 @@
       lang="ru"
       class="textbook-markdown russian border-t border-base-300 mt-5 pt-5 break-words leading-relaxed"
     >
-      {@html pageHtml}
+      {@html original ? sourceHtml : pageHtml}
     </article>
   </section>
   <div class="mt-5"><BookNavigation pages={book.pages} pageId={page.page_id} /></div>

@@ -136,6 +136,15 @@ def get(page_id: int, *, reviewer: bool) -> dict:
     conn.ensure_connection()
     if not reviewer:
         result.pop("source", None)
+    from lexicon_core import proofreading
+    layer = proofreading.Readings().page(
+        result["title"], result["edition"], result["pdf_page"], result["markdown"]
+    )
+    if layer:
+        result["proofread_markdown"] = proofreading.apply(result["markdown"], layer["edits"])
+        result["corrections"] = [
+            {"before": e["before"], "after": e["after"]} for e in layer["edits"]
+        ]
     result["ocr_spellings"] = ocr_spellings(result["markdown"])
     result["images"] = {}
     result["original_pdf"] = None

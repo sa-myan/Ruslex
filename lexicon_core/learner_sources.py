@@ -4,7 +4,7 @@ from collections import defaultdict
 from functools import lru_cache
 import re
 
-from . import book_refs, repair
+from . import book_refs, repair, proofreading
 from .russian_text import citation_text, ocr_reading
 
 LIMIT = 12
@@ -30,6 +30,15 @@ def _pattern(surface):
     return re.compile(r"(?<!" + token + ")" + body + "(?!" + token + ")", re.I)
 
 
+def _books(db, readings):
+    if readings.index:
+        return {
+            bid: (title, edition)
+            for bid, title, edition in db.execute("SELECT id,title,edition FROM books")
+        }
+    return {}
+
+
 def sources(db, only=None, extra=None):
     """One page lookup per page, including current attestation-only references.
 
@@ -49,6 +58,8 @@ def sources(db, only=None, extra=None):
             by_page[pid].add((wid, form))
     # Prefer breadth across books, then across forms, before repeated contexts.
     found = defaultdict(list)
+    readings = proofreading.Readings()
+    books = _books(db, readings)
     for pid in sorted(by_page):
         row = db.execute(
             "SELECT book_id,pdf_page,printed_page,markdown FROM pages WHERE id=?",
@@ -57,6 +68,7 @@ def sources(db, only=None, extra=None):
         if not row:
             continue
         book, pdf, printed, raw = row
+        layer = readings.page(*books[book], pdf, raw) if book in books else None
         plain = citation_text(raw)
         forms = defaultdict(list)
         for m in re.finditer(
@@ -92,6 +104,12 @@ def sources(db, only=None, extra=None):
                     continue
                 # Each proposed quote still needs a literal whole-form proof
                 # against this raw window before the draft can be retained.
+                if layer:
+                    reading = proofreading.apply(
+                        raw, layer["edits"], start, end
+                    ).strip()
+                else:
+                    reading = ocr_reading(excerpt)
                 found[wid].append(
                     dict(
                         page=pid,
@@ -101,9 +119,7 @@ def sources(db, only=None, extra=None):
                         surface=surface,
                         raw=excerpt,
                         **(
-                            {"suggested_reading": reading}
-                            if (reading := ocr_reading(excerpt)) != excerpt
-                            else {}
+                            {"suggested_reading": reading} if reading != excerpt else {}
                         ),
                     )
                 )
@@ -131,6 +147,8 @@ def dependencies(db, only=None):
     clause = "" if only is None else " WHERE lexeme_id=?"
     parts = defaultdict(list)
     digests = {}
+    readings = proofreading.Readings()
+    books = _books(db, readings)
     for wid, pid, surface in db.execute(
         f"SELECT lexeme_id,page_id,surface FROM {table}"
         + clause
@@ -143,6 +161,12 @@ def dependencies(db, only=None):
                 (pid,),
             ).fetchone()
             digests[pid] = repair.fingerprint(tuple(row) if row else None)
+            if row and row[0] in books:
+                identity = proofreading.key(*books[row[0]], row[1], row[3])
+                if identity in readings.index:
+                    digests[pid] = repair.fingerprint(
+                        [digests[pid], readings.index[identity]]
+                    )
         parts[wid].append((pid, surface, digests[pid]))
     return {wid: repair.fingerprint(items) for wid, items in parts.items()}
 

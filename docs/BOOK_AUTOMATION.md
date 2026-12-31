@@ -28,6 +28,12 @@ This intentionally does **not** run `./manage.sh deploy`. `./manage.sh test` ope
 
 If you have uncommitted local changes, preserve them first; do not run `git switch` until `git status --short` is clean.
 
+For [visual proofreading](WORD_FORMS.md#proofread-pages-against-private-pdfs),
+run `./process.sh proofread` before comparing senses. For a new import,
+pairing `book.zip` with `book.proof.pdf` opts into paid Astra image checks
+and automatic use of accepted readings before extraction. Leave out the
+companion to keep the ordinary import workflow.
+
 ## Processing a NEW book
 
 Supply a Mistral OCR ZIP, JSON, per-page directory, or page-marked Markdown under `/srv/data/ruslex/ocr/`. Use an identifier unique to this import and a distinct book title for each edition.

@@ -437,7 +437,7 @@ def _run_prompt(command, prompt, *, pipe_command, pipe_input, **kwargs):
         ) from exc
 
 
-def _opencode_once(prompt: str, model: str, executable: str, timeout: int):
+def _opencode_once(prompt: str, model: str, executable: str, timeout: int, *, image=None):
     denied = [{"action": "*", "resource": "*", "effect": "deny"}]
     cfg = {
         "$schema": "https://opencode.ai/config.json",
@@ -466,6 +466,11 @@ def _opencode_once(prompt: str, model: str, executable: str, timeout: int):
             model,
             prompt,
         ]
+        if image is not None:
+            # Attach only the single rendered page in this isolated request.
+            photo = work / "page.jpg"
+            photo.write_bytes(image)
+            command[-1:-1] = ["--file", str(photo)]
         try:
             result, _ = _run_prompt(
                 command, prompt,
@@ -590,7 +595,7 @@ def _antigravity_once(prompt: str, model: str, timeout: int):
     raise ModelResponseError("Antigravity returned an invalid JSON envelope.")
 
 
-def opencode(prompt: str, model: str, executable: str, timeout: int):
+def opencode(prompt: str, model: str, executable: str, timeout: int, *, image=None):
     """Call the requested model, with explicit quota-only fallback if enabled."""
     models = models_for(model)
     scopes = [_scope(m) for m in models]
@@ -645,7 +650,11 @@ def opencode(prompt: str, model: str, executable: str, timeout: int):
                     observed = _deadline(scope)
                     if observed > time.time():
                         continue
-                    if scope == "antigravity":
+                    if image is not None:
+                        if scope == "antigravity":
+                            raise ValueError("Page proofreading requires an image-capable OpenCode model")
+                        response = _opencode_once(request_prompt, actual, executable, timeout, image=image)
+                    elif scope == "antigravity":
                         response = _antigravity_once(request_prompt, actual, timeout)
                     else:
                         response = _opencode_once(request_prompt, actual, executable, timeout)

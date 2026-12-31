@@ -11,6 +11,12 @@ disconnect. The command prints a run ID before lengthy work. Keep that ID to
 continue. Only one modifying workflow may run at a time. Status and history
 remain available in another terminal.
 
+For [visual proofreading](WORD_FORMS.md#proofread-pages-against-private-pdfs),
+run `./process.sh proofread` before comparing senses. For a new import,
+pairing `book.zip` with `book.proof.pdf` opts into paid Astra image checks
+and automatic use of accepted readings before extraction. Leave out the
+companion to keep the ordinary import workflow.
+
 ## Compare the current dictionary, revisions and independent drafts
 
 Run `./process.sh senses compare` on the server. The older `pilot` name also

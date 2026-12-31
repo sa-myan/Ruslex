@@ -158,8 +158,17 @@ def inputs(db, stage: str, *, book: str | None = None,
             sql += " JOIN books b ON b.id=p.book_id WHERE b.title=?"
             values.append(book)
         sql += " ORDER BY p.id"
+        from lexicon_core import proofreading
+        readings = proofreading.Readings()
         for row in db.execute(sql, values):
-            yield {"id": row["id"], "markdown": row["markdown"]}
+            item = {"id": row["id"], "markdown": row["markdown"]}
+            if readings.index:
+                origin = db.execute("""SELECT b.title,b.edition,p.pdf_page FROM pages p
+                    JOIN books b ON p.book_id=b.id WHERE p.id=?""",(row["id"],)).fetchone()
+                layer = readings.page(*origin, row["markdown"])
+                if layer:
+                    item["suggested_reading"] = proofreading.apply(row["markdown"], layer["edits"])
+            yield item
 
 
 def chunks(items, count: int):

@@ -94,6 +94,72 @@ A form can have several valid analyses. A lookup never writes to the lexicon,
 regenerates paradigms or supplies book evidence. Rebuild and deploy the web
 image to install the analyzer. No data backfill is needed for search.
 
+## Proofread pages against private PDFs
+
+For an existing collection put the source ZIP outside the checkout, normally
+at `~/ruslex-originals.zip`. Keep it private. Rebuild the processor and deploy
+the matching reader. Run in tmux on the server.
+
+```sh
+./process.sh proofread --sample  # optional, cached preview only
+./process.sh proofread           # full preview and one confirmation
+```
+
+The ZIP contains the originals and a UTF-8 `manifest.json`. For example,
+one book in a version 1 manifest looks like this. Supply the actual SHA-256
+of the PDF bytes. Each title must identify exactly one edition. First and
+last are inclusive database PDF labels. The physical PDF index is one-based
+and equals that label plus shift. Count is the physical length.
+
+```json
+{"version":1,"books":[{"title":"technical_book2","file":"book-2.pdf",
+"first":3,"last":121,"shift":-2,"count":119,"sha256":"REPLACE_WITH_DIGEST"}]}
+```
+
+Each page sends OCR text and an image to the selected OpenCode model twice
+by default, first for edits and then for a check including the proposed spans.
+These are billable requests or consume subscription quota. The default is
+`openai/gpt-6.3-astra` with one worker. An image-only challenge checks the
+attachment on each pass. Run the same command to resume. Successful answers
+are cached per source, page, prompt and model. A changed model needs new
+checks. Use `--model provider/model` or `--workers 2` to override defaults.
+Run `./process.sh proofread --preview --details` for all edits and findings
+without a save prompt. It makes requests for any uncached work.
+
+Press Enter to stop. Type `SAVE READINGS` to replay the plan offline and
+switch the reading index atomically. Changed pages, a different plan or a
+competing activation invalidate the confirmation. Only convergent, exact,
+non-overlapping edits passing the local filters are eligible. Misaligned,
+uncertain and missing pages are skipped. Other findings can remain on pages
+with accepted edits. Check the report before relying on the reading.
+The image check cannot guarantee a perfect transcription.
+
+The reader offers original OCR and corrected text where edits were saved.
+Raw pages, quotes, dictionary records and previous decisions are unchanged.
+The sense trial uses readings as hints while retaining literal evidence.
+The report includes a limited check for previously present surface forms
+that disappear. Recheck affected links and look for newly recovered words
+before replacing any dictionary. This command does not rebuild the word list.
+
+Under the host's DATA_ROOT, retain `processing/audits/proofread/` for cached
+answers and plans, and back up `processing/status/proofread/` for activated
+pages, prior indexes and the current `active.json`. A database-only backup
+does not include these. To revert while no jobs are running, copy a known
+prior index from `history/` to a temporary file next to `active.json` and
+rename the copy over it. Retain all page records.
+
+### New book imports
+
+Opt in by placing `book.proof.pdf` beside `book.zip`, `book.json` or
+`book.md` before `book-start` or `book-import`. Use a new title and edition
+and ensure shifted OCR page numbers match physical PDF positions. This name
+authorizes two Astra image requests per page plus possible retries, even when
+a different vocabulary model is selected. The worker checks the PDF before
+tokenization and activates eligible readings for the new edition without an
+extra prompt. Uncertain alignment, mismatch or missing page text stops the
+import. Promotion still requires its normal review. Ordinary PDFs and
+directory imports do not trigger this processing.
+
 ## Clean existing OCR-derived entries
 
 After rebuilding the processing image and deploying the matching web version,
