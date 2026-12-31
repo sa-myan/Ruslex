@@ -7,10 +7,11 @@ from pathlib import Path
 import re
 import secrets
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 from lexicon_core import ocr_prose, proofreading, repair
-from .provider import opencode, requested_model_only, response_model
+from .provider import ModelResponseError, opencode, requested_model_only, response_model
 from .storage import atomic_json
 
 RULES = """You proofread Russian textbook OCR against ONE attached printed page.
@@ -92,19 +93,30 @@ def clean(text, limit):
     )
 
 
+class InvalidAssessment(ValueError):
+    """A page-specific schema failure after the image challenge succeeded."""
+
+
 def check(reply, code, count=None):
     if not isinstance(reply, dict) or str(reply.get("code")) != code:
         raise ValueError(
             "Image check failed. Verify image support in the selected OpenCode model."
         )
+    if reply.get("status") not in ("match", "mismatch", "blank", "uncertain"):
+        raise InvalidAssessment("status must be match, mismatch, blank or uncertain")
     issues = reply.get("issues")
-    if (
-        reply.get("status") not in ("match", "mismatch", "blank", "uncertain")
-        or not isinstance(issues, list)
-        or len(issues) > 120
-        or not all(clean(i, 500) for i in issues)
-    ):
-        raise ValueError("Invalid page assessment")
+    if not isinstance(issues, list) or len(issues) > 120:
+        raise InvalidAssessment("issues must be an array of up to 120 strings, or []")
+    # Quoted OCR in a diagnostic can include a non-breaking space or line wrap.
+    # Normalize only whitespace in explanations. Never rewrite a candidate span.
+    issues = [
+        " ".join(i.split()) if isinstance(i, str) and not i.isprintable() else i
+        for i in issues
+    ]
+    if not all(clean(i, 500) for i in issues):
+        raise InvalidAssessment(
+            "each issue must be a nonempty printable string of up to 500 characters"
+        )
     if count is None:
         edits = reply.get("edits")
         if (
@@ -118,7 +130,9 @@ def check(reply, code, count=None):
                 for e in edits
             )
         ):
-            raise ValueError("Invalid edits")
+            raise InvalidAssessment(
+                "edits must be an array of up to 120 objects with before, after and reason strings"
+            )
         return dict(status=reply["status"], issues=issues, edits=edits)
     accept = reply.get("accept")
     if (
@@ -126,7 +140,11 @@ def check(reply, code, count=None):
         or not all(type(i) is int and 0 <= i < count for i in accept)
         or len(set(accept)) != len(accept)
     ):
-        raise ValueError("Invalid verification IDs")
+        raise InvalidAssessment(
+            f"accept must contain unique integer IDs from 0 to {count - 1}, or []"
+            if count
+            else "accept must be [] because there are no candidates"
+        )
     return dict(status=reply["status"], issues=issues, accept=accept)
 
 
@@ -181,36 +199,88 @@ def approved(raw, first, second):
     return sorted(edits, key=lambda e: e["at"])
 
 
-def inspect(job, root, model, provider=opencode, renderer=render, offline=False):
+def inspect(
+    job, root, model, provider=opencode, renderer=render, offline=False, on_reuse=None
+):
     raw = job["raw"]
     identity = job["key"]
     image = None
 
     def ask(prompt, data, count=None):
         nonlocal image
+        # Keep the original request and cache key stable across format retries.
         request = prompt + json.dumps(data, ensure_ascii=False)
         fingerprint = repair.fingerprint(
             ["visual-v1", model, job["digest"], job["physical"], identity, request]
         )
         path = root / "answers" / (fingerprint + ".json")
+        hold = root / "holds" / (fingerprint + ".json")
+        stage = "first pass" if count is None else "verification"
+        label = f"{job['title']} {job['number']} · {stage}"
+
+        def unverified(reason):
+            # A marker can only reproduce a skipped page during offline replay.
+            # It is never an answer and never prevents a fresh online attempt.
+            if not offline:
+                atomic_json(hold, dict(request=fingerprint, reason=reason))
+                print(
+                    f"{label} · held without edits · {reason}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            return dict(
+                status="unverified",
+                issues=[f"{stage} failed · {reason}"],
+                edits=[],
+                accept=[],
+            )
+
         if path.is_file():
             saved = json.loads(path.read_text())
-            return check(saved["answer"], saved["code"], count)
+            result = check(saved["answer"], saved["code"], count)
+            if on_reuse:
+                on_reuse()
+            return result
         if offline:
+            if hold.is_file():
+                marker = json.loads(hold.read_text())
+                if marker.get("request") == fingerprint and clean(
+                    marker.get("reason"), 500
+                ):
+                    return unverified(marker["reason"])
             raise ValueError("Proofreading cache or source changed. Preview again.")
         if image is None:
             image = renderer(job["pdf"], job["physical"])
+        retry = ""
         for attempt in range(3):
             photo, code = stamp(image)
             with requested_model_only():
-                reply = provider(request, model, "opencode", 420, image=photo)
+                try:
+                    reply = provider(
+                        request + retry, model, "opencode", 420, image=photo
+                    )
+                except ModelResponseError:
+                    # OpenCode has already exhausted its own JSON retries.
+                    return unverified("invalid JSON after provider retries")
                 if response_model(model, provider) != model:
                     raise ValueError("Unexpected proofreader model")
             try:
                 result = check(reply, code, count)
-            except ValueError:
+            except ValueError as exc:
                 if attempt == 2:
-                    raise
+                    if isinstance(exc, InvalidAssessment):
+                        return unverified(str(exc))
+                    raise ValueError(f"{label} · {exc}") from exc
+                print(
+                    f"{label} · retry {attempt + 1}/2 · {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                retry = (
+                    f"\nReturn a complete JSON object. Fix this response error: {exc}. "
+                    "Read the new image code. Use short single-line issue descriptions. "
+                    "Use [] for no issues. Keep all uncertain readings unapproved."
+                )
                 continue
             atomic_json(path, dict(code=code, answer=dict(result, code=code)))
             return result
@@ -220,13 +290,18 @@ def inspect(job, root, model, provider=opencode, renderer=render, offline=False)
         dict(id=i, before=e["before"], after=e["after"])
         for i, e in enumerate(first["edits"])
     ]
-    second = ask(SECOND, dict(raw=raw, candidates=candidates), len(candidates))
+    if first["status"] == "unverified":
+        second = dict(status="unverified", issues=["Verification skipped"], accept=[])
+    else:
+        second = ask(SECOND, dict(raw=raw, candidates=candidates), len(candidates))
     changes = approved(raw, first, second)
     status = first["status"] if first["status"] == second["status"] else "uncertain"
     if status == "blank" and raw.strip():
         status = "uncertain"
     if "mismatch" in (first["status"], second["status"]):
         status = "mismatch"
+    if "unverified" in (first["status"], second["status"]):
+        status = "unverified"
     if status == "match" and not raw.strip():
         status = "missing_text"
     if len(candidates) >= 120:

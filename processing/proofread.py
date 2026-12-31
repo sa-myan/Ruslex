@@ -109,17 +109,38 @@ def preview(jobs, root, model, workers, offline=False):
     if not jobs or len({(j["title"], j["number"]) for j in jobs}) != len(jobs):
         raise ValueError("Empty or duplicate pages")
     result = {}
+    reused = failures = 0
 
     def produce(job):
-        return visual_proof.inspect(job, root, model, offline=offline)
+        hits = 0
 
-    def save(job, row):
+        def hit():
+            nonlocal hits
+            hits += 1
+
+        row = visual_proof.inspect(job, root, model, offline=offline, on_reuse=hit)
+        return row, hits
+
+    def save(job, outcome):
+        nonlocal reused, failures
+        row, hits = outcome
+        reused += hits
         result[job["key"]] = row
+        # Avoid spending the rest of a book's quota on a systemic provider issue.
+        failures = failures + 1 if row["status"] == "unverified" else 0
+        if not offline and failures >= 3:
+            raise RuntimeError(
+                "Three consecutive pages failed validation. Paused to limit model calls. "
+                "Valid passes are saved. Rerun proofreading to resume."
+            )
         if not offline and (
-            len(result) <= 3 or len(result) % 10 == 0 or len(result) == len(jobs)
+            len(result) <= 3
+            or len(result) % 10 == 0
+            or len(result) == len(jobs)
+            or failures
         ):
             print(
-                f"{len(result)}/{len(jobs)} pages checked · {job['title']} {job['number']} · {row['status']}",
+                f"{len(result)}/{len(jobs)} pages processed · {job['title']} {job['number']} · {row['status']} · {reused} passes reused",
                 flush=True,
             )
 
@@ -282,7 +303,11 @@ def main():
         ]
         for title, num, e in examples[: None if args.details else 12]:
             print(f"{title} {num} · {e['before']!r} → {e['after']!r}")
-        for status_name in ("mismatch", "missing_text", "uncertain"):
+        if report["counts"].get("unverified"):
+            print(
+                "Unverified pages have no new edits. Rerun to retry incomplete passes."
+            )
+        for status_name in ("mismatch", "missing_text", "uncertain", "unverified"):
             flagged = [
                 f"{r['title']} {r['number']}"
                 for r in report["pages"].values()
@@ -300,6 +325,10 @@ def main():
                         r["first"]["issues"],
                         r["second"]["issues"],
                     )
+        if args.source and report["counts"].get("unverified"):
+            raise ValueError(
+                "Rerun this import to retry unverified pages before extraction."
+            )
         if args.source and any(
             k in report["counts"] for k in ("mismatch", "missing_text", "uncertain")
         ):

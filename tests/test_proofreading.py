@@ -57,7 +57,7 @@ class Proofreading(unittest.TestCase):
             else dict(reply, accept=[0, 1])
         )
 
-    def run_preview(self):
+    def run_preview(self, jobs=None, provider=None):
         original = visual.inspect
         with patch.object(
             visual, "stamp", return_value=(b"jpeg", "12345678")
@@ -65,10 +65,91 @@ class Proofreading(unittest.TestCase):
             visual,
             "inspect",
             side_effect=lambda *args, **kwargs: original(
-                *args, **kwargs, provider=self.answer, renderer=lambda *a: object()
+                *args,
+                **kwargs,
+                provider=provider or self.answer,
+                renderer=lambda *a: object()
             ),
         ):
-            return proofread.preview([self.job], self.root, "test/model", 1)
+            return proofread.preview(jobs or [self.job], self.root, "test/model", 1)
+
+    def test_bad_verification_preserves_first_pass_and_later_pages(self):
+        jobs = [
+            self.job,
+            proofread.page("test", "", 61, 59, RAW + "!", self.job["pdf"], "pdf"),
+        ]
+
+        def malformed(prompt, *args, **kwargs):
+            result = self.answer(prompt, *args, **kwargs)
+            if prompt.startswith(visual.SECOND) and RAW + "!" not in prompt:
+                result["issues"] = {"bad": "shape"}
+            return result
+
+        report = self.run_preview(jobs, malformed)
+        self.assertEqual(len(self.calls), 6)
+        self.assertIn("issues must be an array", self.calls[2])
+        self.assertEqual(report["counts"], {"unverified": 1, "match": 1})
+        self.assertEqual(report["held"], [["test", 60]])
+        self.assertEqual(report["pages"][self.job["key"]]["edits"], [])
+        self.assertEqual(report["changes"], 2)
+        self.assertEqual(
+            proofread.preview(jobs, self.root, "test/model", 1, True), report
+        )
+        proofread.activate(
+            report, self.status, report["revision"], repair.fingerprint({})
+        )
+        self.assertEqual(list(proofreading.Readings().index), [jobs[1]["key"]])
+        self.calls.clear()
+        recovered = self.run_preview(jobs)
+        self.assertEqual(len(self.calls), 1)
+        self.assertTrue(self.calls[0].startswith(visual.SECOND))
+        self.assertEqual(recovered["changes"], 4)
+        self.assertEqual(
+            proofread.preview(jobs, self.root, "test/model", 1, True), recovered
+        )
+        self.assertNotEqual(report["revision"], recovered["revision"])
+
+    def test_failed_first_pass_skips_verification_and_stops_repeated_failures(self):
+        def invalid(*args, **kwargs):
+            raise visual.ModelResponseError("bad JSON")
+
+        jobs = [
+            proofread.page("test", "", i, i, RAW, self.job["pdf"], "pdf")
+            for i in range(1, 5)
+        ]
+        report = self.run_preview(jobs[:1], invalid)
+        self.assertEqual(report["counts"], {"unverified": 1})
+        self.assertEqual(report["changes"], 0)
+        self.assertEqual(
+            proofread.preview(jobs[:1], self.root, "test/model", 1, True), report
+        )
+        with self.assertRaisesRegex(RuntimeError, "Three consecutive"):
+            self.run_preview(jobs, invalid)
+        self.assertEqual(len(list((self.root / "holds").glob("*.json"))), 3)
+
+    def test_image_failure_and_infrastructure_errors_still_stop(self):
+        with self.assertRaisesRegex(ValueError, "Image check failed"):
+            self.run_preview(provider=lambda *a, **kw: dict(code="00000000"))
+
+        def failure(*args, **kwargs):
+            raise OSError("storage failure")
+
+        with self.assertRaises(OSError):
+            self.run_preview(provider=failure)
+        self.assertFalse((self.root / "holds").exists())
+
+    def test_whitespace_normalization_is_limited_to_diagnostics(self):
+        edit = dict(EDITS[0], before="Адресъ\nмузея")
+        result = visual.check(
+            dict(
+                code="1", status="match", issues=["OCR\nline\u00a0wrap"], edits=[edit]
+            ),
+            "1",
+        )
+        self.assertEqual(result["issues"], ["OCR line wrap"])
+        self.assertEqual(result["edits"][0]["before"], "Адресъ\nмузея")
+        with self.assertRaisesRegex(visual.InvalidAssessment, "status"):
+            visual.check(dict(code="1", status="ok", issues=[], edits=[]), "1")
 
     def test_preview_replay_offline_and_evidence(self):
         before = self.db.read_bytes()

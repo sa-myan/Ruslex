@@ -126,6 +126,17 @@ checks. Use `--model provider/model` or `--workers 2` to override defaults.
 Run `./process.sh proofread --preview --details` for all edits and findings
 without a save prompt. It makes requests for any uncached work.
 
+On resume the page counter starts at the beginning while the worker checks
+its cache. The passes reused counter counts individual cached answers.
+A failed verification leaves the first pass available. After bounded retries
+an isolated malformed response marks the page `unverified` and processing
+continues. That page contributes no edits. A later preview retries the missing
+pass. Offline replay uses the failure record only to reproduce a skipped
+page. Three consecutive unverified pages pause the run to limit wasted
+requests. Image challenge failures after retries and infrastructure errors
+still stop the run. A new book with unverified pages waits for a successful
+retry before extraction.
+
 Press Enter to stop. Type `SAVE READINGS` to replay the plan offline and
 switch the reading index atomically. Changed pages, a different plan or a
 competing activation invalidate the confirmation. Only convergent, exact,
