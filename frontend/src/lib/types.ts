@@ -206,7 +206,15 @@ export interface ParticipleData {
   derived: ParticipleChild[];
 }
 
+export interface LearnerGroup {
+  ids: number[];
+  meaning: string;
+  alternatives: string[];
+  usage: string[];
+}
+
 export interface Entry extends Summary {
+  learner_groups?: LearnerGroup[];
   lexical_links?: {id: number; lemma: string; pos: string; role: string; canonical: boolean}[];
   families?: {
     id: number;

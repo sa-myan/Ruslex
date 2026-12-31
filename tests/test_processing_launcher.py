@@ -62,6 +62,30 @@ class ProcessingLauncherTest(unittest.TestCase):
     def log_lines(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
+    def test_sense_comparisons_use_read_only_containers_and_follow_future_books(self):
+        self.assertEqual(self.run_command("senses", "pilot").returncode, 0)
+        self.assertIn(
+            "worker python -m processing.learner_senses pilot", self.log_lines()[-1]
+        )
+        self.assertEqual(
+            self.run_command("senses", "publish", "--confirm", "a" * 12).returncode, 0
+        )
+        self.assertIn(
+            "rehearsal python -m processing.learner_senses publish",
+            self.log_lines()[-1],
+        )
+        marker = self.data / "processing" / "status" / "learner" / "active.json"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("{}")
+        result = self.run_command(
+            "book-finish", "test_book", "--confirm", "--workers", "1"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "worker python -m processing.learner_senses refresh --workers 1",
+            self.log_lines()[-1],
+        )
+
     def test_review_checks_default_to_no_network_or_writes(self):
         result = self.run_command("review-check")
         self.assertEqual(result.returncode, 0, result.stderr)

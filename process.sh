@@ -126,9 +126,28 @@ finish_dictionary() {
   return 1
 }
 
+# The first published release enables incremental, preview-only maintenance.
+refresh_learner_senses() {
+  state_path=$(state_directory)
+  if [ -f "${state_path%/state}/status/learner/active.json" ]; then
+    compose run --rm --no-deps -T worker python -m processing.learner_senses refresh --workers "$1" ||
+      echo 'Book saved. Resume the separate sense comparison with ./process.sh senses refresh.' >&2
+  fi
+}
+
 command=${1:-help}
 shift || true
 case "$command" in
+  senses)
+    case "${1:-}" in
+      pilot|full|refresh)
+        ensure_state
+        compose run --rm --no-deps -T worker python -m processing.learner_senses "$@" ;;
+      publish|disable)
+        compose run --rm --no-deps -T rehearsal python -m processing.learner_senses "$@" ;;
+      *) echo 'Usage: ./process.sh senses {pilot|full --approve REV|refresh|publish --confirm REV|disable --confirm REV}' >&2; exit 2 ;;
+    esac
+    ;;
   review-check)
     if [ "$#" -eq 0 ]; then
       compose run --rm --no-deps -T rehearsal python -m processing.review_check inspect
@@ -511,10 +530,12 @@ case "$command" in
       compose run --rm --no-deps promoter python -m processing.cli identity-audit apply "$name" --scope imported-gaps --confirm
     fi
     if [ -n "${RUSLEX_REVIEWED_BOOK:-}" ]; then
+      refresh_learner_senses "${2:-2}"
       echo "Imported book. Preparing the separate inbox review."
       exit 0
     fi
     finish_dictionary "$reference_model" "${2:-2}" "" "$name"
+    refresh_learner_senses "${2:-2}"
     echo 'Book finish succeeded. Full audit saved in /work/audits/dictionary-review/latest.json.'
     ;;
   book-aftercare)
@@ -524,6 +545,7 @@ case "$command" in
     compose run --rm --no-deps promoter python -m processing.cli promote "$@"
     ;;
   help|-h|--help)
+    echo 'senses {pilot|full --approve REV|refresh|publish --confirm REV|disable --confirm REV}'
     echo 'review-check [--ask PROVIDER/MODEL]  Check coverage and past decisions, optionally prepare a second pass'
     echo 'intelligent-review [run|batch|list|status|show|select|apply|ask|resume|rebuild|promote|corrections|correct] --help'
     echo 'book-import OCR --title TITLE --model PROVIDER/MODEL [--workers 1|2|3]'

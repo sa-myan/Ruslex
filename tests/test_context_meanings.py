@@ -73,6 +73,41 @@ class ContextMeaningTests(unittest.TestCase):
             kw.setdefault("provider", respond)
         return cm.execute(self.live, self.work, self.backups, action=action, **kw)
 
+    def test_unapplied_meaning_survives_into_learner_pilot(self):
+        from processing import learner_senses
+
+        self.work = self.live.parent / "audits" / "review-check" / "context-meanings"
+        self.command("run")
+        before = self.live.read_bytes()
+
+        def opinion(prompt, *args):
+            self.assertIn("cat", prompt)
+            self.assertNotIn("private note", prompt)
+            return dict(
+                action="keep", confidence="high", reason="Ordinary use.", groups=[]
+            )
+
+        report = learner_senses.run(
+            self.live, self.live.parent, "pilot", provider=opinion
+        )
+        self.assertEqual(report["held"], 1)
+        row = json.loads(
+            (self.live.parent / "status" / "learner" / "pilot.json").read_text()
+        )["rows"][0]
+        self.assertEqual(row["saved_model"], MODEL)
+        self.assertEqual(row["before"][0]["meaning"], "cat")
+        full = learner_senses.run(
+            self.live,
+            self.live.parent,
+            "full",
+            approve=report["revision"],
+            provider=opinion,
+        )
+        self.assertEqual(full["recovered"], 1)
+        self.assertEqual(full["ready"], 0)
+        self.assertEqual(full["calls"], 0)
+        self.assertEqual(before, self.live.read_bytes())
+
     def test_review_check_requires_exact_preview_and_never_adds_membership(self):
         from processing import review_check
         with patch.object(review_check, "WORK", self.work.parent), patch.object(

@@ -6,7 +6,7 @@ from django.http import FileResponse, HttpResponse
 from django.conf import settings
 from accounts import api as accounts
 from dictionary import api as dictionary
-from dictionary import decision_history
+from dictionary import decision_history, learner_api
 from dictionary import backlog_api, exception_review_api, family_api, reference_review_api
 
 
@@ -92,6 +92,7 @@ urlpatterns = [
     path("api/lexemes/<int:word_id>/reference-pages", dictionary.ref_pages),
     path("api/textbook-pages/<int:page_id>", dictionary.textbook_page),
     path("api/review/next", dictionary.next_review),
+    path("api/review/senses", learner_api.preview),
     path("api/review/checks", decision_history.checks),
     path("api/review/inbox", dictionary.review_inbox),
     path("api/review/backlog", backlog_api.backlog),

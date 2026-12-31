@@ -150,6 +150,36 @@ def run(check, json_request, anonymous, reviewer, editor, connections):
     db = connections["lexicon"]
     db.ensure_connection()
     sql = db.connection
+    comparisons = "/api/review/senses"
+    check(
+        editor.get(comparisons).status_code == 200
+        and all(
+            client.get(comparisons).status_code == 403
+            for client in (anonymous, reviewer)
+        )
+        and editor.post(comparisons).status_code in (403, 405),
+        "Only editors can inspect sense comparisons and the web cannot start a job",
+    )
+    # A disposable worker report exercises the browser's exact filter and page shape.
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from django.test import override_settings
+
+    with TemporaryDirectory() as tmp, override_settings(DATA_DIR=Path(tmp)):
+        location = Path(tmp) / "processing-status" / "learner"
+        location.mkdir(parents=True)
+        (location / "latest.json").write_text(json.dumps({"mode": "pilot"}))
+        item = dict(id=643, lemma="русско-китайский", hold="Pending", before=[{}, {}])
+        (location / "pilot.json").write_text(
+            json.dumps(dict(mode="pilot", rows=[item]))
+        )
+        data = editor.get(comparisons, {"q": "643", "filter": "held"}).json()
+        check(
+            data["rows"] == [item]
+            and data["matches"] == 1
+            and not editor.get(comparisons, {"filter": "complex"}).json()["rows"],
+            "Sense comparison respects the entry and review filters",
+        )
     # Attachments share the full textbook permission boundary, including HEAD.
     import hashlib
 
@@ -237,6 +267,25 @@ def run(check, json_request, anonymous, reviewer, editor, connections):
     )
     eid = example.json()["id"]
     repair.set_origin(sql, "examples", eid, "ai", "synthetic/model")
+    from lexicon_core import learner
+
+    with TemporaryDirectory() as tmp, override_settings(DATA_DIR=Path(tmp)):
+        location = Path(tmp) / "processing-status" / "learner"
+        rev = "a" * 64
+        folder = location / "releases" / rev
+        folder.mkdir(parents=True)
+        (location / "active.json").write_text(json.dumps(dict(revision=rev)))
+        snap = learner.snapshots(sql, wid)[wid]
+        card = dict(
+            schema=learner.SCHEMA,
+            source=repair.fingerprint(snap),
+            groups=[dict(ids=[meaning])],
+        )
+        (folder / f"{wid}.json").write_text(json.dumps(card))
+        check(
+            "learner_groups" not in anonymous.get(route).json(),
+            "Manual meanings retain their original cards",
+        )
     response = anonymous.get(route).json()
     value = response["senses"][0]["examples"][0]
     check(

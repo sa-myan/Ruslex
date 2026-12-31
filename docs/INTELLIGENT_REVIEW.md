@@ -11,6 +11,53 @@ disconnect. The command prints a run ID before lengthy work. Keep that ID to
 continue. Only one modifying workflow may run at a time. Status and history
 remain available in another terminal.
 
+## Compare learner meanings before a larger run
+
+New vocabulary, expression and missing-meaning prompts ask for distinct Russian
+concepts, with translation alternatives, grammar and contextual uses kept together.
+Figurative, technical and stress contrasts still matter. Existing import checkpoints
+and review decisions stay valid. No external dictionary is downloaded.
+
+Start with `./process.sh senses pilot`. The default is two workers and
+`openai/gpt-6.3-astra`. Open **Review inbox → Sense comparison** as an editor.
+Compare up to 24 entries, including simple, complex, technical and linked words
+where available. This screen only reads reports. Select **Held for review** to
+inspect uncertain or protected cases. No need to decide every row. Follow a word
+link for the source entry. The sample is deliberately varied and cannot estimate
+how often a change is needed across the whole dictionary.
+
+The terminal prints the revision after each run. Use at least the first 12
+characters. The following operations are separate decisions.
+
+1. Only after reviewing the sample, use `./process.sh senses full --approve PILOT_REVISION`
+   to prepare the full comparison with the same model. This can make thousands
+   of calls. Refresh the website to inspect the result.
+2. Only if satisfied, run `./process.sh senses publish --confirm FULL_REVISION`.
+   This switches on a reversible reading view. The editor still edits the
+   originals. An entry changed after comparison blocks publication. Regenerate
+   the full plan if needed.
+3. To return to the original view use `./process.sh senses disable --confirm ACTIVE_REVISION`
+   with the revision printed at publication. This also stops import refreshes.
+
+Only high-confidence groupings and clarifications that pass a separate check
+by the same model can appear in the reading view. Kept and follow-up entries,
+curated definitions, conflicting readings or tags, and merges touching a
+sense-specific link are protected. Splits, missing meanings, saved recovery
+suggestions and disagreements are preview-only. This workflow never writes
+to the dictionary, resolves review queues or modifies an earlier decision.
+An edited entry automatically falls back to its original cards.
+
+Repeat an interrupted command with the same arguments. Completed answers in
+`/work/audits/learner` are keyed by model, instructions and entry evidence.
+The worker also checks saved review-check proposals against current evidence
+for words without active meanings. They appear as unconfirmed suggestions.
+Previous relationship and family decisions remain in their own audits.
+After publication, book-finish also prepares a new comparison. Unchanged
+answers are reused. If interrupted, use `./process.sh senses refresh`.
+A changed review policy requires a new pilot before continuing.
+Publication always requires the new revision. Disabling the view leaves
+the import guidance, reports and cached answers intact.
+
 ## Check existing decisions
 
 **Review inbox → Relationships** includes both book and dictionary proposals.

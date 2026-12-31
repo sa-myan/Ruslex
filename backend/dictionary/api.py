@@ -139,6 +139,16 @@ def lexeme(request, word_id: int):
         )
         if result["human_status"] == "hidden" and not has_review(request.user):
             return respond({"detail": "Entry not available"}, 404)
+        from lexicon_core import learner
+        from .query_helpers import LEXICON
+
+        groups = learner.current(
+            settings.DATA_DIR / "processing-status" / "learner",
+            connections[LEXICON].connection,
+            result["id"],
+        )
+        if groups:
+            result["learner_groups"] = groups
         return respond(result)
 
     if request.method == "DELETE":

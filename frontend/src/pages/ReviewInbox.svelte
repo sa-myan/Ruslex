@@ -12,6 +12,7 @@
   import FamilyReview from './FamilyReview.svelte';
   import OcrReview from './OcrReview.svelte';
   import ReferenceReview from './ReferenceReview.svelte';
+  import SenseComparison from './SenseComparison.svelte';
   import ReviewChecks from './ReviewChecks.svelte';
   import AIReview from './AIReview.svelte';
 
@@ -97,6 +98,8 @@
     {#if selected === 'ai' && $canEdit}
       {#if error}<div class="alert alert-error mb-3" role="alert">{error}</div>{/if}
       <AIReview queues={busy || error ? [] : (report?.categories ?? [])} {open} {refresh} />
+    {:else if selected === 'senses' && $canEdit}
+      <SenseComparison />
     {:else if selected === 'checks' && $canEdit}
       <ReviewChecks {inspect} />
     {:else if selected === 'references' && $canEdit}
@@ -134,6 +137,9 @@
         </div>
         <div class="flex flex-wrap gap-2">
           {#if $canEdit}
+            <button class="btn btn-outline btn-sm" onclick={() => open('senses')}
+              >Sense comparison</button
+            >
             <button class="btn btn-outline btn-sm" onclick={() => open('checks')}
               >Review checks</button
             >

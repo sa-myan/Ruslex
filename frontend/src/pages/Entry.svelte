@@ -311,17 +311,55 @@
       </form>
     {/if}
 
-    {#each visibleSenses as sense (sense.id)}
-      <SenseCard
-        {entry}
-        {sense}
-        {refresh}
-        {availableTags}
-        {reloadTags}
-        onSaved={showSaved}
-        onSaveStart={clearNotice}
-      />
-    {/each}
+    {#if entry.learner_groups?.length && !$editMode}
+      {#each entry.learner_groups as group, i}
+        {@const originals = visibleSenses.filter((s) => group.ids.includes(s.id))}
+        <section class="surface p-4 sm:p-5 mb-3 space-y-3">
+          <div class="flex gap-2 items-center flex-wrap">
+            <h4 class="text-lg font-semibold">{i + 1}. {group.meaning}</h4>
+            <span class="badge badge-outline badge-sm">AI learner view</span>
+          </div>
+          {#if group.alternatives.length}<p>{group.alternatives.join(' · ')}</p>{/if}
+          {#each group.usage as note}<p class="text-sm">{note}</p>{/each}
+          {#each originals as original}
+            {#each original.patterns.filter((p) => p.active) as p}
+              <p class="russian text-sm text-primary">{p.pattern}</p>
+            {/each}
+            {#each original.examples.filter((e) => e.active) as example}
+              <div class="pl-3 border-l-2 border-base-300">
+                <p class="russian">{example.russian}</p>
+                <p class="text-sm opacity-75">{example.english}</p>
+              </div>
+            {/each}
+          {/each}
+        </section>
+      {/each}
+    {/if}
+    {#snippet originalCards()}
+      {#if entry}
+        {#each visibleSenses as sense (sense.id)}
+          <SenseCard
+            {entry}
+            {sense}
+            {refresh}
+            {availableTags}
+            {reloadTags}
+            onSaved={showSaved}
+            onSaveStart={clearNotice}
+          />
+        {/each}
+      {/if}
+    {/snippet}
+    {#if entry.learner_groups?.length && !$editMode}
+      <details>
+        <summary class="cursor-pointer font-semibold py-2"
+          >Original meanings, tags and relationships</summary
+        >
+        {@render originalCards()}
+      </details>
+    {:else}
+      {@render originalCards()}
+    {/if}
   {/if}
 
   {#if entry.entry_type === 'word' || entry.entry_type === 'abbreviation'}

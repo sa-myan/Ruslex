@@ -1,10 +1,11 @@
 """Model prompts and validation vocabularies, adapted from v3."""
 import json
 from . import place_glosses
+from lexicon_core.learner import POLICY
 import re
 from .taxonomy import TAG_GROUPS
 
-BASE_PROMPT = place_glosses.GUIDANCE + """Paronyms are similar-sounding, confusable words with different meanings or usage.
+BASE_PROMPT = place_glosses.GUIDANCE + POLICY + """Paronyms are similar-sounding, confusable words with different meanings or usage.
 Use paronym rather than synonym for that relationship.
 You are an expert Russian lexicographer creating a trustworthy
 English-language A1–B1+ learner dictionary. Do not transliterate Russian.
@@ -34,7 +35,10 @@ otherwise English explanation is permitted. Do not write Russian definitions.
 English example translations must contain no Cyrillic. Give 1–3 natural
 complete Russian example sentences per sense,
 each accompanied by its own English translation (separate fields).
-Avoid needless rare meanings and tiny sense splits; prefer everyday meanings.
+Within each sense put alternative English equivalents in meaning, separated by
+semicolons. Put contextual distinctions in description, grammar in patterns and
+collocations in examples. Before submitting, consolidate redundant senses and
+re-check every source_sense_index against the final ordering.
 For grammatical patterns use EXACTLY this consistent learner format:
 'ключ от чего? (род.)'; 'ключ к чему? (дат.)';
 'помогать кому? (дат.)'; 'зависеть от кого/чего? (род.)';
