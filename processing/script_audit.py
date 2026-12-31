@@ -168,6 +168,10 @@ def trace(db, page_id, quote, root):
         export="unavailable",
         mixed_tokens=len(tokens),
         spellings={t: ru.ocr_reading(t) for t in sorted(set(tokens))[:30]},
+        contextual_readings={
+            phrase: ru.ocr_reading(phrase)
+            for phrase in sorted({p for p, _ in ru.context_readings(raw).values()})
+        },
     )
     if quote:
         result.update(

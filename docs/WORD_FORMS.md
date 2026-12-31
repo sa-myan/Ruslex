@@ -159,6 +159,22 @@ The report counts all affected tokens under `normalized_with_context`,
 including the second word of the postcard phrase. A zero remaining count
 only measures mixed scripts. OCR can still contain Cyrillic spelling errors.
 
+Context can cross wrapped lines and table cells. For example, `приéхали в Москвý`
+gives `прие́хали в Москву́`, while `музéе Москвý` gives `музе́е Москвы́`. An
+isolated `Москвý` remains ambiguous. Page traces list phrase readings under
+`contextual_readings` separately from isolated token suggestions. Corrections
+that would add letters, such as `искýстве` → `иску́сстве`, do not extend a
+citation or shift subsequent offsets.
+
+The audit separates recognized exercise fragments and historical spellings
+from unknown tokens. The total equals `automatically_normalized_for_reading`
+plus `preserved_verbatim` plus `remaining_mixed_tokens`. See
+`preserved_by_reason` for the breakdown and `--details` for the excerpts.
+The importer skips both halves of recognized syllable drills and blanks such
+as `вýста...ка`. It never fills in the missing letter for the learner.
+Historical cues such as ѣ and a final ъ help identify older uses of і.
+These cues do not establish whether the printed book used that spelling.
+
 Open **Suggested OCR readings** on the textbook page or expand the original
 OCR below a corrected passage in reference review. The private
 `russian-cleanup --details` output includes page numbers, exact surrounding

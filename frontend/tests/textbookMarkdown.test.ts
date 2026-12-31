@@ -97,3 +97,30 @@ it('limits a contextual reading to the whole phrase in visible text', () => {
   expect(html).toContain('Вот ключú. <strong>ключи́ от ко́мнаты</strong>');
   expect(html).toContain('сверхключú от ко́мнаты. ключú от ко́мнаты-студии.');
 });
+
+it('reads wrapped OCR, lists and table cells without touching code or other occurrences', () => {
+  const row = 'слýшать по слýшать | слýшал | по слýшал';
+  const menu = 'салáт\n\nсыр\n\nмýсо';
+  const city = 'знáет\nМосквý';
+  const html = renderTextbookMarkdown(
+    [
+      city,
+      'из Москвý',
+      menu,
+      '| A | B | C |\n|---|---|---|\n| ' + row + ' |',
+      '~~~\n' + city + '\n~~~',
+    ].join('\n\n'),
+    {},
+    {
+      [city]: 'зна́ет\nМоскву́',
+      [menu]: 'сала́т\n\nсыр\n\nмя́со',
+      [row]: 'слу́шать по слу́шать | слу́шал | по слу́шал',
+    },
+  );
+  expect(html).toContain('Москву́');
+  expect(html).toContain('из Москвý');
+  expect(html).toContain('<p>мя́со</p>');
+  expect(html).toContain('<td>слу́шать по слу́шать</td>');
+  expect(html).toContain('<td>по слу́шал</td>');
+  expect(html).toContain('<code>' + city);
+});

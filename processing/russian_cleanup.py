@@ -171,6 +171,8 @@ def clean(
         fixes, review = plan(db)
         pages = tokens = 0
         remaining = Counter()
+        preserved = Counter()
+        preserved_excerpts = []
         excerpts = []
         morphology_hits = context_hits = 0
         if book_refs.has_table(db, "pages"):
@@ -198,10 +200,16 @@ def clean(
                     if len(ru.ocr_options(token)) == 1:
                         morphology_hits += 1
                         continue
-                    remaining[token] += 1
+                    reason = ru.preserved_reason(match)
+                    if reason:
+                        preserved[reason] += 1
+                    else:
+                        remaining[token] += 1
                     if details:
-                        excerpts.append(
+                        target = preserved_excerpts if reason else excerpts
+                        target.append(
                             {
+                                **({"reason": reason} if reason else {}),
                                 "book_id": bid,
                                 "page_id": pid,
                                 "printed_page": printed,
@@ -228,7 +236,12 @@ def clean(
             "original_ocr": {
                 "pages_with_mixed_tokens": pages,
                 "mixed_tokens": tokens,
-                "automatically_normalized_for_reading": tokens - remaining.total(),
+                "automatically_normalized_for_reading": tokens
+                - remaining.total()
+                - preserved.total(),
+                "preserved_verbatim": preserved.total(),
+                "preserved_by_reason": dict(preserved),
+                **({"preserved_excerpts": preserved_excerpts} if details else {}),
                 "normalized_with_morphology": morphology_hits,
                 "normalized_with_context": context_hits,
                 **({"unresolved_excerpts": excerpts} if details else {}),

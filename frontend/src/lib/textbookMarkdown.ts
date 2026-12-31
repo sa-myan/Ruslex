@@ -1,4 +1,4 @@
-import { russianReading } from './evidence';
+import { applyReadingPhrases, russianReading } from './evidence';
 import MarkdownIt from 'markdown-it';
 import katex from '@traptitech/markdown-it-katex';
 
@@ -54,5 +54,33 @@ export function renderTextbookMarkdown(
   images: Record<string, string> = {},
   spellings: Record<string, string> = {},
 ): string {
-  return markdown.render(source, { images, spellings });
+  const env = { images, spellings };
+  const tokens = markdown.parse(source, env);
+  // Line breaks, paragraphs and table cells split phrases across text nodes.
+  // Use a parallel parse for these rare cases. Only copy visible text back,
+  // preserving the original links, code, math, media and Markdown structure.
+  const split = Object.fromEntries(
+    Object.entries(spellings).filter(([phrase]) => /[\r\n|]/u.test(phrase)),
+  );
+  const suggestion = applyReadingPhrases(source, split);
+  if (suggestion !== source) {
+    const preview = markdown.parse(suggestion, {});
+    if (preview.length === tokens.length && tokens.every((t, i) => t.type === preview[i].type)) {
+      tokens.forEach((block, i) => {
+        const original = block.children;
+        const proposed = preview[i].children;
+        if (
+          !original ||
+          !proposed ||
+          original.length !== proposed.length ||
+          !original.every((t, j) => t.type === proposed[j].type)
+        )
+          return;
+        original.forEach((node, j) => {
+          if (node.type === 'text') node.content = proposed[j].content;
+        });
+      });
+    }
+  }
+  return markdown.renderer.render(tokens, markdown.options, env);
 }

@@ -1,23 +1,24 @@
+// Only use a contextual reading when the entire original phrase matches.
+export function applyReadingPhrases(text: string, spellings: Record<string, string>): string {
+  const boundary = /[\p{L}\p{N}\p{M}_‑-]/u;
+  for (const [phrase, reading] of Object.entries(spellings)) {
+    if (!/[\s‑-]/u.test(phrase)) continue;
+    text = text.replaceAll(phrase, (match, offset, source) =>
+      boundary.test(source[offset - 1] ?? '') || boundary.test(source[offset + match.length] ?? '')
+        ? match
+        : reading,
+    );
+  }
+  return text;
+}
+
 // Mirror lexicon_core.russian_text. Keep offsets for matching raw witnesses.
 export function russianReading(
   text: string,
   keepStress = true,
   spellings?: Record<string, string>,
 ): string {
-  // Apply contextual readings to complete visible phrases. The same token
-  // elsewhere on the page can have a different interpretation.
-  if (keepStress && spellings) {
-    const boundary = /[\p{L}\p{N}\p{M}_‑-]/u;
-    for (const [phrase, reading] of Object.entries(spellings)) {
-      if (!/[ ‑-]/u.test(phrase)) continue;
-      text = text.replaceAll(phrase, (match, offset, source) =>
-        boundary.test(source[offset - 1] ?? '') ||
-        boundary.test(source[offset + match.length] ?? '')
-          ? match
-          : reading,
-      );
-    }
-  }
+  if (keepStress && spellings) text = applyReadingPhrases(text, spellings);
   const accented = 'ÁÉÍÓáéíóAEIOaeio';
   const russian = 'АЕИОаеиоАЕИОаеио';
   const visual = 'ABCEHKMOPTXaceopxy';

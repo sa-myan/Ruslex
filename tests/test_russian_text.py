@@ -150,6 +150,124 @@ class RussianTextTests(unittest.TestCase):
         self.assertEqual(report["unresolved_spellings"], {"ключú": 1, "úгры": 1})
         self.assertEqual(len(report["unresolved_excerpts"]), 2)
 
+    @unittest.skipUnless(
+        importlib.util.find_spec("pymorphy3"), "requires local Russian morphology"
+    )
+    def test_mixed_readings_across_exercise_layouts(self):
+        # Short contexts from the 49 outstanding occurrences. Use one fixture
+        # page so repeated surface spellings cannot rely on a page-wide guess.
+        cases = [
+            ("салáт\n\nсыр\n\nмýсо", "сала́т\n\nсыр\n\nмя́со"),
+            ("знáет\nМосквý", "зна́ет\nМоскву́"),
+            (
+                "слýшать по слýшать | слýшал | по слýшал",
+                "слу́шать по слу́шать | слу́шал | по слу́шал",
+            ),
+            (
+                "послýшали\nмýзыку?\n— Да, послýшала",
+                "послу́шали\nму́зыку?\n— Да, послу́шала",
+            ),
+            ("слýшала лѣ́кцию", "слу́шала лѣ́кцию"),
+            ("совремéнном искýстве", "совреме́нном иску́сстве"),
+            ("В прóшлом годý", "В про́шлом году́"),
+            ("В прошлóм годý", "В про́шлом году́"),
+            ("В óтом годý", "В э́том году́"),
+            ("приéхали в Москвý", "прие́хали в Москву́"),
+            ("настоя́щую звездý", "настоя́щую звезду́"),
+            ("Э́ту звездý", "Э́ту звезду́"),
+            ("свою́ звездý", "свою́ звезду́"),
+            ("комý-нибудь звездý", "кому́-нибудь звезду́"),
+            ("рýчка, часý, очкí", "ру́чка, часы́, очки́"),
+            ("музéе Москвý", "музе́е Москвы́"),
+            ("твоемý отцý", "твоему́ отцу́"),
+            ("Какíе часý", "Каки́е часы́"),
+            ("часý с кукýшкой", "часы́ с куку́шкой"),
+            ("в аэропортý", "в аэропорту́"),
+            ("катáться на лýжах", "ката́ться на лы́жах"),
+            ("Мóйте рýки", "Мо́йте ру́ки"),
+            *(
+                (f"в {y} годý", f"в {y} году́")
+                for y in (1863, 1769, 1726, 1750, 1959, 1992)
+            ),
+            ("приéхали в Москвý", "прие́хали в Москву́"),
+            ("приéхали в Москвý", "прие́хали в Москву́"),
+            ("знать Москвý", "знать Москву́"),
+            ("Комý и где постáвили", "Кому́ и где поста́вили"),
+            ("освободíть странý", "освободи́ть страну́"),
+            ("берегý Москвý-рекí", "берегу́ Москвы́-реки́"),
+            ("В какóм годý", "В како́м году́"),
+            ("мнѣ нýженъ", "мнѣ ну́женъ"),
+            ("В э́том годý", "В э́том году́"),
+        ]
+        preserved = "ýни - унь | ýри - урь | вýста...ка. украшеніемъ, названіе, мірѣ, послѣдніе."
+        raw = ". ".join(a for a, b in cases) + ". " + preserved
+        expected = ". ".join(b for a, b in cases) + ". " + preserved
+        for a, b in cases:
+            with self.subTest(a=a):
+                self.assertEqual(ru.ocr_reading(a), b)
+                self.assertEqual(len(ru.citation_text(a)), len(a))
+        self.assertEqual(ru.ocr_reading(raw), expected)
+        self.assertEqual(ru.ocr_reading(expected), expected)
+        self.assertEqual(ru.citation_text(raw).index("мнѣ"), raw.index("мнѣ"))
+        self.assertNotIn("искусстве", ru.citation_text(raw))
+        self.assertEqual(
+            len(
+                [
+                    start
+                    for start in ru.context_readings(raw)
+                    if "ý" in ru.TOKEN.match(raw, start)[0]
+                ]
+            ),
+            42,
+        )
+        self.assertEqual(ru.mixed_tokens(expected), ru.mixed_tokens(preserved))
+        words = [w for w, _ in ocr.tokenize(raw)]
+        self.assertIn("москву", words)
+        self.assertIn("москвы", words)
+        self.assertIn("слушать", words)
+        self.assertNotIn("слышать", words)
+        self.assertFalse(
+            set(words) & {"уни", "ури", "унь", "урь", "выста", "ка", "выставка"}
+        )
+        self.fixture()
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE pages SET markdown=?", (raw,))
+        original = self.db.read_bytes()
+        report = russian_cleanup.clean(self.db, self.backups, details=True)[
+            "original_ocr"
+        ]
+        self.assertEqual(self.db.read_bytes(), original)
+        self.assertEqual(report["remaining_mixed_tokens"], 0)
+        self.assertEqual(
+            report["automatically_normalized_for_reading"], report["mixed_tokens"] - 7
+        )
+        self.assertEqual(report["preserved_verbatim"], 7)
+        self.assertEqual(
+            report["preserved_by_reason"],
+            {"pronunciation_drill": 2, "exercise_gap": 1, "historical_spelling": 4},
+        )
+        self.assertEqual(
+            [x["token"] for x in report["preserved_excerpts"]],
+            ru.mixed_tokens(preserved),
+        )
+
+    def test_fully_cyrillic_output_can_still_have_the_wrong_vowel(self):
+        raw = "ты лóбишь бóльше всегó? в óтот музéй"
+        self.assertEqual(
+            ru.ocr_reading(raw), "ты лю́бишь бо́льше всего́? в э́тот музе́й"
+        )
+        self.assertEqual(ru.ocr_stress(raw), "ты любишь больше всего? в этот музей")
+        self.assertEqual(ru.context_readings("лóбишь. óтот."), {})
+
+    def test_similar_fragments_still_require_evidence(self):
+        raw = "Москвý. слýшал. в лýжах. часý. годý. послýшала. звездý. ýни. вýста. названіе."
+        self.assertEqual(ru.ocr_reading(raw), raw)
+        self.assertFalse(any(ru.preserved_reason(m) for m in ru.TOKEN.finditer(raw)))
+        self.assertEqual(
+            ru.ocr_reading("из Москвý, приéхали в Москвý"),
+            "из Москвý, прие́хали в Москву́",
+        )
+
     def test_prevention(self):
         self.assertEqual(identity({"lemma": "Водá", "pos": "NOUN"})["lemma"], "вода")
         self.assertEqual(russian_value("Этo водá. NASA"), "Это вода́. NASA")

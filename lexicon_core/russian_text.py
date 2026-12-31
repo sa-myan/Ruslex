@@ -96,16 +96,49 @@ _OCR_FORMS = {
 # Reviewed collocations. A Latin vowel can have multiple Russian readings.
 # Match the entire phrase, never a page ID or every copy of the same token.
 _CONTEXT = (
-    (r"зн(?:á|а́?)ет Москвý", {"Москвý": "Москву́"}),
-    (r"при(?:é|е́?)хал в Москвý", {"Москвý": "Москву́"}),
+    (r"зн(?:á|а́?)(?:ет|ть) Москвý", {"Москвý": "Москву́"}),
+    (r"при(?:é|е́?)хал[аи]? в Москвý", {"Москвý": "Москву́"}),
+    (r"муз(?:é|е́?)е Москвý", {"Москвý": "Москвы́"}),
+    (r"берег(?:ý|у́?) Москвý[-‑]рек(?:í|и́?)", {"Москвý": "Москвы́"}),
+    (
+        r"[Вв] (?:[0-9]{3,4}|как(?:ó|о́?)м|э́?том|пр(?:ó|о́?)шлом) годý",
+        {"годý": "году́"},
+    ),
+    # A mechanical ó → о́ can leave an entirely Cyrillic but wrong reading.
+    (r"лóбишь б(?:ó|о́?)льше всег(?:ó|о́?)", {"лóбишь": "лю́бишь"}),
+    (r"[Вв] óтот муз(?:é|е́?)й", {"óтот": "э́тот"}),
+    (r"[Вв] óтом годý", {"óтом": "э́том", "годý": "году́"}),
+    (r"[Вв] прошлóм годý", {"прошлóм": "про́шлом", "годý": "году́"}),
+    (r"(?:настоя́?щую|[Ээ]́?ту|свою́?) звездý", {"звездý": "звезду́"}),
+    (r"комý[-‑]нибудь звездý", {"комý": "кому́", "звездý": "звезду́"}),
+    (r"[Кк]омý и где пост(?:á|а́?)вили", {"Комý": "Кому́", "комý": "кому́"}),
+    (r"р(?:ý|у́?)чка, часý, очк(?:í|и́?)", {"часý": "часы́"}),
+    (r"[Кк]ак(?:í|и́?)е часý", {"часý": "часы́"}),
+    (r"часý с кук(?:ý|у́?)шкой", {"часý": "часы́"}),
+    (r"твоем(?:ý|у́?) отцý", {"отцý": "отцу́"}),
+    (r"[Вв] аэропортý", {"аэропортý": "аэропорту́"}),
+    (r"кат(?:á|а́?)ться на лýжах", {"лýжах": "лы́жах"}),
+    (r"[Мм](?:ó|о́?)йте рýки", {"рýки": "ру́ки"}),
+    (r"освобод(?:í|и́?)ть странý", {"странý": "страну́"}),
+    (r"мнѣ нýженъ", {"нýженъ": "ну́женъ"}),
+    (r"соврем(?:é|е́?)нном искýстве", {"искýстве": "иску́сстве"}),
+    # In the aspect drill the prefix по is printed separately in two cells.
+    (
+        r"слýшать по слýшать\s*\|\s*слýшал\s*\|\s*по слýшал",
+        {"слýшать": "слу́шать", "слýшал": "слу́шал"},
+    ),
+    (r"слýшала л[еѣ]́?кцию", {"слýшала": "слу́шала"}),
     (r"[Вв] лесý", {"лесý": "лесу́"}),
     (r"[Яя] идý", {"идý": "иду́"}),
     (r"бýла д(?:ó|о́?)ма", {"бýла": "была́"}),
-    (r"бýла в[ _]к(?:ó|о́?)мнате", {"бýла": "была́"}),
+    (r"бýла в(?:\s+|_)к(?:ó|о́?)мнате", {"бýла": "была́"}),
     (r"рýсско[-‑]кит(?:á|а́?)йский", {"рýсско": "ру́сско"}),
     (r"[Рр](?:ý|ы́?)ба или мýсо", {"мýсо": "мя́со"}),
     (r"сал(?:á|а́?)т сыр мýсо", {"мýсо": "мя́со"}),
-    (r"послýшали м(?:ý|у́?)зыку", {"послýшали": "послу́шали"}),
+    (
+        r"послýшали м(?:ý|у́?)зыку(?:\? [—–-] Да, послýшала)?",
+        {"послýшали": "послу́шали", "послýшала": "послу́шала"},
+    ),
     (r"[Мм]енíо", {"Менíо": "Меню́", "менíо": "меню́"}),
     (r"[Оо]лимп(?:í|и́?)йские úгры", {"úгры": "и́гры"}),
     (r"ключú от к(?:ó|о́?)мнаты", {"ключú": "ключи́"}),
@@ -114,15 +147,53 @@ _CONTEXT = (
         {"поздравлúтельные": "поздрави́тельные", "открýтки": "откры́тки"},
     ),
 )
-_CONTEXT_RULES = tuple(
-    (re.compile(rf"(?<![\w\u0300\u0301‑-]){pattern}(?![\w\u0300\u0301‑-])"), words)
-    for pattern, words in _CONTEXT
-)
+
+
+def _phrase(pattern):
+    # Match OCR line wraps and lists without collapsing source offsets.
+    pattern = pattern.replace(" ", r"\s+")
+    return re.compile(rf"(?<![\w\u0300\u0301‑-]){pattern}(?![\w\u0300\u0301‑-])")
+
+
+_CONTEXT_RULES = tuple((_phrase(pattern), words) for pattern, words in _CONTEXT)
+_DRILL = _phrase(r"(?:ýни [-–] унь|ýри [-–] урь)")
+_GAP = _phrase(r"вýста(?:\.{3}|…)ка")
+_OLD_SPELLING = re.compile(r"[ѣѢ]|[а-яё]ъ\b")
+
+
+def exercise_token_starts(text):
+    """Exclude both parts of these drills and blanks from vocabulary intake."""
+    if "ý" not in text:
+        return set()
+    return {
+        token.start()
+        for rule in (_DRILL, _GAP)
+        for phrase in rule.finditer(text)
+        for token in TOKEN.finditer(text, phrase.start(), phrase.end())
+    }
+
+
+def preserved_reason(match):
+    """Explain mixed spellings left verbatim after all reading checks."""
+    token, text, start = match[0], match.string, match.start()
+    if token in {"ýни", "ýри"} and _DRILL.match(text, start):
+        return "pronunciation_drill"
+    if token == "вýста" and _GAP.match(text, start):
+        return "exercise_gap"
+    if re.search("[іІ]", token) and (
+        _OLD_SPELLING.search(token)
+        or (
+            token.endswith("ніе")
+            and _OLD_SPELLING.search(text, max(0, start - 150), match.end() + 150)
+        )
+    ):
+        return "historical_spelling"
+    return None
 
 
 def context_readings(text):
     """Index each correction by its original offset and retain its full context."""
-    if "ú" not in text and "ý" not in text and "енíо" not in text:
+    if not any(key in text for key in ("ú", "ý", "енíо", "лóбишь", "óтот")):
         return {}
     return {
         token.start(): (phrase[0], words[token[0]])
@@ -138,7 +209,10 @@ def _context_token(token, reading, preserve_stress):
     # occupies the space needed for the combining accent in the reading.
     if preserve_stress or len(reading) == len(token):
         return reading
-    return reading.replace("\u0301", "")
+    bare = reading.replace("\u0301", "")
+    # A supplied missing letter (искýстве) belongs to the suggested reading.
+    # It cannot be part of a length-preserving witness in the original page.
+    return bare if len(bare) == len(token) else token
 
 
 @lru_cache(maxsize=2048)

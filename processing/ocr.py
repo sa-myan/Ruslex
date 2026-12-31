@@ -59,7 +59,10 @@ def tokenize(markdown: str) -> list[tuple[str, str]]:
         )[:230]
         result.append((normalize(match.group(1)), context))
         dotted_spans.append((match.start(), match.end()))
+    fragments = russian_text.exercise_token_starts(clean)
     for match in WORD.finditer(clean):
+        if match.start() in fragments:
+            continue
         if any(start <= match.start() < end for start, end in dotted_spans):
             continue
         context = " ".join(
