@@ -333,6 +333,17 @@ def _entry_book_references(word_id: int) -> list[dict]:
     )
 
 
+def source_readings(rows):
+    """Display a reading alongside immutable source text, including on older imports."""
+    from lexicon_core.russian_text import ocr_reading
+
+    for row in rows:
+        raw = row.get("context")
+        if raw and (reading := ocr_reading(raw)) != raw:
+            row["reading"] = reading
+    return rows
+
+
 def _entry_source_sample(word_id: int) -> tuple[list[dict], dict]:
     sample = legacy_rows(
         """SELECT b.id book_id, b.title, b.edition, p.id AS page_id, p.pdf_page, p.printed_page,
@@ -348,7 +359,7 @@ def _entry_source_sample(word_id: int) -> tuple[list[dict], dict]:
         "FROM lexeme_pages WHERE lexeme_id=%s",
         [word_id],
     )
-    return sample, totals
+    return source_readings(sample), totals
 
 
 def _participial_rows(word_id: int) -> dict | None:

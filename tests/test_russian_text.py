@@ -293,3 +293,118 @@ class RussianTextTests(unittest.TestCase):
             self.assertEqual(
                 db.execute("SELECT lemma FROM lexemes WHERE id=1").fetchone()[0], "водá"
             )
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("pymorphy3"), "needs Russian morphology"
+    )
+    def test_mixed_i_and_y_are_distinct_and_stress_is_preserved(self):
+        raw = "клубни́ку со взбíтыми слíвками"
+        self.assertEqual(ru.ocr_reading(raw), "клубни́ку со взби́тыми сли́вками")
+        self.assertEqual(ru.checked("взбітыми слiвками"), "взбитыми сливками")
+        self.assertEqual(ru.checked("Віктора рýба новýй"), "Виктора ры́ба новы́й")
+        self.assertEqual(ru.ocr_reading("перерýв бýли рýба"), "переры́в бы́ли ры́ба")
+        self.assertEqual(ru.ocr_reading("слýшать"), "слýшать")
+        self.assertEqual(ru.ocr_reading("открíтка слíвками"), "откры́тка сли́вками")
+        self.assertEqual(
+            ru.ocr_reading("знáет Москвý, из Москвý"), "зна́ет Москву́, из Москвý"
+        )
+        source = "Менíо. Я идý в лесý. рýба или мýсо"
+        self.assertEqual(
+            ru.ocr_reading(source), "Меню́. Я иду́ в лесу́. ры́ба или мя́со"
+        )
+        self.assertEqual(len(ru.ocr_stress(source)), len(source))
+        self.assertEqual(set(ru.ocr_options("слýшать")), {"слу́шать", "слы́шать"})
+        self.assertEqual(
+            [t for t, _ in ocr.tokenize("рýба слýшать Віктора")], ["рыба", "виктора"]
+        )
+        for token in [
+            "NASA",
+            "café",
+            "і",
+            "іон_X",
+            "І-123",
+            "прилѣтáетъ",
+            "слýшать",
+            raw,
+            "новýй",
+        ]:
+            self.assertEqual(len(ru.ocr_stress(token)), len(token))
+        with self.assertRaises(BadRequest):
+            russian_value("слýшать")
+        self.assertEqual(
+            ru.dictionary_reading("і I First A42 мQт"), "і I First A42 мQт"
+        )
+        self.assertEqual(
+            ru.mixed_tokens("мΙр клiент кніга"), ["мΙр", "клiент", "кніга"]
+        )
+
+    def test_database_scan_and_ocr_export_trace(self):
+        import json
+
+        self.fixture()
+        raw = "клубни́ку со взбíтыми слíвками"
+        root = self.db.parent / "ocr"
+        root.mkdir()
+        (root / "book.json").write_text(
+            json.dumps({"pages": [{"index": 3, "markdown": raw}]})
+        )
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE pages SET markdown=?,source='/ocr/book.json'", (raw,))
+            db.execute(
+                "CREATE TABLE archived_data(id INTEGER PRIMARY KEY, answer TEXT, payload BLOB)"
+            )
+            db.execute(
+                "INSERT INTO archived_data VALUES(1,?,?)",
+                (json.dumps({"quote": "Віктора"}), raw.encode()),
+            )
+            db.execute("INSERT INTO lexeme_pages VALUES(1,1,'сливками',?,1)", (raw,))
+        before = self.db.read_bytes()
+        report = russian_cleanup.clean(
+            self.db, self.backups, page=1, quote=raw, ocr_root=root
+        )
+        self.assertEqual(self.db.read_bytes(), before)
+        trace = report["page_trace"]
+        self.assertTrue(trace["quote_in_database"])
+        self.assertEqual(trace["reading"], "клубни́ку со взби́тыми сли́вками")
+        self.assertEqual(trace["export"], "identical_page")
+        self.assertEqual(trace["matching_export_pages"], [4])
+        scan = report["database_before"]
+        self.assertEqual(scan["by_column"]["archived_data.answer"], 1)
+        self.assertEqual(scan["by_column"]["lexeme_pages.context"], 2)
+        self.assertEqual(scan["characters"]["source_pages"]["í U+00ED"], 2)
+        self.assertEqual(scan["characters"]["other_or_history"]["і U+0456"], 1)
+        self.assertEqual(scan["lexical_origins"]["ai · saved-model"], 2)
+        with self.assertRaises(ValueError):
+            russian_cleanup.clean(self.db, self.backups, confirmed=True, page=99)
+        self.assertEqual(self.db.read_bytes(), before)
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("pymorphy3"), "needs Russian morphology"
+    )
+    def test_legacy_y_conflict_is_never_relinked_and_ambiguous_text_is_held(self):
+        self.fixture()
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE pages SET markdown='Это рýба. Надо слýшать.'")
+            db.execute("INSERT INTO lexeme_pages VALUES(1,1,'руба','Это рýба.',1)")
+            db.execute(
+                "INSERT INTO examples(id,sense_id,russian) VALUES(11,1,'Віктора. Рýба.'),(12,1,'слýшать')"
+            )
+        report = russian_cleanup.clean(self.db, self.backups, confirmed=True)
+        self.assertEqual(report["possible_old_link_errors"], 1)
+        self.assertEqual(report["remaining_automatic_repairs"], 0)
+        self.assertEqual(report["integrity"], "ok")
+        with read_database(self.db) as db:
+            self.assertEqual(
+                db.execute("SELECT russian FROM examples WHERE id=11").fetchone()[0],
+                "Виктора. Ры́ба.",
+            )
+            self.assertEqual(
+                db.execute("SELECT russian FROM examples WHERE id=12").fetchone()[0],
+                "слýшать",
+            )
+            self.assertEqual(
+                tuple(
+                    db.execute("SELECT surface,context FROM lexeme_pages").fetchone()
+                ),
+                ("руба", "Это рýба."),
+            )

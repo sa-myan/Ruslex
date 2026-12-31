@@ -110,25 +110,46 @@ After rebuilding the processing image, preview the dictionary repair.
 ./process.sh russian-cleanup --details
 ~~~
 
-The report separates original OCR counts from changes to stored headwords,
-inflected forms, stressed spellings, examples, patterns, construction text
-and expression components. The default preview shows up to 12 rows per list.
-The OCR report groups remaining mixed tokens by spelling and frequency.
-Use `--details` to see the complete list. Counts refer to occurrences, so
-a repeated spelling can account for many tokens. The spelling rules include
-stressed Latin í in Russian words such as `спасíбо` and the short preposition
-`вo` with Latin o. Other ambiguous two-letter tokens remain unchanged.
-The reader and scanner recognize accented Russian words joined by an
-underscore, such as `наш_журнáл`. A match across that separator requires
-review before it can support a book reference. Historical letters such as
-`ѣ` retain their original spelling.
+The scan checks text values in every user table in the live lexicon, including
+escaped JSON strings. `database_before.by_column` separates page text from
+copied evidence, current dictionary fields, other lexical text and history.
+These are occurrence counts. The same printed word can be copied into many
+saved excerpts. `lexical_origins` uses matching provenance hashes where
+available. A spelling also found on a page is a clue, not proof of how it
+entered a separate record. The scan never sends content to an AI service.
 
-For remaining OCR tokens, the reader, import tokenizer and reference scanner
-try a small set of letter substitutions against the local Russian dictionary.
-For example, `ú` can represent either `и` or `у`. Exactly one known form is
-required for a suggested reading. The check preserves printed stress without
-verifying it. It never changes stored dictionary fields, the original text or
-a saved witness. A suggested reading alone cannot establish membership.
+To trace a suspect quotation, use the database page ID from review-check.
+This still scans the entire database.
+
+~~~sh
+./process.sh russian-cleanup --page 669 --quote 'клубни́ку со взбíтыми слíвками'
+~~~
+
+The `page_trace` section lists book, PDF and printed page numbers, the
+exact match result, Unicode characters and the reader spelling. If the
+original export is still under `/ocr`, the scanner also compares the complete
+stored page with the exported Markdown, allowing for page-number offsets.
+`identical_page` means the same text already appears in that export. A
+missing file or different edition cannot establish which upstream step
+introduced a character. In review-check, `source` identifies the model or
+glossary supporting a meaning. `quote` preserves the exact evidence and
+`reading` shows a suggested spelling when it differs.
+
+Latin í (U+00ED), plain i (U+0069) and Cyrillic і (U+0456) are distinct.
+For example, `взбíтыми слíвками` reads as `взби́тыми сли́вками`. A single
+unaccented i or і inside a Russian word needs a unique known form before a
+stored correction to и. Latin ý may represent either у or ы. The reader
+can resolve `рýба` to `ры́ба`, but `слýшать` alone allows two real verbs.
+`links_to_check` flags possible prior conversions where a saved reference
+needs inspection. The command does not move links between meanings.
+
+The default preview shows a sample. Use `--details` for all rows needing
+attention. Only the designated Russian fields are eligible for a stored
+repair. Earlier answers, citations, page text, private notes and translations
+stay intact. OCR-only guesses such as ú remain outside the dictionary repair.
+The reader uses the same supported readings for source pages, word cards
+and reference excerpts. Neither an OCR guess nor a model citation establishes
+a new membership on its own.
 
 A separate set of reviewed phrases resolves spellings that need context.
 For example, `Олимпíйские úгры` supports `Олимпийские игры` without supplying
@@ -156,7 +177,8 @@ depends on the current database, apply and verify.
 ~~~
 
 Confirmation repeats the checks, creates a verified backup before changes and
-uses a single transaction. Only matching origin, review and example coverage
+uses a single transaction. The command checks database integrity and repeats
+the automatic repair plan before committing. Only matching origin, review and example coverage
 hashes are carried forward. Historical model checkpoints and source pages
 remain unchanged, so original OCR counts persist even after a successful
 repair. No model calls are made.

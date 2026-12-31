@@ -5,7 +5,7 @@ from collections import Counter
 import json
 import re
 
-from lexicon_core import learner, repair, learner_sources
+from lexicon_core import learner, repair, learner_sources, russian_text
 from . import sense_trials as trials
 from . import context_meanings, review_check, review_models
 from .quality import lock
@@ -121,7 +121,7 @@ def validate(word, answer):
                 ids=ids,
                 meaning=text(g.get("meaning"), 150, True),
                 alternatives=[text(a, 150, True) for a in alt],
-                usage=[text(n, 250) for n in notes],
+                usage=[russian_text.checked(text(n, 250)) for n in notes],
             )
         )
     if (

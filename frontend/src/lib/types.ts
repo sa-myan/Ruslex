@@ -164,6 +164,7 @@ export interface Source {
   printed_page: number;
   surface: string;
   context: string;
+  reading?: string;
   count?: number;
 }
 

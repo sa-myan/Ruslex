@@ -132,7 +132,7 @@
               rel="noopener noreferrer">Full page ↗</a
             >
           {/if}
-          <p class="russian"><EvidenceText text={source.context} surface={source.surface} /></p>
+          <p class="russian"><EvidenceText text={source.reading ?? source.context} surface={source.surface} /></p>
         </div>
       {/each}
     {:else if batch}

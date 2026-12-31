@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sys
 
-from lexicon_core import relationship_audit as checks, repair
+from lexicon_core import relationship_audit as checks, repair, russian_text
 from . import context_meanings as meanings, review_models
 from .parallel import process_batches
 from .provider import (
@@ -154,6 +154,7 @@ def preview(live, model):
             word = item["entry"]
             for s in value["senses"]:
                 page = item["passages"][s["passage"]]["page_id"]
+                reading = russian_text.ocr_reading(s["quote"])
                 print(
                     json.dumps(
                         dict(
@@ -162,6 +163,7 @@ def preview(live, model):
                             meaning=s["meaning"],
                             description=s["description"],
                             page=page,
+                            **({"reading": reading} if reading != s["quote"] else {}),
                             quote=s["quote"],
                             source=source,
                         ),

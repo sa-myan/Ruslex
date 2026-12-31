@@ -160,7 +160,7 @@
             rel="noopener noreferrer">Full page ↗</a
           >{/if}
 
-        <p class="russian mt-2"><EvidenceText text={item.context} surface={item.surface} /></p>
+        <p class="russian mt-2"><EvidenceText text={item.reading ?? item.context} surface={item.surface} /></p>
         <details class="text-xs opacity-60 mt-2">
           <summary>Raw OCR excerpt</summary>
           <p class="whitespace-pre-wrap">{item.context}</p>

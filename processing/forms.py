@@ -14,7 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .ocr import normalize
-from lexicon_core.russian_text import LATIN
+from lexicon_core.russian_text import FOREIGN
 from .lexical_pos import suspicious_identity, unverified_form_headword
 from .provider import opencode, response_model, ModelResponseError, ContextLimit
 from .parallel import process_batches, MAX_WORKERS
@@ -232,7 +232,7 @@ def validate_decisions(batch: list[dict], response: dict) -> list:
                             or (pos == "OTHER" and lemma in lexical.OPTIONS)))
                         or (entry_type == "word" and not word_usage.compatible(
                             lemma, pos, requested[key].get("surface", lemma)))
-                        or LATIN.search(lemma)
+                        or FOREIGN.search(lemma)
                         or pair not in allowed
                         or pair in entries
                         or suspicious_identity(lemma, pos)

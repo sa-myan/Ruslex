@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { cleanEvidence, evidenceHref, evidenceSegments, foldEvidence } from '../src/lib/evidence';
+import {
+  russianReading,
+  cleanEvidence,
+  evidenceHref,
+  evidenceSegments,
+  foldEvidence,
+} from '../src/lib/evidence';
 
 describe('lexeme evidence navigation', () => {
   it('highlights an inflected attested form despite stress and case, without stem substring matches', () => {
@@ -65,4 +71,15 @@ it('reads underscored stress groups and preserves raw highlights and old orthogr
     { text: 'нáша_гостíница', hit: true },
   ]);
   expect(foldEvidence('ABC_шкóла большúм')).toBe('abc_шкóла большúм');
+});
+
+it('keeps proof text separate from dictionary-backed OCR readings', () => {
+  const raw = 'клубни́ку со взбíтыми слíвками';
+  expect(cleanEvidence(raw)).toBe('клубни́ку со взби́тыми сли́вками');
+  expect(russianReading('Віктора рýба слýшать', true, { Віктора: 'Виктора', рýба: 'ры́ба' })).toBe(
+    'Виктора ры́ба слýшать',
+  );
+  expect(russianReading('слýшать')).toBe('слýшать');
+  expect(russianReading('рýба', false, { рýба: 'ры́ба' })).toBe('рыба');
+  expect(raw).toContain('взбíтыми');
 });

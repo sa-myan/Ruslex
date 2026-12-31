@@ -147,6 +147,8 @@ def main(argv=None):
         help="Inspect or repair mixed Latin and Cyrillic dictionary spellings",
     )
     spelling.add_argument("--confirm", action="store_true")
+    spelling.add_argument("--page", type=int, help="Trace a stored page ID to its source OCR export")
+    spelling.add_argument("--quote", help="Check this exact quotation on the specified page")
     spelling.add_argument(
         "--details",
         action="store_true",
@@ -846,7 +848,8 @@ def main(argv=None):
             from .russian_cleanup import clean
 
             result = clean(
-                LIVE_DB, BACKUP_ROOT, confirmed=args.confirm, details=args.details
+                LIVE_DB, BACKUP_ROOT, confirmed=args.confirm, details=args.details,
+                page=args.page, quote=args.quote, ocr_root=OCR_ROOT,
             )
         elif args.command == "dictionary-baseline":
             from . import dictionary_baseline

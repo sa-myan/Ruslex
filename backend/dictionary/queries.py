@@ -10,7 +10,7 @@ This file retains references, books, tags, statistics, and review navigation.
 
 from .catalog import STATUSES
 from .models import Book, Lexeme, Tag
-from .query_detail import detail
+from .query_detail import detail, source_readings
 from .query_helpers import LEXICON, legacy_rows, one, paginate, tags_for_senses, book_reference_table
 from .query_search import search, summaries
 
@@ -52,7 +52,9 @@ def references(
         + " ORDER BY b.title, b.id, p.pdf_page, lp.surface",
         arguments,
     )
-    return paginate(rows, page, size)
+    result = paginate(rows, page, size)
+    source_readings(result["items"])
+    return result
 
 
 def reference_pages(word_id: int, page: int = 1, size: int = 60) -> dict:

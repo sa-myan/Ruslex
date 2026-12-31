@@ -9,7 +9,7 @@ export function russianReading(
   if (keepStress && spellings) {
     const boundary = /[\p{L}\p{N}\p{M}_‑-]/u;
     for (const [phrase, reading] of Object.entries(spellings)) {
-      if (!phrase.includes(' ')) continue;
+      if (!/[ ‑-]/u.test(phrase)) continue;
       text = text.replaceAll(phrase, (match, offset, source) =>
         boundary.test(source[offset - 1] ?? '') ||
         boundary.test(source[offset + match.length] ?? '')
@@ -18,14 +18,22 @@ export function russianReading(
       );
     }
   }
-  const accented = 'ÁÉÍÓÝáéíóýAEIOYaeioy';
-  const russian = 'АЕИОУаеиоуАЕИОУаеиоу';
+  const accented = 'ÁÉÍÓáéíóAEIOaeio';
+  const russian = 'АЕИОаеиоАЕИОаеио';
   const visual = 'ABCEHKMOPTXaceopxy';
   const cyrillic = 'АВСЕНКМОРТХасеорху';
   return text.replace(/[\p{L}\p{M}\p{N}_]+/gu, (token) => {
     const count = token.match(/[А-Яа-яЁё]/gu)?.length ?? 0;
-    if (!count || !/\p{Script=Latin}/u.test(token)) return token;
-    if (spellings && Object.hasOwn(spellings, token)) return spellings[token];
+    if (!count) return token;
+    if (spellings && Object.hasOwn(spellings, token)) {
+      const reading = spellings[token];
+      return keepStress || reading.length === token.length
+        ? reading
+        : reading.replace(/[\u0300\u0301]/gu, '');
+    }
+    // Latin ý can be either ы or у. Only a supplied reading can resolve it.
+    if (!/\p{Script=Latin}/u.test(token) || /[ýÝ]|[yY]\u0301/u.test(token)) return token;
+
     if (token.includes('_')) {
       const parts = token.split('_');
       if (!/[ÁÉÍÓÝáéíóý\u0301]/u.test(token) || !parts.every((p) => /[А-Яа-яЁё]/u.test(p)))
@@ -37,9 +45,8 @@ export function russianReading(
     }
     if (token === 'вo' || token === 'Вo') return token[0] + 'о';
     let fixed = token.replace(
-      /[ÁÉÍÓÝáéíóý]|[AEIOYaeioy](?=\u0301)/gu,
-      (c) =>
-        russian[accented.indexOf(c)] + (keepStress && accented.indexOf(c) < 10 ? '\u0301' : ''),
+      /[ÁÉÍÓáéíó]|[AEIOaeio](?=\u0301)/gu,
+      (c) => russian[accented.indexOf(c)] + (keepStress && accented.indexOf(c) < 8 ? '\u0301' : ''),
     );
     if (count >= 2 && fixed.match(/\p{Script=Latin}/gu)?.length === 1) {
       fixed = fixed.replace(/[ABCEHKMOPTXaceopxy]/u, (c) => cyrillic[visual.indexOf(c)]);

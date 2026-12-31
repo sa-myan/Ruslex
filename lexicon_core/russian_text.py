@@ -7,8 +7,11 @@ import unicodedata
 TOKEN = re.compile(r"[\w\u0300\u0301\u0308\u0306]+")
 CYR = re.compile("[а-яА-ЯёЁ]")
 LATIN = re.compile(r"[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u1e00-\u1eff]")
-ACCENTED = dict(zip("ÁÉÍÓÝáéíóý", "АЕИОУаеиоу"))
-BASE = str.maketrans("AEIOYaeioy", "АЕИОУаеиоу")
+# і is Cyrillic, but is not a letter in the modern Russian alphabet.
+# Also flag nearby alphabet variants in Russian tokens without guessing them.
+FOREIGN = re.compile(LATIN.pattern + r"|[іІїЇєЄґҐўЎΙιӀӏⅠⅰ]")
+ACCENTED = dict(zip("ÁÉÍÓáéíó", "АЕИОаеио"))
+BASE = str.maketrans("AEIOaeio", "АЕИОаеио")
 LOOKALIKE = str.maketrans("ABCEHKMOPTXaceopxy", "АВСЕНКМОРТХасеорху")
 
 
@@ -37,13 +40,17 @@ def _fix(raw, preserve_stress):
     if raw in ("вo", "Вo"):
         return raw[0] + "о"
     fixed = re.sub(
-        "[ÁÉÍÓÝáéíóý]",
+        "[ÁÉÍÓáéíó]",
         lambda m: ACCENTED[m[0]] + ("\u0301" if preserve_stress else ""),
         raw,
     )
-    fixed = re.sub(r"[AEIOYaeioy](?=\u0301)", lambda m: m[0].translate(BASE), fixed)
+    fixed = re.sub(r"[AEIOaeio](?=\u0301)", lambda m: m[0].translate(BASE), fixed)
     # Require substantial Cyrillic context for a single unaccented lookalike.
-    if len(CYR.findall(raw)) >= 2 and len(LATIN.findall(fixed)) == 1:
+    if (
+        len(CYR.findall(raw)) >= 2
+        and len(LATIN.findall(fixed)) == 1
+        and not re.search("[yY](?=\u0301)", fixed)
+    ):
         fixed = fixed.translate(LOOKALIKE)
     if re.fullmatch(r"[А-Яа-яЁёѢѣ\u0300\u0301\u0308\u0306]+", fixed):
         return fixed
@@ -64,21 +71,42 @@ def analyzer():
     return pymorphy3.MorphAnalyzer(lang="ru")
 
 
-# These substitutions need lexical evidence. Never apply them to dictionary
-# records or manual edits, which use corrected() and checked().
-_OCR_EXTRA = re.compile(r"ikt|i|d|ò|ú")
+# These substitutions require lexical evidence. Only the vowel subset below
+# is considered for modern dictionary fields. Broader guesses are OCR-only.
+_OCR_EXTRA = re.compile(r"ikt|[iIіІdòúýÝ]|[yY](?=\u0301)")
+# A printed acute over a Latin y was used for BOTH ы and у in the OCR.
+# Only a unique known whole form is usable. Keep ambiguous readings explicit.
+_RUSSIAN_VOWELS = re.compile(r"[іІiIýÝ]|[yY](?=\u0301)")
 _OCR_FORMS = {
     "ikt": ("икт",),
-    "i": ("и",),
+    "i": ("и", "ы"),
+    "I": ("И", "Ы"),
+    "і": ("и", "ы"),
+    "І": ("И", "Ы"),
+    "ý": ("у́", "ы́"),
+    "Ý": ("У́", "Ы́"),
+    "y": ("у", "ы"),
+    "Y": ("У", "Ы"),
     "d": ("д",),
     "ò": ("о̀",),
     "ú": ("и́", "у́"),
 }
 
 
-# Reviewed collocations. A Latin ú alone cannot distinguish и from у.
+# Reviewed collocations. A Latin vowel can have multiple Russian readings.
 # Match the entire phrase, never a page ID or every copy of the same token.
 _CONTEXT = (
+    (r"зн(?:á|а́?)ет Москвý", {"Москвý": "Москву́"}),
+    (r"при(?:é|е́?)хал в Москвý", {"Москвý": "Москву́"}),
+    (r"[Вв] лесý", {"лесý": "лесу́"}),
+    (r"[Яя] идý", {"идý": "иду́"}),
+    (r"бýла д(?:ó|о́?)ма", {"бýла": "была́"}),
+    (r"бýла в[ _]к(?:ó|о́?)мнате", {"бýла": "была́"}),
+    (r"рýсско[-‑]кит(?:á|а́?)йский", {"рýсско": "ру́сско"}),
+    (r"[Рр](?:ý|ы́?)ба или мýсо", {"мýсо": "мя́со"}),
+    (r"сал(?:á|а́?)т сыр мýсо", {"мýсо": "мя́со"}),
+    (r"послýшали м(?:ý|у́?)зыку", {"послýшали": "послу́шали"}),
+    (r"[Мм]енíо", {"Менíо": "Меню́", "менíо": "меню́"}),
     (r"[Оо]лимп(?:í|и́?)йские úгры", {"úгры": "и́гры"}),
     (r"ключú от к(?:ó|о́?)мнаты", {"ключú": "ключи́"}),
     (
@@ -94,7 +122,7 @@ _CONTEXT_RULES = tuple(
 
 def context_readings(text):
     """Index each correction by its original offset and retain its full context."""
-    if "ú" not in text:
+    if "ú" not in text and "ý" not in text and "енíо" not in text:
         return {}
     return {
         token.start(): (phrase[0], words[token[0]])
@@ -124,7 +152,7 @@ def ocr_options(token):
     # Other Latin letters must be recognized stressed vowels. In particular
     # do not guess a sequence by chaining several independent OCR repairs.
     rest = token[: extra.start()] + token[extra.end() :]
-    if any(c not in ACCENTED for c in LATIN.findall(rest)):
+    if any(c not in ACCENTED for c in FOREIGN.findall(rest)):
         return ()
     try:
         morph = analyzer()
@@ -135,7 +163,7 @@ def ocr_options(token):
         candidate = _fix(token[: extra.start()] + spelling + token[extra.end() :], True)
         bare = candidate.replace("\u0300", "").replace("\u0301", "")
         if (
-            len(bare) == len(token)
+            len(bare) == len(token.replace("\u0300", "").replace("\u0301", ""))
             and re.fullmatch("[а-яА-ЯёЁ]+", bare)
             and morph.word_is_known(bare.lower(), strict=True)
         ):
@@ -143,16 +171,42 @@ def ocr_options(token):
     return tuple(found)
 
 
+@lru_cache(maxsize=2048)
+def alternative_i(token):
+    """In OCR í usually represents и. Require a unique counterexample for ы."""
+    if not re.fullmatch("[а-яА-ЯёЁ]*[íÍ][а-яА-ЯёЁ]*", token) or len(token) < 4:
+        return None
+    regular = token.lower().replace("í", "и")
+    alternative = token.lower().replace("í", "ы")
+    try:
+        morph = analyzer()
+    except ImportError:
+        return None
+    if morph.word_is_known(alternative, strict=True) and not morph.word_is_known(
+        regular, strict=True
+    ):
+        return token.replace("í", "ы́").replace("Í", "Ы́")
+    return None
+
+
 def ocr_spellings(text):
     """Return whole phrases for local readings and single words for unique forms."""
-    if not LATIN.search(text):
+    if not FOREIGN.search(text):
         return {}
+    contexts = context_readings(text)
     spellings = {
         token: choices[0]
-        for token in set(mixed_tokens(text))
+        for token in {
+            m[0]
+            for m in TOKEN.finditer(text)
+            if m.start() not in contexts and CYR.search(m[0]) and FOREIGN.search(m[0])
+        }
         if len(choices := ocr_options(token)) == 1
     }
-    for phrase in {phrase for phrase, _ in context_readings(text).values()}:
+    for token in set(mixed_tokens(text)):
+        if alternative := alternative_i(token):
+            spellings[token] = alternative
+    for phrase in {phrase for phrase, _ in contexts.values()}:
         spellings[phrase] = ocr_reading(phrase)
     return spellings
 
@@ -169,13 +223,26 @@ def ocr_reading(text, *, preserve_stress=True):
             ),
             text,
         )
+    if "í" in text or "Í" in text:
+
+        def substitute_i(match):
+            alternative = alternative_i(match[0])
+            if not alternative:
+                return match[0]
+            return alternative if preserve_stress else alternative.replace("\u0301", "")
+
+        text = TOKEN.sub(substitute_i, text)
     value = corrected(text, preserve_stress=preserve_stress)
-    if not LATIN.search(value) or not CYR.search(value) or not _OCR_EXTRA.search(value):
+    if (
+        not FOREIGN.search(value)
+        or not CYR.search(value)
+        or not _OCR_EXTRA.search(value)
+    ):
         return value
 
     def substitute(match):
         token = match[0]
-        if not CYR.search(token) or not LATIN.search(token):
+        if not CYR.search(token) or not FOREIGN.search(token):
             return token
         options = ocr_options(token)
         if len(options) != 1:
@@ -183,7 +250,11 @@ def ocr_reading(text, *, preserve_stress=True):
         return (
             options[0]
             if preserve_stress
-            else options[0].replace("\u0300", "").replace("\u0301", "")
+            else (
+                options[0]
+                if len(options[0]) == len(token)
+                else options[0].replace("\u0300", "").replace("\u0301", "")
+            )
         )
 
     return TOKEN.sub(substitute, value)
@@ -304,19 +375,47 @@ def citation_text(text):
 
 
 def mixed_tokens(text):
-    return [s for s in TOKEN.findall(text) if CYR.search(s) and LATIN.search(s)]
+    return [s for s in TOKEN.findall(text) if CYR.search(s) and FOREIGN.search(s)]
+
+
+def dictionary_reading(text):
+    """Restrict stored corrections to Russian words with one supported reading.
+
+    Unlike OCR, never correct arbitrary consonant sequences or ambiguous ú,
+    and never interpret an unaccented i as ы without editorial evidence.
+    """
+    # Never write a known counterexample as a mechanically converted и.
+    if "í" in text or "Í" in text:
+        text = TOKEN.sub(lambda m: alternative_i(m[0]) or m[0], text)
+    value = corrected(text)
+    if not _RUSSIAN_VOWELS.search(value) or not CYR.search(value):
+        return value
+
+    def fix(match):
+        token = match[0]
+        vowel = _RUSSIAN_VOWELS.search(token)
+        if not vowel or not CYR.search(token) or token.isupper():
+            return token
+        options = ocr_options(token)
+        if len(options) != 1:
+            return token
+        if vowel[0] in "iIіІ" and options[0][vowel.start()].lower() != "и":
+            return token
+        return options[0]
+
+    return TOKEN.sub(fix, value)
 
 
 def checked(text, *, lexical=False):
-    value = corrected(text)
-    if (lexical and LATIN.search(value)) or mixed_tokens(value):
-        raise ValueError("Check the Latin letters in the Russian spelling")
+    value = dictionary_reading(text)
+    if (lexical and FOREIGN.search(value)) or mixed_tokens(value):
+        raise ValueError("Check the non-Russian letters in the Russian spelling")
     return value
 
 
 def plain(text):
     return (
-        unicodedata.normalize("NFC", corrected(text))
+        unicodedata.normalize("NFC", dictionary_reading(text))
         .replace("\u0301", "")
         .replace("\u0300", "")
     )

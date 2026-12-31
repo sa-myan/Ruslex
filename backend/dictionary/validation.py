@@ -45,7 +45,7 @@ def string(
 
 
 def russian_value(text: str) -> str:
-    if text and russian_text.LATIN.search(text) and not russian_text.CYR.search(text):
+    if text and russian_text.FOREIGN.search(text) and not russian_text.CYR.search(text):
         fail("Enter Russian text in Cyrillic")
     try:
         return russian_text.checked(text)

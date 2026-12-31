@@ -4,7 +4,7 @@ import json
 from collections import defaultdict
 import re
 
-from lexicon_core import book_refs, learner, learner_sources, repair
+from lexicon_core import book_refs, learner, learner_sources, repair, russian_text
 from .provider import ContextLimit, ModelResponseError
 from .storage import atomic_json
 from .taxonomy import TAG_GROUPS
@@ -100,16 +100,20 @@ def clean(raw, payload):
         quote = book_refs.exact_proof(p["raw"], p["surface"], s.get("quote"))
         examples = []
         for example in s["examples"]:
-            ru = example["russian"].strip()
-            if any(ru in a["raw"] for a in payload["passages"]):
+            ru = russian_text.checked(example["russian"].strip())
+            if any(
+                example["russian"].strip() in a["raw"]
+                or ru in russian_text.ocr_reading(a["raw"])
+                for a in payload["passages"]
+            ):
                 raise ValueError("Copied example")
             examples.append(dict(russian=ru, english=example["english"].strip()))
         draft["senses"].append(
             dict(
                 meaning=s["meaning"].strip(),
-                description=s.get("description", "").strip(),
+                description=russian_text.checked(s.get("description", "").strip()),
                 tags=s["tags"],
-                patterns=s["patterns"],
+                patterns=[russian_text.checked(p) for p in s["patterns"]],
                 examples=examples,
                 passage=index,
                 quote=quote,

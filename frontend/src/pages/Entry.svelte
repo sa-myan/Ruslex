@@ -545,7 +545,7 @@
             {/if}
           </div>
           <p class="russian text-sm mt-1">
-            <EvidenceText text={source.context} surface={source.surface} />
+            <EvidenceText text={source.reading ?? source.context} surface={source.surface} />
           </p>
           <details class="text-xs opacity-60 mt-2">
             <summary>Raw OCR excerpt</summary>

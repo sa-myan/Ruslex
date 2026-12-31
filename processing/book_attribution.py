@@ -348,7 +348,7 @@ def _scan(
                 # spelling happens to be a plausible dictionary word.
                 raw = markdown[start:end]
                 if (
-                    russian_text.LATIN.search(raw)
+                    russian_text.FOREIGN.search(raw)
                     and russian_text.corrected(raw, preserve_stress=False)
                     != text[start:end]
                 ):

@@ -364,7 +364,7 @@ def _scan(
             drill_hits = 0
             for start, end in offsets:
                 raw_surface = text[start:end]
-                if russian_text.LATIN.search(raw_surface):
+                if russian_text.FOREIGN.search(raw_surface):
                     repaired.add(wid)
                     stats["mixed_script_hits"] += 1
                 kind = material.at(start)

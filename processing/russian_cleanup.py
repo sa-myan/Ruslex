@@ -3,7 +3,7 @@
 from collections import Counter
 
 from lexicon_core import book_refs, repair, russian_text as ru
-from . import paradigms
+from . import paradigms, script_audit
 from .pronunciations import _backup, _check
 from .storage import read_database, write_database
 
@@ -42,7 +42,7 @@ UNIQUE = {
 
 
 def protected(db, row, lemma):
-    if repair.suppressed(db, lemma, row["pos"]):
+    if row["human_status"] != "unreviewed" or repair.suppressed(db, lemma, row["pos"]):
         return True
     # Changing an identity could invalidate an adjudication or revive a stale form.
     for table in (
@@ -73,7 +73,7 @@ def plan(db):
         targets = set()
         for row in db.execute(f"SELECT * FROM {table} ORDER BY {pk}"):
             old = row[column]
-            if not old or not ru.LATIN.search(old):
+            if not old or not ru.FOREIGN.search(old):
                 continue
             if (
                 table not in IDENTITIES
@@ -84,13 +84,16 @@ def plan(db):
             new = (
                 ru.plain(old)
                 if table in {"lexemes", "lexeme_forms"}
-                else ru.corrected(old)
+                else ru.dictionary_reading(old)
             )
             item = {"table": table, "id": row[pk], "column": column, "before": old}
+            if "active" in row.keys() and not row["active"]:
+                review.append({**item, "reason": "archived"})
+                continue
             if (
                 new == old
                 or ru.mixed_tokens(new)
-                or (table in IDENTITIES and ru.LATIN.search(new))
+                or (table in IDENTITIES and ru.FOREIGN.search(new))
             ):
                 review.append({**item, "reason": "ambiguous_or_latin"})
                 continue
@@ -146,9 +149,25 @@ def refresh_hashes(db, table, old, updates):
         )
 
 
-def clean(source, backups, *, confirmed=False, details=False):
+def clean(
+    source,
+    backups,
+    *,
+    confirmed=False,
+    details=False,
+    page=None,
+    quote=None,
+    ocr_root=None,
+):
+    if quote and (page is None or len(quote) > 1000):
+        raise ValueError("Supply --page ID and a quote of up to 1000 characters")
     with (write_database if confirmed else read_database)(source) as db:
         version = db.execute("PRAGMA data_version").fetchone()[0]
+        trace = (
+            script_audit.trace(db, page, quote, ocr_root) if page is not None else None
+        )
+        scan = script_audit.inventory(db, FIELDS, details)
+        old_links = script_audit.legacy_links(db)
         fixes, review = plan(db)
         pages = tokens = 0
         remaining = Counter()
@@ -158,18 +177,21 @@ def clean(source, backups, *, confirmed=False, details=False):
             for pid, bid, printed, text in db.execute(
                 "SELECT id,book_id,printed_page,markdown FROM pages ORDER BY id"
             ):
-                if not ru.LATIN.search(text):
+                if not ru.FOREIGN.search(text):
                     continue
                 contextual = ru.context_readings(text)
                 has_mixed = False
                 for match in ru.TOKEN.finditer(text):
                     token = match[0]
-                    if not ru.CYR.search(token) or not ru.LATIN.search(token):
+                    if not ru.CYR.search(token) or not ru.FOREIGN.search(token):
                         continue
                     has_mixed = True
                     tokens += 1
                     if match.start() in contextual:
                         context_hits += 1
+                        continue
+                    if ru.alternative_i(token):
+                        morphology_hits += 1
                         continue
                     if ru.corrected(token) != token:
                         continue
@@ -192,6 +214,10 @@ def clean(source, backups, *, confirmed=False, details=False):
                         )
                 pages += int(has_mixed)
         report = {
+            **({"page_trace": trace} if trace else {}),
+            "database_before": scan,
+            "possible_old_link_errors": len(old_links),
+            "links_to_check": old_links[: None if details else 12],
             "dictionary_fixes": len(fixes),
             "fixes_by_field": dict(
                 Counter(x["table"] + "." + x["column"] for x, *_ in fixes)
@@ -216,6 +242,11 @@ def clean(source, backups, *, confirmed=False, details=False):
             "live_mutation": "none",
         }
         if not confirmed or not fixes:
+            if confirmed:
+                _check(db)
+                report.update(
+                    applied=0, remaining_automatic_repairs=len(fixes), integrity="ok"
+                )
             return report
         backup = _backup(source, backups, "russian-spelling")
         db.execute("BEGIN IMMEDIATE")
@@ -230,7 +261,12 @@ def clean(source, backups, *, confirmed=False, details=False):
             )
             refresh_hashes(db, table, old, updates)
         _check(db)
+        pending, _ = plan(db)
+        if pending:
+            raise RuntimeError("Another automatic repair would be needed. Rolled back.")
         return {
+            "remaining_automatic_repairs": 0,
+            "integrity": "ok",
             **report,
             "applied": len(fixes),
             "backup": str(backup),
