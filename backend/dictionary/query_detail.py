@@ -393,6 +393,30 @@ def _participial_rows(word_id: int) -> dict | None:
     }
 
 
+def _spelling_details(db, word_id, links, private_notes):
+    """Show word-level links on the canonical page, retaining the actual editor target."""
+    relations = _relation_rows(word_id, private_notes)
+    memberships = families.memberships(db, word_id)
+    variants = {link["id"]: link["lemma"] for link in links
+                if link["role"] == "spelling" and not link["canonical"]}
+    seen = {(r["other_id"], r["relation_type"]) for r in relations}
+    family_ids = {m["family_id"] for m in memberships}
+    for source, lemma in variants.items():
+        via = {"id": source, "lemma": lemma}
+        for row in _relation_rows(source, private_notes):
+            own = "source_sense_id" if row["direction"] == "outgoing" else "target_sense_id"
+            key = (row["other_id"], row["relation_type"])
+            if row[own] or key in seen or row["other_id"] in variants or row["other_id"] == word_id:
+                continue
+            relations.append(dict(row, via_spelling=via))
+            seen.add(key)
+        for row in families.memberships(db, source):
+            if row["family_id"] not in family_ids:
+                memberships.append(dict(row, via_spelling=via))
+                family_ids.add(row["family_id"])
+    return relations, memberships
+
+
 def detail(word_id: int, *, private_notes: bool = False) -> dict:
     entry = Lexeme.objects.using(LEXICON).filter(pk=word_id).first()
     if entry is None:
@@ -424,12 +448,15 @@ def detail(word_id: int, *, private_notes: bool = False) -> dict:
         .values("id", "lexeme_id", "label", "url")
     )
     from lexicon_core import lexical
+    db = connections[LEXICON].connection
+    spellings = lexical.connected(db, word_id)
+    relations, memberships = _spelling_details(db, word_id, spellings, private_notes)
     kind = name_kinds().get(entry.id)
     return {
         "id": entry.id,
         "lemma": entry.lemma,
         "identity_kind": kind,
-        "lexical_links": lexical.connected(connections[LEXICON].connection, entry.id),
+        "lexical_links": spellings,
         "stressed_lemma": display_name(display_abbreviation(
             entry.lemma, entry.entry_type, display_lemma(entry.lemma, readings)
         ), kind),
@@ -451,8 +478,8 @@ def detail(word_id: int, *, private_notes: bool = False) -> dict:
         "lexical_category": learner_category(entry),
         "metadata": metadata_for(word_id),
         "external_links": links,
-        "relations": _relation_rows(word_id, private_notes),
-        "families": families.memberships(connections[LEXICON].connection, word_id),
+        "relations": relations,
+        "families": memberships,
         "components": components,
         "occurs_in": occurs_in,
         "constructions": construction_links(word_id),

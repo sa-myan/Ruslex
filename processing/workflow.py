@@ -320,7 +320,7 @@ def insert_senses(db, lexeme_id: int, senses, *, model=""):
         for pattern in sense["patterns"]:
             cur = db.execute(
                 "INSERT INTO patterns(sense_id,pattern) VALUES(?,?)",
-                (sense_id, russian_text.checked(pattern.strip())),
+                (sense_id, russian_text.generated(pattern.strip())),
             )
             if repair.installed(db):
                 repair.set_origin(db, "patterns", cur.lastrowid, "ai", model=model)
@@ -329,7 +329,7 @@ def insert_senses(db, lexeme_id: int, senses, *, model=""):
                 "INSERT INTO examples(sense_id,russian,english) VALUES(?,?,?)",
                 (
                     sense_id,
-                    russian_text.checked(example["russian"].strip()),
+                    russian_text.generated(example["russian"].strip()),
                     example["english"].strip(),
                 ),
             )

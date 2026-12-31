@@ -242,7 +242,10 @@
                 >AI {relation.reviewed ? '· reviewed' : 'suggestion'}</span
               >{/if}
             {#if relation.notes && $editMode}<small>{relation.notes}</small>{/if}
-            {#if $editMode}<button class="btn btn-ghost btn-xs" onclick={() => start(relation)}
+            {#if relation.via_spelling}
+              <small>Via <a class="link russian" href={`/word/${relation.via_spelling.id}`}
+                >{relation.via_spelling.lemma}</a></small>
+            {:else if $editMode}<button class="btn btn-ghost btn-xs" onclick={() => start(relation)}
                 >Edit</button
               ><button class="btn btn-ghost btn-xs" onclick={() => remove(relation)}>Remove</button
               >{/if}

@@ -117,6 +117,7 @@ export interface Sense extends Origin {
 }
 
 export interface Relation {
+    via_spelling?: { id: number; lemma: string };
   origin?: string;
   reviewed?: boolean;
   id: number;
@@ -221,6 +222,7 @@ export interface Entry extends Summary {
   learner_groups?: LearnerGroup[];
   lexical_links?: {id: number; lemma: string; pos: string; role: string; canonical: boolean}[];
   families?: {
+    via_spelling?: { id: number; lemma: string };
     id: number;
     family_id: number;
     label: string;

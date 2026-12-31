@@ -11,13 +11,18 @@ _REVIEWED = {
     "стройтельстве": "строительстве",
     "центр́": "це́нтр",
     "стать́я": "статья́",
+    "стать́": "ста́ть",
     "ч́асто": "ча́сто",
     "поехать́": "пое́хать",
     "ёсли": "е́сли",
     "привёт": "приве́т",
     "мёсто": "ме́сто",
-    "учёбник": "уче́бник",
-    "учё́бник": "уче́бник",
+    "моёй": "мое́й",
+    "своёй": "свое́й",
+    "недёлю": "неде́лю",
+    "дивёрсия": "диве́рсия",
+    "намёрение": "наме́рение",
+    "феде́ра́ции": "федера́ции",
     "тённис": "те́ннис",
     "кабинёт": "кабине́т",
     "дёлали": "де́лали",
@@ -46,6 +51,27 @@ _REVIEWED = {
 # A single old Cyrillic letter can stand for very different accented vowels.
 for ending in ("ю", "ешь", "ет", "ем", "ете", "ют", "й", "йте", "ть"):
     _REVIEWED["рабѣта" + ending] = "рабо́та" + ending
+
+# Reviewed inflections only. Preserve the distinction between stressed and
+# unstressed examples. OCR often doubles the stress on a spurious ё.
+for _ending in ("", "а", "у", "ом", "е", "ов", "ам", "ами", "ах"):
+    _REVIEWED["мультифильм" + _ending] = "мультфильм" + _ending
+    _REVIEWED["мультифи́льм" + _ending] = "мультфи́льм" + _ending
+    _REVIEWED["учёбник" + _ending] = "уче́бник" + _ending
+_REVIEWED.update(
+    {
+        "учёбники": "уче́бники",
+        "мультифильмы": "мультфильмы",
+        "мультифи́льмы": "мультфи́льмы",
+    }
+)
+_REVIEWED.update(
+    {
+        k.replace("ё", "ё́"): v
+        for k, v in _REVIEWED.items()
+        if "ё" in k and "ё́" not in k
+    }
+)
 
 _LETTERS = r"а-яёѣіáéíóýú\u0300\u0301"
 WRAP = re.compile(
@@ -138,6 +164,10 @@ _PHRASES = {
     "журна-ли́ст": "журнали́ст",
     "препо-дава́тель": "преподава́тель",
     "Прослушите текст": "Прослушайте текст",
+    "Мой друзья́ приéхали": "Мои друзья́ прие́хали",
+    "Мой друзья́ прие́хали": "Мои друзья́ прие́хали",
+    "мой ста́рые друзья́": "мои ста́рые друзья́",
+    "мой стáрые друзья́": "мои ста́рые друзья́",
     "Мой друзья говорят": "Мои друзья говорят",
     "Мой друзья хорошо говорят": "Мои друзья хорошо говорят",
     "Мой друзья уже хорошо говорят": "Мои друзья уже хорошо говорят",
@@ -162,7 +192,7 @@ _FUTURE_WORDS = {
 def changes(text):
     """Yield exact non-overlapping spans, including the original separators."""
     if not re.search(
-        r"[ёЁѣѢ́áéíó\u00ad]|[Сс]тройтел|французенка|Французенка|Прослушите|Мой друзья|-[ \t\r\n]",
+        r"[ёЁѣѢ́áéíó\u00ad]|[Сс]тройтел|французенка|Французенка|Прослушите|Мой друзья|[Мм]ультиф|-[ \t\r\n]",
         text,
     ):
         return
@@ -194,6 +224,28 @@ def changes(text):
             yield m, "reviewed_spelling", (
                 value.capitalize() if word[0].isupper() else value
             )
+
+
+def reviewed_words(text):
+    """Narrow dictionary corrections. Never join fragments or rewrite exercises."""
+    if not re.search(r"[ёЁ́]|[Мм]ультиф|[Сс]тройтел|[Фф]ранцузенка", text):
+        return text
+    parts = []
+    start = 0
+    for match in WORD.finditer(masked(text)):
+        word = match[0]
+        if "ѣ" in word.lower() or word not in (word.lower(), word.capitalize()):
+            continue
+        value = _REVIEWED.get(word.lower())
+        if value:
+            parts.extend(
+                (
+                    text[start : match.start()],
+                    value.capitalize() if word[0].isupper() else value,
+                )
+            )
+            start = match.end()
+    return "".join(parts) + text[start:] if parts else text
 
 
 def reading(text):

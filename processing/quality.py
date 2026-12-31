@@ -223,7 +223,7 @@ def validate(item, result, kind):
         for key in ("russian", "english"):
             if not isinstance(value.get(key), str) or not 1 <= len(value[key]) <= 700:
                 raise ValueError("Example text missing or too long")
-        russian_text.checked(value["russian"])
+        russian_text.generated(value["russian"])
         if not re.search("[а-яёА-ЯЁ]", value["russian"]):
             raise ValueError("Russian text required")
         ids(value.get("pattern_ids"), patterns)
@@ -712,7 +712,7 @@ def apply(source, work, backups, *, confirmed):
                     (word["lemma"], word["pos"]),
                 )}
                 for example in result["new_examples"]:
-                    russian = russian_text.checked(example["russian"])
+                    russian = russian_text.generated(example["russian"])
                     if word_usage.context_conflict(word["lemma"], word["pos"], russian, english=example.get("english")) or word_usage.sibling_evidence(
                         word["lemma"], word["pos"], alternatives, russian
                     ):

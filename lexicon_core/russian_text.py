@@ -493,6 +493,11 @@ def checked(text, *, lexical=False):
     return value
 
 
+def generated(text):
+    """Normalize generated learning material without editing manual input or proof."""
+    return ocr_prose.reviewed_words(checked(text))
+
+
 def plain(text):
     return (
         unicodedata.normalize("NFC", dictionary_reading(text))

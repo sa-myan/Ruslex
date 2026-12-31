@@ -18,7 +18,7 @@ BAD = re.compile(
 AGREEMENT = re.compile(r"(?<!\w)мой +(?:ста́?рые +)?друзья́?(?!\w)", re.I)
 
 
-def page_checks(raw):
+def page_checks(raw, *, contexts=False):
     changes = [
         dict(offset=m.start(), source=m[0], reading=value, kind=kind)
         for m, kind, value in prose.changes(raw)
@@ -27,8 +27,11 @@ def page_checks(raw):
     visible = GAP.sub(" ", prose.masked(reading))
     issues = []
 
-    def flag(kind, token):
-        issues.append(dict(kind=kind, token=token))
+    def flag(kind, token, match=None):
+        issue = dict(kind=kind, token=token)
+        if contexts and match is not None:
+            issue["context"] = visible[max(0, match.start() - 90) : match.end() + 90]
+        issues.append(issue)
 
     if not raw.strip():
         flag("empty_page", "")
@@ -37,26 +40,26 @@ def page_checks(raw):
     for m in BAD.finditer(reading):
         flag("encoding_or_invisible", f"U+{ord(m[0]):04X}")
     for m in prose.WRAP.finditer(visible):
-        flag("uncertain_wrap", m[0])
+        flag("uncertain_wrap", m[0], m)
     for m in AGREEMENT.finditer(visible):
-        flag("possible_agreement", m[0])
+        flag("possible_agreement", m[0], m)
     for m in ru.TOKEN.finditer(visible):
         if (
             ru.FOREIGN.search(m[0])
             and ru.CYR.search(m[0])
             and not ru.preserved_reason(m)
         ):
-            flag("mixed_script", m[0])
+            flag("mixed_script", m[0], m)
     for m in WORD.finditer(visible):
         token = m[0]
         bare = prose.bare(token).replace("‑", "-")
         if re.search(r"[ѣі]|[а-яё]ъ$", bare):
-            flag("older_orthography", token)
+            flag("older_orthography", token, m)
             continue
         if re.search(r"(?<![аеёиоуыэюя])[́̀]", token.lower()) or any(
             part.count("́") > 1 for part in token.split("-")
         ):
-            flag("malformed_stress", token)
+            flag("malformed_stress", token, m)
         if len(bare) < 4 or token.isupper() or not re.search("[аеёиоуыэюя]", bare):
             continue
         if prose.known(bare) is False:
@@ -64,13 +67,13 @@ def page_checks(raw):
             if "е" in bare and ru.analyzer().word_is_known(bare):
                 continue
             if "-" in bare:
-                flag("unrecognized_compound", token)
+                flag("unrecognized_compound", token, m)
             elif token[0].isupper():
-                flag("possible_name", token)
+                flag("possible_name", token, m)
             elif "ё" in bare and prose.known(bare.replace("ё", "е")):
-                flag("possible_false_yo", token)
+                flag("possible_false_yo", token, m)
             else:
-                flag("unrecognized_form", token)
+                flag("unrecognized_form", token, m)
     return reading, changes, issues
 
 
@@ -127,7 +130,9 @@ def lexical_hits(db, pages):
         columns = {row[1] for row in db.execute(f'PRAGMA table_info("{table}")')}
         if col not in columns:
             continue
-        key = "id" if "id" in columns else "NULL"
+        key = (
+            "id" if "id" in columns else ("form_id" if "form_id" in columns else "NULL")
+        )
         for pk, value in db.execute(f'SELECT {key},"{col}" FROM "{table}"'):
             for token in set(WORD.findall(value or "")):
                 matches = suspects.get(prose.bare(token))

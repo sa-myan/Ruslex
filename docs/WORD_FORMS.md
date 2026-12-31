@@ -94,6 +94,66 @@ A form can have several valid analyses. A lookup never writes to the lexicon,
 regenerates paradigms or supplies book evidence. Rebuild and deploy the web
 image to install the analyzer. No data backfill is needed for search.
 
+## Clean existing OCR-derived entries
+
+After rebuilding the processing image and deploying the matching web version,
+run the following command in an interactive server terminal.
+
+~~~sh
+./process.sh ocr-cleanup
+~~~
+
+The network-disabled rehearsal takes a disposable SQLite snapshot of the
+current dictionary, scans every stored page and checks dictionary fields
+independently. It tries the proposed changes on the copy, checks integrity
+and foreign keys, and repeats the scan to ensure the plan converges.
+
+The worker then asks `openai/gpt-6.3-astra` about unresolved spellings in
+short contexts. It groups repeated spellings, skips routine headings and
+uses cached replies for unchanged inputs, prompts and models. Only the
+worker has network access. Advice stays separate from the proposed writes.
+If interrupted, repeat the same command to resume completed batches.
+A failed advice call leaves the deterministic preview available.
+
+Type `SAVE OCR` once to accept the rehearsed changes. Enter cancels and an
+unrecognized answer prompts again. Noninteractive runs stop at preview.
+The offline promoter reconstructs the selection, refuses a changed plan,
+backs up the live database, checks for intervening writes and uses one
+transaction. A failed integrity or repeat check rolls back the transaction.
+The terminal prints the backup path. No changes means no backup or prompt.
+
+- `--preview` always stops before saving.
+- `--offline` skips model calls. Combine with `--preview --details` for a
+  complete local preview, including held rows and exact witness spans.
+- `--model PROVIDER/MODEL` selects a different model for advice.
+- Reports live in `/work/audits/ocr-cleanup/` inside the processing
+  containers, under `processing/audits/ocr-cleanup/` in DATA_ROOT on the host.
+  `latest.json` contains the rehearsal, `advice.json` the last completed
+  advice run, and revision-named files the plan and save receipt.
+  Treat reports as private because they include excerpts.
+
+An unreviewed spelling without independent content can link to a unique
+modern noun when there is a whole-word witness on an associated page.
+Examples include `домъ` → `дом` and `учёбник` → `учебник`. Original IDs,
+historical spellings, decisions, quotations and generated paradigms remain
+available. Standard entries show word-level relations and family memberships
+through a link to the spelling that owns them. Edit those records there.
+A new page association requires a literal span and respects prior objections.
+An old spelling alone never creates a missing dictionary headword.
+
+Only reviewed spelling rules may change eligible generated text. Paradigm
+corrections also require a matching morphological analysis. Manual, reviewed
+and ambiguous content, pronunciation sources and competing identities stay
+in place. The report includes possible token overlaps for investigation.
+A flagged page may contain a valid name, technical term or teaching exercise.
+Inspect empty pages against the original before supplying replacement text.
+
+New imports use the same reviewed readings during tokenization, canonical
+word analysis and generation of learning material. The book association
+stage checks imported variant evidence against the raw page. No extra
+command is needed for these safeguards. Run the cleanup again for a legacy
+database or for fresh advisory opinions after a model change.
+
 ## Check OCR quality across books
 
 After rebuilding the processing image, run this from the server terminal.

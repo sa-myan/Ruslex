@@ -398,6 +398,16 @@ def _scan(
                     prior_objections=len(history),
                 )
                 break
+    if book_id is not None:
+        # New imports may contain only the reviewed variant. Keep a literal span
+        # and never let a spelling guess outrank an ordinary dictionary proof.
+        from .ocr_variants import plan as variant_plan
+        for witness in variant_plan(db, book_id)[1]:
+            wid = witness["lexeme_id"]
+            pair = wid, book_id
+            if wid in eligible and pair not in existing and (wid, witness["page_id"]) not in skip_pages:
+                proposed.setdefault(pair, witness)
+                hits.add(pair)
     return proposed, existing, hits, pages, len(eligible)
 
 

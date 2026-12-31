@@ -18,6 +18,10 @@
         <a class="link link-primary russian font-semibold" href={`/families/${family.family_id}`}
           >{family.label}</a
         >
+        {#if family.via_spelling}
+          <small>Via <a class="link russian" href={`/word/${family.via_spelling.id}`}
+            >{family.via_spelling.lemma}</a></small>
+        {/if}
         {#if family.origin === 'ai'}<span class="badge badge-sm ml-2"
             >AI {family.reviewed ? '· reviewed' : 'suggestion'}</span
           >{/if}

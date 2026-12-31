@@ -36,6 +36,15 @@ def corrected_surface(surface):
     return SPELLINGS.get(surface, surface)
 
 
+# Explicit modern identities for historical noun spellings on textbook pages.
+# Never remove internal ъ, normalize proper names indiscriminately or rewrite
+# old quotations. Other final hard signs still need morphological support.
+HISTORICAL = {
+    w + "ъ": w
+    for w in "адрес враг год двор дом парад пётр ресторан университет".split()
+}
+
+
 MONEY = {"деньги", "денег", "деньгам", "деньгами", "деньгах"}
 PLANETS = {"марс", "венера", "юпитер", "сатурн", "меркурий", "нептун", "уран", "плутон"}
 MIXED = {"лев", "горький", "грозный", "владимир", "прогресс", "том"}
@@ -68,6 +77,8 @@ def install(db):
 
 
 def spelling(value, morph=None):
+    if value in HISTORICAL:
+        return HISTORICAL[value]
     if value in SPELLINGS:
         return SPELLINGS[value]
     # Only a final pre-reform hard sign after a consonant, with dictionary proof.

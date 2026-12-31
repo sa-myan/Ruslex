@@ -2,6 +2,9 @@
 
 For CLI imports and reviewed promotion, see [Intelligent review](INTELLIGENT_REVIEW.md).
 The commands below remain available for diagnostics and individual stages.
+New books use reviewed OCR readings and spelling safeguards automatically.
+For existing entries and optional model advice see
+[OCR cleanup](WORD_FORMS.md#clean-existing-ocr-derived-entries).
 
 PR #13 is stacked on PR #11. **Do not merge or deploy either until synthetic and VPS tests pass and the user approves the release.** No existing curated database rows are replaced by AI.
 

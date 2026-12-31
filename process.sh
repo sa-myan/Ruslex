@@ -312,6 +312,44 @@ case "$command" in
     finish_dictionary "$finish_ai" "$finish_parallel" "$finish_previous"
     ;;
   dictionary-resolve) echo 'Use dictionary-finish --confirm' >&2; exit 2 ;;
+  ocr-cleanup)
+    ai=yes
+    preview=no
+    details=''
+    model=openai/gpt-6.3-astra
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --preview) preview=yes ;;
+        --offline) ai=no ;;
+        --details) details=--details ;;
+        --model) [ "$#" -gt 1 ] || exit 2; shift; check_reference_model "$1"; model=$1 ;;
+        --help) echo 'Usage: ./process.sh ocr-cleanup [--preview] [--offline | --model PROVIDER/MODEL] [--details]'; exit ;;
+        *) echo 'See ./process.sh ocr-cleanup --help' >&2; exit 2 ;;
+      esac
+      shift
+    done
+    revision=$(compose run --rm --no-deps -T rehearsal python -m processing.ocr_cleanup preview $details)
+    if [ "$revision" != "-" ]; then
+      case "$revision" in *[!a-f0-9]*) echo 'Invalid cleanup receipt' >&2; exit 1 ;; esac
+      [ "${#revision}" -eq 64 ] || exit 1
+    fi
+    if [ "$ai" = yes ]; then
+      ensure_state
+      compose run --rm --no-deps -T worker python -m processing.ocr_cleanup advise --revision "$revision" --model "$model" ||
+        echo 'AI advice incomplete. Rerun to resume. Only offline repairs are eligible.' >&2
+    fi
+    if [ "$revision" = "-" ]; then echo 'No automatic changes to save.'; exit 0; fi
+    if [ "$preview" = yes ] || [ ! -t 0 ]; then echo 'Preview only. Nothing saved.'; exit 0; fi
+    while :; do
+      printf 'Type SAVE OCR for the rehearsed changes only, or Enter to stop > '
+      IFS= read -r answer || answer=''
+      case "$answer" in
+        'SAVE OCR') compose run --rm --no-deps -T promoter python -m processing.ocr_cleanup apply --revision "$revision"; break ;;
+        '') echo 'No changes saved.'; break ;;
+        *) echo 'Confirmation did not match.' ;;
+      esac
+    done
+    ;;
   ocr-audit|book-gaps|dictionary-baseline)
     compose run --rm --no-deps rehearsal python -m processing.cli "$command" "$@"
     ;;
@@ -547,6 +585,7 @@ case "$command" in
   help|-h|--help)
     echo 'senses {compare|pilot|full --strategy best|fresh|revised --approve REV|refresh|publish --confirm REV|disable --confirm REV}'
     echo 'review-check [--ask PROVIDER/MODEL]  Check coverage and past decisions, optionally prepare a second pass'
+    echo 'ocr-cleanup [--preview] [--offline | --model PROVIDER/MODEL] [--details]'
     echo 'intelligent-review [run|batch|list|status|show|select|apply|ask|resume|rebuild|promote|corrections|correct] --help'
     echo 'book-import OCR --title TITLE --model PROVIDER/MODEL [--workers 1|2|3]'
     echo 'book-finish NAME --confirm [--model PROVIDER/MODEL] [--workers 1|2|3]'

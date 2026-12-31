@@ -20,10 +20,10 @@ def staged_key(sense):
         sense["meaning"].strip(),
         sense.get("description", "").strip(),
         tuple(sorted((k, v) for k, values in sense["tags"].items() for v in values)),
-        tuple(sorted(russian_text.checked(p.strip()) for p in sense["patterns"])),
+        tuple(sorted(russian_text.generated(p.strip()) for p in sense["patterns"])),
         tuple(
             sorted(
-                (russian_text.checked(e["russian"].strip()), e["english"].strip())
+                (russian_text.generated(e["russian"].strip()), e["english"].strip())
                 for e in sense["examples"]
             )
         ),

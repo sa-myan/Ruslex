@@ -805,6 +805,18 @@ def check_public_search(anonymous, queries, connections) -> None:
         check(linked[0]["id"] == ids[0], "Grouped filter preserves the original entry")
         detail = anonymous.get(f"/api/lexemes/{ids[0]}").json()
         check(detail["lexical_links"][0]["id"] == ids[1], "Original word still links to the canonical entry")
+        partner = current["items"][0]["id"]
+        cursor.execute("""INSERT INTO lexeme_relations(source_lexeme_id,target_lexeme_id,relation_type,explanation,notes)
+           VALUES(%s,%s,'paronym','Original contrast','Private note')""", [ids[0],partner])
+        rid = cursor.lastrowid
+        cursor.execute("INSERT INTO word_families(family_key,label) VALUES('тесталиас','Тест')")
+        cursor.execute("INSERT INTO family_members(family_id,lexeme_id) VALUES(%s,%s)", [cursor.lastrowid,ids[0]])
+        standard = anonymous.get(f"/api/lexemes/{ids[1]}").json()
+        rel = standard["relations"][0]
+        check(rel["id"] == rid and rel["via_spelling"]["id"] == ids[0] and
+              rel["explanation"] == "Original contrast" and not rel["notes"] and
+              standard["families"][0]["via_spelling"]["id"] == ids[0],
+              "Canonical spelling preserves a variant's paronym and family without exposing private notes")
         for lemma, kind in (("тестгород", "geography"), ("тестимя", "person"), ("тестмагазин", "organization")):
             cursor.execute("INSERT INTO lexemes(lemma,pos) VALUES(%s,'NOUN')", [lemma])
             wid = cursor.lastrowid

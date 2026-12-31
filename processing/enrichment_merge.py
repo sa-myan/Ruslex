@@ -266,7 +266,7 @@ def apply_enrichment(workspace: Path) -> dict:
                     db.execute(
                         """INSERT INTO expression_components
                         (expression_id,word_id,position,surface) VALUES (?,?,?,?)""",
-                        (expression_id, word_id, position, russian_text.checked(component["surface"])),
+                        (expression_id, word_id, position, russian_text.generated(component["surface"])),
                     )
                 statistics["new_expressions"] += 1
             for attestation in attestations:

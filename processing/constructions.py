@@ -411,7 +411,7 @@ def validate(response: object, batch: list[dict]) -> list[dict]:
                 ):
                     raise ValueError("Invalid construction " + field)
             for field in ("pattern", "example_russian"):
-                entry[field] = russian_text.checked(entry[field])
+                entry[field] = russian_text.generated(entry[field])
             if not re.search(r"[а-яё]", entry["pattern"].casefold()):
                 raise ValueError("A construction needs a Russian canonical pattern")
             if not re.search(r"[а-яё]", entry["example_russian"].casefold()):
@@ -845,7 +845,7 @@ def apply(
                         raise RuntimeError(
                             "Expression changed since scan; approval refused"
                         )
-            pattern = russian_text.checked(item["pattern"])
+            pattern = russian_text.generated(item["pattern"])
             pattern_key = key(pattern)
             row = db.execute(
                 "SELECT id FROM constructions WHERE pattern_key=?", (pattern_key,)
@@ -877,7 +877,7 @@ def apply(
                    VALUES(?,?,?)""",
                 (
                     construction_id,
-                    russian_text.checked(item["example_russian"]),
+                    russian_text.generated(item["example_russian"]),
                     item["example_english"],
                 ),
             )
