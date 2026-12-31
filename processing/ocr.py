@@ -453,4 +453,7 @@ def import_book(
                                 (lexeme[0], page_id, form, contexts[form], count),
                             )
         counts["pages_added"] += 1
+    from .ocr_quality import import_summary
+
+    counts["ocr_quality"] = import_summary(selected)
     return counts

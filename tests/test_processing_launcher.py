@@ -98,6 +98,11 @@ class ProcessingLauncherTest(unittest.TestCase):
         self.assertNotEqual(self.run_command("review-check", "--confirm").returncode, 0)
         self.assertEqual(len(self.log_lines()), 1)
 
+    def test_ocr_audit_only_uses_rehearsal(self):
+        result = self.run_command("ocr-audit", "--text-only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("rehearsal python -m processing.cli ocr-audit --text-only", self.log_lines()[0])
+
     def test_baseline_only_uses_rehearsal(self):
         result = self.run_command("dictionary-baseline")
         self.assertEqual(result.returncode, 0, result.stderr)

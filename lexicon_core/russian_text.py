@@ -4,6 +4,8 @@ from functools import lru_cache
 import re
 import unicodedata
 
+from . import ocr_prose
+
 TOKEN = re.compile(r"[\w\u0300\u0301\u0308\u0306]+")
 CYR = re.compile("[а-яА-ЯёЁ]")
 LATIN = re.compile(r"[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u1e00-\u1eff]")
@@ -265,8 +267,9 @@ def alternative_i(token):
 
 def ocr_spellings(text):
     """Return whole phrases for local readings and single words for unique forms."""
+    prose = {m[0]: reading for m, _, reading in ocr_prose.changes(text)}
     if not FOREIGN.search(text):
-        return {}
+        return prose
     contexts = context_readings(text)
     spellings = {
         token: choices[0]
@@ -282,11 +285,14 @@ def ocr_spellings(text):
             spellings[token] = alternative
     for phrase in {phrase for phrase, _ in contexts.values()}:
         spellings[phrase] = ocr_reading(phrase)
-    return spellings
+    return {**spellings, **prose}
 
 
 def ocr_reading(text, *, preserve_stress=True):
     """Leave technical codes, unknown words and competing forms untouched."""
+    # Never silently promote a prose suggestion to a literal citation.
+    if preserve_stress:
+        text = ocr_prose.reading(text)
     contexts = context_readings(text)
     if contexts:
         text = TOKEN.sub(

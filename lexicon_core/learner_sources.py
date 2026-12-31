@@ -5,7 +5,7 @@ from functools import lru_cache
 import re
 
 from . import book_refs, repair
-from .russian_text import citation_text
+from .russian_text import citation_text, ocr_reading
 
 LIMIT = 12
 
@@ -100,6 +100,11 @@ def sources(db, only=None, extra=None):
                         printed=printed,
                         surface=surface,
                         raw=excerpt,
+                        **(
+                            {"suggested_reading": reading}
+                            if (reading := ocr_reading(excerpt)) != excerpt
+                            else {}
+                        ),
                     )
                 )
                 break

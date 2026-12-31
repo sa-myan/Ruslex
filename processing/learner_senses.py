@@ -370,7 +370,14 @@ def inputs(db, root):
 def revision_input(word, passages):
     if not passages:
         return word
-    return dict(word, citations=[[p["page"], p["raw"]] for p in passages])
+    # Keep raw evidence first. Readings are additional clues only.
+    citations = []
+    for p in passages:
+        citation = [p["page"], p["raw"]]
+        if "suggested_reading" in p:
+            citation.append({"suggested_reading": p["suggested_reading"]})
+        citations.append(citation)
+    return dict(word, citations=citations)
 
 
 def run(

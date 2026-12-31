@@ -94,6 +94,48 @@ A form can have several valid analyses. A lookup never writes to the lexicon,
 regenerates paradigms or supplies book evidence. Rebuild and deploy the web
 image to install the analyzer. No data backfill is needed for search.
 
+## Check OCR quality across books
+
+After rebuilding the processing image, run this from the server terminal.
+
+~~~sh
+./process.sh ocr-audit
+~~~
+
+This offline audit reads every stored page and checks for malformed stress,
+damaged characters, broken words, unknown forms, older spellings, selected
+agreement errors, repeated pages and gaps between physical page numbers.
+Unfamiliar names and compounds have separate categories. The same text
+checks run on selected pages during import. The Russian reader and vocabulary
+intake use reviewed suggestions such as `Привёт` → `Приве́т` and supported
+line joins. These suggestions never overwrite page text, repair stored
+entries or substitute for a verbatim citation. Old page indexes and review
+history stay intact. `lexical_matches` lists possible overlap with selected
+Russian dictionary fields and excludes names and compounds flagged solely
+because the analyzer did not recognize them.
+
+For each attached original PDF whose checksum matches, the audit renders the
+stored physical page number and runs Russian Tesseract locally, one page at
+a time. It ignores stress and punctuation when comparing word sequences.
+`same_words` is agreement between readings, not proof that the text is
+perfect. `repeated_pdf_differences` summarizes recurring one-word conflicts
+with two matching tokens on either side. Look at the printed page before
+deciding which reading is right. Tables, reordered text, intentionally omitted
+pages and pronunciation drills can all generate flags.
+
+`original_unavailable` means the stored original is absent or cannot be
+verified. Companion illustrations are insufficient for this check.
+`check_page_alignment` means low word overlap or an unusually large passage.
+`comparison_failed` records a failed page separately. Rerun the same command
+to reuse completed pages and retry failures. `--text-only` skips rendering.
+
+The latest full report and private PDF recognition cache are under
+`/work/audits/ocr-quality/` inside the processing container. The report is
+`latest.json` or `latest-text.json` for text-only runs. Each page has its
+database ID, PDF and printed numbers, suggestions, flags and comparison.
+The command makes no network requests or AI calls. Do not share the private
+files publicly.
+
 ## Mixed Latin and Cyrillic spellings
 
 The importer normalizes Russian tokens before extracting forms. The reader

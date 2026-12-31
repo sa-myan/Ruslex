@@ -48,6 +48,7 @@ services:
       - "${DATA_ROOT}/reference:/reference:ro"
       - "${DATA_ROOT}/lexicon:/live:ro"
       - "${DATA_ROOT}/backups:/backups:ro"
+      - "${DATA_ROOT}/source-media:/media:ro"
 
   promoter:
     <<: *processing

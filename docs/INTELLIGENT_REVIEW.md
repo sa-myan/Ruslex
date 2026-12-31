@@ -31,6 +31,11 @@ and cannot predict how often a model will win across the dictionary.
 | B · Revised | Existing meanings, examples, grammar, links and evidence. A second call checks eligible changes. |
 | C · Fresh | Only the lemma, part of speech, entry type and up to 12 unmodified OCR windows selected from the source pages. Each meaning must quote its attested form in context. New practice examples are generated separately. |
 
+If a page has a supported OCR reading, B and C also receive the suggestion
+alongside the original passage. C must still quote the original verbatim.
+The independent OCR audit and its PDF comparisons remain local. See
+[OCR quality](WORD_FORMS.md#check-ocr-quality-across-books).
+
 C receives no old definitions, decisions, model-generated examples, saved
 quotes or answer keys. Source locations still depend on the available book
 references and morphology matches. A literal quotation verifies the wording.

@@ -124,3 +124,15 @@ it('reads wrapped OCR, lists and table cells without touching code or other occu
   expect(html).toContain('<td>по слу́шал</td>');
   expect(html).toContain('<code>' + city);
 });
+
+it('rejoins confirmed soft wraps in visible prose only', () => {
+  const html = renderTextbookMarkdown(
+    'Привёт! Он лю́-\nбит фут-\nбóл. Излю́-\nбит и лю́-\nбитый.\n\n~~~\nлю́-\nбит\n~~~',
+    {},
+    { Привёт: 'Приве́т', 'лю́-\nбит': 'лю́бит', 'фут-\nбóл': 'футбо́л' },
+  );
+  expect(html).toContain('Приве́т! Он лю́бит футбо́л.');
+  expect(html).toContain('Излю́-<br>');
+  expect(html).toContain('битый.');
+  expect(html).toContain('<code>лю́-\nбит\n</code>');
+});

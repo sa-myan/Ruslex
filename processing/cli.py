@@ -142,6 +142,8 @@ def main(argv=None):
     )
     add_workspace(upgrade)
     upgrade.add_argument("--confirm", action="store_true")
+    quality_ocr = commands.add_parser("ocr-audit", help="Check Russian OCR and compare attached originals offline")
+    quality_ocr.add_argument("--text-only", action="store_true", help="Skip independent PDF recognition")
     spelling = commands.add_parser(
         "russian-cleanup",
         help="Inspect or repair mixed Latin and Cyrillic dictionary spellings",
@@ -844,6 +846,10 @@ def main(argv=None):
         elif args.command == "adverb-repair":
             from .adverb_repair import run as repair_adverb
             result = repair_adverb(LIVE_DB, BACKUP_ROOT, lemma=args.lemma, confirmed=args.confirm)
+        elif args.command == "ocr-audit":
+            from .ocr_quality import run as audit_ocr
+
+            result = audit_ocr(LIVE_DB, WORK_ROOT / "audits" / "ocr-quality", Path("/media"), text_only=args.text_only)
         elif args.command == "russian-cleanup":
             from .russian_cleanup import clean
 

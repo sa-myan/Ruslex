@@ -60,7 +60,9 @@ export function renderTextbookMarkdown(
   // Use a parallel parse for these rare cases. Only copy visible text back,
   // preserving the original links, code, math, media and Markdown structure.
   const split = Object.fromEntries(
-    Object.entries(spellings).filter(([phrase]) => /[\r\n|]/u.test(phrase)),
+    Object.entries(spellings).filter(
+      ([phrase, reading]) => /[\r\n|]/u.test(phrase) && /[\r\n|]/u.test(reading),
+    ),
   );
   const suggestion = applyReadingPhrases(source, split);
   if (suggestion !== source) {
@@ -80,6 +82,35 @@ export function renderTextbookMarkdown(
           if (node.type === 'text') node.content = proposed[j].content;
         });
       });
+    }
+  }
+  // A repaired wrap removes one soft break. Match only the visible words
+  // touching that break, never a link destination, code block or other cell.
+  const joins = Object.entries(spellings).filter(
+    ([phrase, reading]) => /[-\u00ad][ \t]*\r?\n/u.test(phrase) && !/\s/u.test(reading),
+  );
+  for (const [phrase, reading] of joins) {
+    const [left, right] = phrase.split(/[ \t]*\r?\n[ \t]*/u);
+    for (const block of tokens) {
+      const nodes = block.children ?? [];
+      for (let j = 1; j < nodes.length - 1; j++) {
+        const a = nodes[j - 1],
+          b = nodes[j + 1];
+        if (
+          nodes[j].type !== 'softbreak' ||
+          a.type !== 'text' ||
+          b.type !== 'text' ||
+          !a.content.endsWith(left) ||
+          !b.content.startsWith(right)
+        )
+          continue;
+        const before = a.content.slice(0, -left.length),
+          after = b.content.slice(right.length);
+        if (/[\p{L}\p{N}\p{M}_‑-]$/u.test(before) || /^[\p{L}\p{N}\p{M}_‑-]/u.test(after)) continue;
+        a.content = before + reading;
+        b.content = after;
+        nodes.splice(j, 1);
+      }
     }
   }
   return markdown.renderer.render(tokens, markdown.options, env);

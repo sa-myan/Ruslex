@@ -2,7 +2,7 @@
 export function applyReadingPhrases(text: string, spellings: Record<string, string>): string {
   const boundary = /[\p{L}\p{N}\p{M}_‑-]/u;
   for (const [phrase, reading] of Object.entries(spellings)) {
-    if (!/[\s‑-]/u.test(phrase)) continue;
+    if (!/[\s‑\u00ad-]/u.test(phrase)) continue;
     text = text.replaceAll(phrase, (match, offset, source) =>
       boundary.test(source[offset - 1] ?? '') || boundary.test(source[offset + match.length] ?? '')
         ? match
@@ -28,9 +28,9 @@ export function russianReading(
     if (!count) return token;
     if (spellings && Object.hasOwn(spellings, token)) {
       const reading = spellings[token];
-      return keepStress || reading.length === token.length
-        ? reading
-        : reading.replace(/[\u0300\u0301]/gu, '');
+      if (keepStress || reading.length === token.length) return reading;
+      const bare = reading.replace(/[\u0300\u0301]/gu, '');
+      return bare.length === token.length ? bare : token;
     }
     // Latin ý can be either ы or у. Only a supplied reading can resolve it.
     if (!/\p{Script=Latin}/u.test(token) || /[ýÝ]|[yY]\u0301/u.test(token)) return token;
