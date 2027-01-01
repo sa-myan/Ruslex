@@ -267,17 +267,25 @@ def _receipt(requested, actual, prompt, response, *, routed):
 
 
 @contextmanager
-def cancellation_scope(event: threading.Event):
+def cancellation_scope(event: threading.Event, *, workers=1):
     previous = getattr(_cancellation, "event", None)
+    previous_workers = getattr(_cancellation, "workers", 1)
+    _cancellation.workers = workers
     _cancellation.event = event
     try:
         yield
     finally:
         _cancellation.event = previous
+        _cancellation.workers = previous_workers
 
 
 MAX_AI_REQUESTS = 3
-_local_request_slots = threading.BoundedSemaphore(MAX_AI_REQUESTS)
+MAX_SERVER_REQUESTS = 6
+_local_request_slots = [threading.Lock() for _ in range(MAX_SERVER_REQUESTS)]
+
+
+def worker_limit():
+    return MAX_SERVER_REQUESTS if opencode_runtime.server_active() else MAX_AI_REQUESTS
 
 
 @contextmanager
@@ -287,7 +295,7 @@ def request_slot():
     Every processing container shares RUSLEX_AI_STATE_DIR. Separate flock
     descriptors make slots exclusive across threads and containers; crashes
     release the OS lock automatically. Local tests/non-container use fall
-    back to a process-wide semaphore.
+    back to process-wide locks.
     """
     cancellation = getattr(_cancellation, "event", None)
     root = os.environ.get("RUSLEX_AI_STATE_DIR")
@@ -296,21 +304,25 @@ def request_slot():
         if cancellation is not None and cancellation.is_set():
             raise RuntimeError("AI request cancelled; saved batches are retained")
 
+    # Only explicitly larger server batches may use slots beyond the original three.
+    limit = min(worker_limit(), max(MAX_AI_REQUESTS, getattr(_cancellation, "workers", 1)))
     if not root:
         while True:
             check_cancelled()
-            if _local_request_slots.acquire(timeout=0.25):
-                try:
-                    check_cancelled()
-                    yield
-                finally:
-                    _local_request_slots.release()
-                return
+            for slot in _local_request_slots[:limit]:
+                if slot.acquire(blocking=False):
+                    try:
+                        check_cancelled()
+                        yield
+                    finally:
+                        slot.release()
+                    return
+            time.sleep(0.05)
     directory = Path(root) / "request-slots"
     directory.mkdir(parents=True, exist_ok=True)
     while True:
         check_cancelled()
-        for index in range(MAX_AI_REQUESTS):
+        for index in range(limit):
             with (directory / str(index)).open("a") as handle:
                 try:
                     fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)

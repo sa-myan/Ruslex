@@ -268,6 +268,15 @@ def measure(mode, count, workers, url, cases):
         )
 
 
+def cpu_seconds():
+    # The isolated benchmark container is limited to one core.
+    try:
+        lines = Path("/sys/fs/cgroup/cpu.stat").read_text().splitlines()
+        return int(dict(line.split() for line in lines)["usage_usec"]) / 1_000_000
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 @contextmanager
 def container_memory():
     """Sample this Docker cgroup, including child processes and filesystem cache."""
@@ -298,11 +307,17 @@ def container_memory():
                 )
             stop.wait(0.2)
 
+    cpu_start = cpu_seconds()
+    then = time.monotonic()
     thread = threading.Thread(target=sample, daemon=True)
     thread.start()
     try:
         yield peak
     finally:
+        cpu_end = cpu_seconds()
+        wall = time.monotonic() - then
+        if cpu_start is not None and cpu_end is not None and wall > 0:
+            peak["cpu_pct"] = round(100 * (cpu_end - cpu_start) / wall, 1)
         stop.set()
         thread.join()
 
@@ -315,8 +330,9 @@ def main():
     group.add_argument("--codex", action="store_true")
     group.add_argument("--live", action="store_true")
     group.add_argument("--tune", action="store_true")
+    group.add_argument("--tune-wide", action="store_true")
     args = parser.parse_args()
-    if args.tune:
+    if args.tune or args.tune_wide:
         from . import worker_tuning
 
         env = dict(
@@ -328,7 +344,9 @@ def main():
             NO_PROXY="localhost,127.0.0.1",
         )
         try:
-            recommendation = worker_tuning.run(env, Sessions(), container_memory)
+            recommendation = worker_tuning.run(
+                env, Sessions(), container_memory, wide=args.tune_wide
+            )
         except provider.ProviderLimit:
             raise SystemExit(
                 "Astra rate or quota limit. No recommendation. Retry after cooldown."

@@ -15,7 +15,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from typing import Callable, Iterable, TypeVar
 import threading
 
-from .provider import cancellation_scope, MAX_AI_REQUESTS
+from .provider import cancellation_scope, MAX_AI_REQUESTS, worker_limit
 
 T = TypeVar("T")
 R = TypeVar("R")
@@ -26,8 +26,9 @@ def process_batches(tasks: Iterable[T], *, workers: int,
                     produce: Callable[[T], R],
                     save: Callable[[T, R], None],
                     ordered_saves: bool = False) -> int:
-    if type(workers) is not int or not 1 <= workers <= MAX_WORKERS:
-        raise ValueError(f"workers must be 1..{MAX_WORKERS}")
+    limit = worker_limit()
+    if type(workers) is not int or not 1 <= workers <= limit:
+        raise ValueError(f"workers must be 1..{limit}")
     todo = iter(tasks)
     if workers == 1:
         count = 0
@@ -43,7 +44,7 @@ def process_batches(tasks: Iterable[T], *, workers: int,
     cancelled = threading.Event()
 
     def produce_one(task):
-        with cancellation_scope(cancelled):
+        with cancellation_scope(cancelled, workers=workers):
             return produce(task)
 
     next_submit = 0

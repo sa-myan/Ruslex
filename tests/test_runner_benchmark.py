@@ -223,7 +223,7 @@ class TuningTests(unittest.TestCase):
         sessions = bench.Sessions()
         answers = {
             data["lemma"]: data["proposal"]
-            for _, data in tune.tasks()
+            for _, data in tune.tasks(True)
             if "proposal" in data
         }
 
@@ -254,7 +254,113 @@ class TuningTests(unittest.TestCase):
         ]
         self.assertEqual([row["workers"] for row in rows], [1, 2, 3, 3, 2, 1])
         self.assertEqual([row["valid"] for row in rows], [6] * 6)
+        out = StringIO()
+        sessions = bench.Sessions()
+        with patch.object(
+            provider, "_opencode_once", side_effect=reply
+        ), redirect_stdout(out):
+            result = tune.run({}, sessions, bench.container_memory, wide=True)
+        self.assertEqual(len(sessions.seen), 145)
+        self.assertEqual(set(result["measured_per_min"]), set(range(1, 7)))
+        self.assertEqual(result["relative_to_three"][3], 1.0)
+        self.assertEqual(out.getvalue().count('"valid": 12'), 12)
         with patch.object(
             provider, "_opencode_once", side_effect=provider.ProviderLimit()
         ), redirect_stdout(out), self.assertRaises(provider.ProviderLimit):
             tune.run({}, bench.Sessions(), bench.container_memory)
+
+    def test_wide_comparison_uses_measured_baseline_and_checks_pressure(self):
+        from processing import worker_tuning as tune
+
+        rows = [
+            dict(
+                workers=n,
+                round=i // 6 + 1,
+                valid=12,
+                count=12,
+                wall_s=60 / n,
+                cpu_pct=83,
+                peak_mib=410,
+                swap_growth_mib=0,
+            )
+            for i, n in enumerate(tune.WIDE_ORDER)
+        ]
+        result = tune.recommend(rows, wide=True)
+        self.assertEqual(result["workers"], 6)
+        self.assertEqual(result["relative_to_three"][6], 2)
+        rows[5]["cpu_pct"] = 98
+        rows[6]["cpu_pct"] = 96
+        report = tune.recommend(rows, wide=True)
+        self.assertEqual(report["workers"], 5)
+        self.assertEqual(report["fastest"], 6)
+        with patch("builtins.print") as printed:
+            host.report_tuning(json.loads(json.dumps(report)))
+        self.assertIn("CPU at least 95%", str(printed.call_args_list))
+        self.assertIn("--workers 5", str(printed.call_args_list))
+        rows[4]["valid"] = 9
+        self.assertEqual(tune.recommend(rows, wide=True)["workers"], 4)
+        rows[8]["swap_growth_mib"] = 30
+        self.assertEqual(tune.recommend(rows, wide=True)["workers"], 3)
+        with self.assertRaises(ValueError):
+            tune.recommend(rows[:-1], wide=True)
+
+    def test_six_real_request_slots_only_for_extended_server_batch(self):
+        import os
+        from threading import Barrier
+        from processing.parallel import process_batches
+        from processing.learner_senses import main
+        import sys
+
+        def work(i):
+            with provider.request_slot():
+                barrier.wait(timeout=5)
+                return i
+
+        with TemporaryDirectory() as d:
+            for root in ("", d):
+                with patch.dict(os.environ, RUSLEX_AI_STATE_DIR=root), oc.runtime(
+                    "server"
+                ):
+                    barrier = Barrier(6)
+                    done = []
+                    process_batches(
+                        range(6),
+                        workers=6,
+                        produce=work,
+                        save=lambda _, result: done.append(result),
+                    )
+                    self.assertEqual(sorted(done), list(range(6)))
+                    with self.assertRaises(ValueError):
+                        process_batches(
+                            [], workers=7, produce=work, save=lambda *args: None
+                        )
+            with patch.object(
+                sys,
+                "argv",
+                ["learner_senses", "full", "--strategy", "corpus", "--workers", "6"],
+            ), oc.runtime("server"), patch(
+                "processing.learner_senses.execute"
+            ) as execute:
+                main()
+                self.assertEqual(execute.call_args.args[0].workers, 6)
+            self.assertEqual(provider.worker_limit(), 3)
+
+    def test_cpu_measurement(self):
+        from time import sleep
+
+        with patch.object(
+            bench, "cpu_seconds", side_effect=[1.0, 1.001]
+        ), bench.container_memory() as metrics:
+            sleep(0.01)
+        self.assertGreater(metrics["cpu_pct"], 0)
+
+    def test_wide_launcher(self):
+        args = SimpleNamespace(
+            workers=1, samples=5, tune="wide", login=False, live=False, codex=False
+        )
+        with TemporaryDirectory() as d:
+            cmd = host.docker_command(args, "image", Path(d))
+            self.assertIn("--tune-wide", cmd)
+            self.assertNotIn("--tune", cmd)
+            self.assertNotIn("--network=none", cmd)
+            self.assertIn(f"{d}/isolated-login:/state", cmd)

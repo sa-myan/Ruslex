@@ -18,6 +18,7 @@ from .quality import lock
 from . import monitor
 from .parallel import process_batches
 from .provider import (
+    worker_limit,
     requested_model_only,
     response_model,
     opencode,
@@ -918,7 +919,7 @@ def main():
         "step",
         choices=["compare", "corpus", "pilot", "full", "refresh", "publish", "disable"],
     )
-    parser.add_argument("--workers", type=int, choices=[1, 2, 3], default=2)
+    parser.add_argument("--workers", type=int, choices=range(1, worker_limit() + 1), default=2)
     parser.add_argument("--model", default=DEFAULT, type=review_models.model_id)
     parser.add_argument("--strategy", choices=["revised", "fresh", "best", "corpus"])
     parser.add_argument("--approve")

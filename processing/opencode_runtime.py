@@ -150,6 +150,11 @@ def request(executable, *, image=False):
             yield work, env, [executable, "--standalone", "run", *flags]
 
 
+def server_active():
+    client = _active.get()
+    return client is not None and client.mode == "server"
+
+
 def observe(stdout):
     client = _active.get()
     if client and client.observe:

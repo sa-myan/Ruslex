@@ -456,15 +456,40 @@ synthetic passages for надо, реактор and идти. Each count receive
 six tasks twice, in opposite order. Worker counts run in order 1, 2, 3,
 3, 2, 1, with fresh sessions on one warm server.
 
-The terminal and Processing show a recommendation based on validated
-responses per elapsed minute across both rounds. Validation checks response
-structure and evidence, not overall linguistic accuracy. A well-formed
-rejection counts as a completed verification. The recommendation excludes
-counts with fewer than 11 of 12 valid responses, a sampled container peak
-of at least 1024 MiB or at least 16 MiB of additional swap in a round.
-Unavailable memory counters are flagged. Among counts within 10% of the
-best eligible throughput, the lowest wins. A provider limit, failed run
-or no eligible result means there is no recommendation.
+For a wider comparison, run the following **instead of** the short test.
+Reuse the benchmark login if already configured.
+
+```bash
+./process.sh benchmark --tune-wide
+```
+
+This uses 145 live Astra prompts including warmup, plus any internal
+provider retries. In each round, each worker count runs the same six
+drafting and six verification tasks. The extra headwords are слушать,
+мощность and объект. The first round tests one through six workers, then
+the second reverses both the worker order and task order. The three-worker
+baseline is remeasured on the same workload. The previous results remain
+in separate files. Timing includes waiting for the last requests in each
+batch. The benchmark measures small batches and cannot establish sustained
+throughput for all books or server loads.
+
+The terminal and Processing show both the highest measured throughput and
+the recommended setting. Each score divides all validated responses by the
+combined wall time of both rounds. Validation checks response structure and
+evidence. A well-formed rejection counts as a completed verification.
+The recommendation excludes a count under any of these conditions.
+
+- Fewer than 11 of 12 valid responses in the short test or 22 of 24 in the wide test.
+- At least 95% average CPU utilization on the single allotted core in **both** rounds.
+- A sampled container peak of at least 1024 MiB or at least 16 MiB of additional swap in either round.
+
+Unavailable resource counters are flagged. Among counts within 10% of
+the best eligible throughput, the lowest wins. A provider limit, failed
+run or no eligible result means there is no recommendation. The wide test
+can run with the existing processing image. Rebuild that image with
+`./process.sh build` before using more than three workers for real work.
+Only explicit higher concurrency on server-mode learner sense jobs
+uses the extra slots. The default worker count stays the same.
 
 Use the recommended `--workers N` on the original rebuild command, prefixed
 with `RUSLEX_OPENCODE_MODE=server`. The benchmark never changes defaults,
@@ -533,15 +558,15 @@ stress, OCR, enrichment and construction analysis commands accept
 ./process.sh quality run audit_name --kind evidence --model openai/gpt-6.2-sol --workers 3
 ```
 
-New worker containers use a shared three-slot OS-lock limit under the private
-provider state directory, across both model providers and concurrent command
-invocations. No API slot is held while waiting on a quota cooldown. Shared
-SQLite promotion is not parallelized; competing mutation commands for the
-same book workspace are rejected. Do not launch two book coordinators for
-one workspace, or change the running image during a job. Stop/finish older
-workers before using this release: they do not participate in the new
-host-wide slots. Resuming with a different worker count is safe; keep
-audit names, models, verifier and original evidence unchanged.
+Worker containers share three request slots by default. An explicit
+`--workers 4`, `5` or `6` on a persistent OpenCode learner job allows that
+job to use additional slots up to the requested count. The slots use OS
+locks in private provider state across providers and concurrent commands.
+Waiting for quota does not occupy a slot. Promotion stays serial, and the
+workspace lock rejects overlapping changes to the same book. Finish or
+interrupt older workers before rebuilding the image. When changing the
+worker count on resume, keep the audit names, model, verifier and original
+evidence unchanged.
 
 ### Optional quota-only dual-provider processing
 

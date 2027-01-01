@@ -88,7 +88,7 @@ def docker_command(args, image, folder):
         str(args.samples),
     ]
     if args.tune:
-        cmd.append("--tune")
+        cmd.append("--tune-wide" if args.tune == "wide" else "--tune")
     if args.codex:
         cmd.append("--codex")
     if args.live:
@@ -98,18 +98,29 @@ def docker_command(args, image, folder):
 
 def report_tuning(row):
     if row["mode"] == "tune":
-        message = f"{row['workers']} worker(s) · {row['valid']}/6 valid · {60*row['valid']/row['wall_s']:.2f} valid/min · median {row['median_s']} s"
+        message = f"{row['workers']} worker(s) · {row['valid']}/{row['count']} valid · {60*row['valid']/row['wall_s']:.2f} valid/min · median {row['median_s']} s"
         if row.get("peak_mib") is not None:
             message += f" · peak {row['peak_mib']} MiB"
+        if row.get("cpu_pct") is not None:
+            message += f" · CPU {row['cpu_pct']}%"
+        if row.get("swap_growth_mib") is not None:
+            message += f" · swap +{row['swap_growth_mib']} MiB"
         print(message, flush=True)
         monitor.event(message)
         return
     if row["mode"] != "recommendation":
         raise ValueError("Unexpected tuning result")
-    scores = [
-        f"{w} worker(s) · {rate} valid/min" for w, rate in row["valid_per_min"].items()
-    ]
-    scores.extend(f"Excluded {w} · {reason}" for w, reason in row["excluded"].items())
+    scores = []
+    for w, rate in row["measured_per_min"].items():
+        factor = row["relative_to_three"].get(w)
+        change = f" · {factor:.2f}× 3 workers" if factor is not None else ""
+        exclude = row["excluded"].get(w)
+        warning = f" · excluded ({exclude})" if exclude else ""
+        scores.append(f"{w} worker(s) · {rate} valid/min{change}{warning}")
+    if row["fastest"]:
+        scores.append(f"Highest measured throughput · {row['fastest']} worker(s)")
+    if not row["cpu_checked"]:
+        scores.append("CPU metrics unavailable")
     if not row["memory_checked"]:
         scores.append("Memory or swap metrics unavailable")
     pick = row["workers"]
@@ -202,6 +213,13 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--tune-wide",
+        dest="tune",
+        action="store_const",
+        const="wide",
+        help="Compare 1 to 6 workers twice on live Astra (145 prompts)",
+    )
     mode.add_argument(
         "--tune",
         action="store_true",
