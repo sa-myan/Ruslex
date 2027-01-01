@@ -35,6 +35,9 @@
     established?: number;
     added?: number;
     new_passages?: number;
+    partial?: boolean;
+    verified_windows?: number;
+    unresolved?: { first: number; size: number; reason: string }[];
     editorial?: {
       links: {
         kind: string;
@@ -87,6 +90,10 @@
     strategy?: string;
     added_senses?: number;
     unchanged?: number;
+    new_windows?: number;
+    verified_windows?: number;
+    partial_cards?: number;
+    partial_comparisons?: number;
     queue_counts?: Record<string, number>;
     rows: Card[];
     matches: number;
@@ -195,13 +202,23 @@
       {#if report.previous}<p class="text-warning">Archived pilot for comparison only</p>{/if}
       {#if corpus}
         <p class="text-sm">
-          C uses textbook evidence. The original meanings remain available for comparison.
+          C uses textbook evidence for meanings and original practice sentences for examples.
           {#if report.mode === 'pilot'}A separate quality vote cannot change C.{/if}
         </p>
         <div class="flex gap-2 flex-wrap text-sm">
           <span class="badge badge-outline">{report.added_senses} new meanings</span>
           <span class="badge badge-outline">{report.unchanged} unchanged entries</span>
+          {#if report.verified_windows != null}
+            <span class="badge badge-outline">{report.verified_windows} of {report.new_windows} new passages verified</span>
+            {#if report.partial_cards}<span class="badge badge-warning">{report.partial_cards} partial {report.partial_cards === 1 ? 'card' : 'cards'} held</span>{/if}
+          {/if}
           {#if report.mode === 'pilot'}
+            {#if report.verified_windows != null}
+              <span>{report.compared} complete comparisons</span>
+              {#if report.partial_comparisons}
+                <span>Partial comparisons excluded from votes · {report.partial_comparisons}</span>
+              {/if}
+            {/if}
             {#each ['A', 'C', 'tie', 'review'] as choice}
               <span class="badge badge-outline">{labels[choice]} · {report.preferences?.[choice] ?? 0}</span>
             {/each}
@@ -265,7 +282,7 @@
                 value={'prefer-' + key}>Model vote · {label}</option
               >{/if}{/each}
           <option value="technical">Technical tags</option>
-          {#if !corpus || report.mode === 'pilot'}<option value="unavailable">No comparison verdict</option>{/if}
+          {#if !corpus || report.mode === 'pilot'}<option value="unavailable">{corpus ? 'No complete comparison' : 'No comparison verdict'}</option>{/if}
           <option value="graph">Suggested links</option>
           <option value="queue">New review list</option>
         {/if}
@@ -360,6 +377,17 @@
               <h3 class="text-xs font-semibold uppercase tracking-wide">
                 C · Fresh · {card.passages} passages
               </h3>
+              {#if card.partial}
+                <p class="text-sm text-warning">Partial preview · held from publication</p>
+              {/if}
+              {#if card.unresolved?.length}
+                <details class="text-sm">
+                  <summary>{card.verified_windows} of {card.new_passages} new passages verified</summary>
+                  {#each card.unresolved as batch}
+                    <p>Passages {batch.first}–{batch.first + batch.size - 1} · {batch.reason}</p>
+                  {/each}
+                </details>
+              {/if}
               {#if corpus && card.established}
                 <p class="text-xs">{card.established} established · {card.new_passages} new passages · {card.added} new meanings</p>
               {/if}
@@ -399,7 +427,7 @@
         </div>
         {#if card.judgment}
           <div class="text-sm space-y-1">
-            <b>Model vote · {labels[card.judgment.prefer]} · {card.judgment.confidence}</b>
+            <b>{card.partial ? 'Partial comparison' : 'Model vote'} · {labels[card.judgment.prefer]} · {card.judgment.confidence}</b>
             <p>{card.judgment.reason}</p>
             {#each card.judgment.issues as issue}<p>• {issue}</p>{/each}
           </div>

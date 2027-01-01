@@ -158,3 +158,29 @@ it('compares current and book-backed entries without a revision column', async (
     expect(document.body.textContent).toContain('Model vote · A');
   } finally { await unmount(view); }
 });
+
+it('separates partial previews from complete votes and reports unresolved passages', async () => {
+  vi.mocked(request).mockResolvedValue({
+    available: true, mode: 'pilot', strategy: 'corpus', total: 1, matches: 1,
+    ready: 0, held: 1, revision: '123456789abc', model: 'astra', calls: 8, reused: 0,
+    preferences: {}, compared: 0, partial_cards: 1, partial_comparisons: 1,
+    verified_windows: 37, new_windows: 49, added_senses: 0, unchanged: 0,
+    rows: [{id: 1228, lemma: 'надо', pos: 'PRED', selection: 'hold', action: 'review',
+      before: [], passages: 49, verified_windows: 37, new_passages: 49,
+      partial: true, hold: 'Unclear context.',
+      unresolved: [{first: 25, size: 12, reason: 'Unclear context.'}],
+      fresh: {senses: [{meaning: 'need to', examples: [], patterns: [], tags: {},
+        evidence: {page: 11, book: 1, pdf: 7}}]},
+      judgment: {prefer: 'C', reason: 'Partial evidence.', confidence: 'high', issues: []}
+    }]
+  });
+  const view = mount(SenseComparison, {target: document.body});
+  try {
+    flushSync();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Partial preview'));
+    for (const part of ['37 of 49 new passages verified', 'Passages 25–36', 'held from publication',
+      'Partial comparison · C', '0 complete comparisons', 'need to'])
+      expect(document.body.textContent).toContain(part);
+    expect(document.querySelector('article')!.textContent).not.toContain('Model vote');
+  } finally { await unmount(view); }
+});

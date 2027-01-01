@@ -224,3 +224,116 @@ class Corpus(unittest.TestCase):
         answer["extensions"][0]["quote"] = "Мне надо два часа."
         with self.assertRaises(ValueError):
             corpus.validate(answer, data)
+
+    def test_saved_draft_rechecked_and_repaired_before_publication(self):
+        with sqlite3.connect(self.live) as db:
+            word = learner.snapshots(db)[1228]
+            passages = learner_sources.sources(db, exhaustive=True)[1228]
+        data = dict(learner_sources.blind(word, passages), established=[])
+        key = repair.fingerprint(["corpus", job.DEFAULT, corpus.PREVIOUS_DRAFT, data])
+        path = self.root / "audits/learner/answers/corpus" / (key + ".json")
+        old = self.model(corpus.DRAFT + json.dumps(data))
+        old["senses"][0]["description"] = "General grammar."
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(old))
+        feedback = "Remove the generic grammar note."
+
+        def revise(prompt, *args):
+            if prompt.startswith(corpus.VERIFY):
+                self.assertIn("Never require", prompt)
+                if "General grammar." in prompt:
+                    return dict(accept=False, reason=feedback, confidence="high")
+            if prompt.startswith(corpus.DRAFT):
+                correction = json.loads(prompt[len(corpus.DRAFT) :])["correction"]
+                self.assertEqual(correction["feedback"], feedback)
+                self.assertEqual(
+                    correction["proposal"]["senses"][0]["description"],
+                    "General grammar.",
+                )
+            return self.model(prompt, *args)
+
+        pilot = job.run(self.live, self.root, "corpus", provider=revise, workers=1)
+        self.assertEqual(pilot["ready"], 1)
+        self.assertEqual(pilot["cached_stages"], 1)
+        self.assertEqual(pilot["corrections"], 1)
+        self.assertEqual(pilot["calls"], 4)
+        self.assertEqual(json.loads(path.read_text()), old)
+        full = self.run_job("full", strategy="corpus", approve=pilot["revision"])
+        self.assertEqual(full["calls"], 0)
+        job.publish(self.live, self.root, full["revision"])
+        self.assertEqual(self.read()[0]["meaning"], "need to")
+
+    def test_rejected_batch_split_replays_and_checks_both_halves(self):
+        self.add(2, "Мне надо пять минут.")
+
+        def verify_one(prompt, *args):
+            if prompt.startswith(corpus.VERIFY):
+                data = json.loads(prompt[len(corpus.VERIFY) :])
+                if len(data["passages"]) > 1:
+                    return dict(
+                        accept=False, confidence="high", reason="Check one at a time."
+                    )
+            return self.model(prompt, *args)
+
+        pilot = job.run(self.live, self.root, "corpus", provider=verify_one, workers=1)
+        self.assertEqual(pilot["splits"], 1)
+        self.assertEqual(pilot["verified_windows"], 2)
+        self.assertEqual(pilot["added_senses"], 2)
+        repeat = self.run_job("corpus")
+        self.assertEqual(repeat["calls"], 0)
+        self.assertEqual(repeat["revision"], pilot["revision"])
+        full = self.run_job("full", strategy="corpus", approve=pilot["revision"])
+        self.assertEqual(full["calls"], 0)
+        job.publish(self.live, self.root, full["revision"])
+        self.assertEqual(len(self.read()), 2)
+
+    def test_partial_preview_continues_after_disputed_batch(self):
+        for i in range(2, 49):
+            self.add(i, f"Урок {i}. Надо читать.")
+        self.add(49, "Мне надо пять минут.")
+
+        def reject_middle(prompt, *args):
+            if prompt.startswith(corpus.VERIFY):
+                data = json.loads(prompt[len(corpus.VERIFY) :])
+                if any(p["page"] == 30 for p in data["passages"]):
+                    return dict(
+                        accept=False, confidence="high", reason="Unclear passage."
+                    )
+            return self.model(prompt, *args)
+
+        pilot = job.run(
+            self.live, self.root, "corpus", provider=reject_middle, workers=1
+        )
+        self.assertEqual(pilot["ready"], 0)
+        self.assertEqual(pilot["held"], 1)
+        self.assertEqual(pilot["verified_windows"], 37)
+        self.assertEqual(pilot["unresolved_windows"], 12)
+        self.assertEqual(pilot["compared"], 0)
+        self.assertEqual(pilot["preferences"], {})
+        self.assertEqual(pilot["partial_comparisons"], 1)
+        row = json.loads((self.status / "pilot.json").read_text())["rows"][0]
+        self.assertEqual(row["unresolved"][0]["first"], 25)
+        self.assertEqual(
+            [s["meaning"] for s in row["fresh"]["senses"]],
+            ["need to", "need something"],
+        )
+        self.assertEqual(row["selection"], "hold")
+        self.assertEqual(self.run_job("corpus")["calls"], 0)
+        self.assertFalse((self.status / "active.json").exists())
+
+    def test_copied_example_and_invented_quote_blocked_with_feedback(self):
+        def invalid(prompt, *args):
+            answer = self.model(prompt, *args)
+            if len(self.requests) == 1:
+                answer["senses"][0]["examples"][0]["russian"] = "Мне надо учиться."
+            else:
+                self.assertIn("Copied example", prompt)
+                answer["senses"][0]["quote"] = "Ему надо спать."
+            return answer
+
+        pilot = job.run(self.live, self.root, "corpus", provider=invalid, workers=1)
+        self.assertEqual(pilot["hold_reasons"], {"draft error": 1})
+        self.assertEqual(pilot["verified_windows"], 0)
+        row = json.loads((self.status / "pilot.json").read_text())["rows"][0]
+        self.assertIn("verbatim", row["hold"])
+        self.assertIsNone(row["fresh"])

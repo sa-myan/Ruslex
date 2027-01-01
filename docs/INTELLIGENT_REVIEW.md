@@ -39,8 +39,30 @@ uses on the same page. Overlapping contexts may share a window. This mode
 removes the 12-passage sample limit. Coverage depends on existing word
 references and literal surface matches. It cannot discover unlinked words.
 The worker processes up to 24 windows at a time and may make many calls for
-common words. Repeat the same command to resume. A different generation
-policy has separate checkpoints. Prior pilots are archived.
+common words. Repeat the same command to resume. Prior pilots are archived.
+The corrected verifier can reuse matching drafts from the first corpus pilot.
+It rechecks them under the new policy, so a row can have cached stages even
+when it still needs model calls.
+
+### Evidence and practice sentences
+
+A meaning needs a literal, whole-form quotation from the indexed raw text.
+The practice example is original. The verifier checks its Russian, English
+translation and fit to the supported use. Its characters and setting can be
+different from the book. A rejected draft gets one correction with feedback
+and another verification. If needed, the worker splits the batch once and
+checks each half independently. It continues through later batches even if
+one half remains unresolved. A single disputed passage can therefore still
+hold a group of up to 12 passages.
+
+The terminal distinguishes available new passages (`new_windows`) from
+`verified_windows` and `unresolved_windows`. Verification counts include
+confirmed cases where no addition was needed. `corrections` and `splits`
+describe the result including resumed stages. `calls` counts new requests.
+The website displays verified senses on partial cards with the unresolved
+ranges and reasons. Their advisory comparisons are excluded from the main
+vote totals. Partial cards stay held from publication. They cannot overwrite
+an established card. The existing source checks still apply.
 
 The model must distinguish word-specific grammar from general lessons.
 Keep case government, unusual forms and meaningful contrasts. Leave standard

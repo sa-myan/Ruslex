@@ -588,6 +588,19 @@ def run(
             report.update(
                 added_senses=sum(r["added"] for r in rows),
                 new_windows=sum(r["new_passages"] for r in rows),
+                verified_windows=sum(r["verified_windows"] for r in rows),
+                unresolved_windows=sum(
+                    r["new_passages"] - r["verified_windows"] for r in rows
+                ),
+                partial_cards=sum(r["partial"] for r in rows),
+                partial_comparisons=sum(
+                    bool(r["partial"] and r["judgment"]) for r in rows
+                ),
+                corrections=sum(r["corrections"] for r in rows),
+                splits=sum(r["splits"] for r in rows),
+                hold_reasons=dict(
+                    Counter(r["hold_category"] for r in rows if r["hold"])
+                ),
                 unchanged=sum(r["action"] == "keep" for r in rows),
             )
         report["revision"] = revision_of(report)

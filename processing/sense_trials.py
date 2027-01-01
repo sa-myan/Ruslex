@@ -205,26 +205,43 @@ def verdict(raw, payload):
     )
 
 
-def cached(stage, instructions, data, validate, model, cache, ask, counts):
+def cached(
+    stage,
+    instructions,
+    data,
+    validate,
+    model,
+    cache,
+    ask,
+    counts,
+    *,
+    prior_prompt=None,
+    errors=None,
+):
     key = repair.fingerprint([stage, model, instructions, data])
     path = cache / stage / (key + ".json")
-    if path.is_file():
-        try:
-            result = validate(json.loads(path.read_text()), data)
-            counts["hits"] += 1
-            return result
-        except (ValueError, TypeError, AttributeError, KeyError):
-            pass
+    candidates = [path]
+    if prior_prompt:
+        old = repair.fingerprint([stage, model, prior_prompt, data])
+        candidates.append(cache / stage / (old + ".json"))
+    for candidate in candidates:
+        if candidate.is_file():
+            try:
+                result = validate(json.loads(candidate.read_text()), data)
+                counts["hits"] += 1
+                return result
+            except (ValueError, TypeError, AttributeError, KeyError):
+                pass
     source = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     if len(source) > 45000:
+        if errors is not None:
+            errors.append("Input exceeds 45,000 characters.")
         return None
+    prompt = instructions + source
     for attempt in range(2):
+        counts["calls"] += 1
         try:
-            counts["calls"] += 1
-            answer = ask(instructions + source, model)
-            value = validate(answer, data)
-            atomic_json(path, value)
-            return value
+            answer = ask(prompt, model)
         except (
             ValueError,
             TypeError,
@@ -232,8 +249,28 @@ def cached(stage, instructions, data, validate, model, cache, ask, counts):
             KeyError,
             ModelResponseError,
             ContextLimit,
-        ):
+        ) as exc:
+            # Provider diagnostics may contain private paths or input text.
+            if errors is not None:
+                errors.append(type(exc).__name__)
             continue
+        try:
+            value = validate(answer, data)
+        except (ValueError, TypeError, AttributeError, KeyError) as exc:
+            if errors is not None:
+                # Keep the validator category, never surface a raw quote or answer.
+                reason = (
+                    str(exc).split(":", 1)[0][:100]
+                    if type(exc) is ValueError
+                    else type(exc).__name__
+                )
+                errors.append(reason)
+                prompt = instructions + json.dumps(
+                    dict(data, validation_error=reason), ensure_ascii=False
+                )
+            continue
+        atomic_json(path, value)
+        return value
     return None
 
 
