@@ -42,6 +42,18 @@ alongside the original passage. C must still quote the original verbatim.
 The independent OCR audit and its PDF comparisons remain local. See
 [OCR quality](WORD_FORMS.md#check-ocr-quality-across-books).
 
+Fresh drafts and newly generated book entries use one pattern per construction.
+For example, `(кому) + надо + инфинитив` covers both an explicit dative and
+an omitted one. A past form belongs in a note or example. A noun or quantity
+can warrant a separate pattern when the passages support it. The processor
+consolidates repeated notation within a single sense before comparison.
+Existing entries and saved import batches keep their original patterns.
+
+After updating the generation or judging instructions, rebuild the processing
+image and run `./process.sh senses compare` again. Changed stages make new model
+calls. Matching revision checkpoints remain reusable. The previous pilot stays
+in the audit archive. Use the new pilot revision for any subsequent full run.
+
 C receives no old definitions, decisions, model-generated examples, saved
 quotes or answer keys. Source locations still depend on the available book
 references and morphology matches. A literal quotation verifies the wording.

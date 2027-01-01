@@ -5,6 +5,7 @@ import json
 import sqlite3
 import tempfile
 from pathlib import Path
+from . import learner_patterns
 from .prompts import BASE_PROMPT, LEXEME_TASK, PAGE_TASK
 from .provider import opencode, fixed_verifier, response_model
 from .parallel import process_batches, MAX_WORKERS
@@ -46,10 +47,21 @@ def validated_model_batch(
     for attempt in range(3):
         try:
             if stage == "lexemes":
-                return validate_lexemes(response, {item["id"]: item for item in batch})
-            return validate_pages(
-                response, {item["id"]: item["markdown"] for item in batch}
-            )
+                requested = {item["id"]: item for item in batch}
+                entries = validate_lexemes(response, requested)
+            else:
+                entries = validate_pages(
+                    response, {item["id"]: item["markdown"] for item in batch}
+                )
+            # Normalize only newly generated output. Historical batch validation
+            # and replay must leave every saved decision and raw response intact.
+            for entry in entries:
+                source = requested[entry["id"]] if stage == "lexemes" else entry
+                for sense in entry["senses"]:
+                    sense["patterns"] = learner_patterns.compact(
+                        source.get("lemma", ""), sense["patterns"]
+                    )
+            return entries
         except (ValueError, TypeError, KeyError) as exc:
             rejected = (
                 workspace

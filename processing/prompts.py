@@ -1,6 +1,6 @@
 """Model prompts and validation vocabularies, adapted from v3."""
 import json
-from . import place_glosses
+from . import learner_patterns, place_glosses
 from lexicon_core.learner import POLICY
 import re
 from .taxonomy import TAG_GROUPS
@@ -39,12 +39,12 @@ Within each sense put alternative English equivalents in meaning, separated by
 semicolons. Put contextual distinctions in description, grammar in patterns and
 collocations in examples. Before submitting, consolidate redundant senses and
 re-check every source_sense_index against the final ordering.
-For grammatical patterns use EXACTLY this consistent learner format:
+""" + learner_patterns.GUIDANCE + """For case government use this consistent learner format:
 'ключ от чего? (род.)'; 'ключ к чему? (дат.)';
 'помогать кому? (дат.)'; 'зависеть от кого/чего? (род.)';
 'надеяться на кого/что? (вин.)'.
-Use the lemma headword and an explicit Russian question and case, when a case
-is relevant. Show non-obvious noun dependencies such as ключ от чего? and
+Use the lemma headword and an explicit Russian question and case for required
+case slots. Show non-obvious noun dependencies such as ключ от чего? and
 крышка от чего? as patterns, NOT as lexicalized expressions.
 Do not guess a verbal aspect pair by adding prefixes alone. If uncertain,
 omit relations, or set aspect/animacy to null. Return ONLY valid JSON.
