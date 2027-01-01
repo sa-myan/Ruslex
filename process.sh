@@ -161,6 +161,7 @@ refresh_learner_senses() {
 command=${1:-help}
 shift || true
 case "$command" in
+  benchmark) exec python3 -B scripts/runner_benchmark.py "$@" ;;
   senses)
     case "${1:-}" in
       compare|corpus|pilot|full|refresh)
@@ -622,6 +623,7 @@ case "$command" in
     compose run --rm --no-deps promoter python -m processing.cli promote "$@"
     ;;
   help|-h|--help)
+    echo "benchmark [--wait] [--workers 1|2] [--samples N] [--codex|--login|--live]"
     echo 'jobs [--json | --watch-rebuild]  List jobs or follow an older running sense rebuild in Processing'
     echo 'senses {compare|corpus|pilot|full --strategy corpus|best|fresh|revised --approve REV|refresh|publish --confirm REV [--include-expressions]|disable --confirm REV}'
     echo 'review-check [--ask PROVIDER/MODEL]  Check coverage and past decisions, optionally prepare a second pass'

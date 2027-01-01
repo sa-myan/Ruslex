@@ -21,6 +21,7 @@ services:
   worker:
     <<: *processing
     environment:
+      RUSLEX_OPENCODE_MODE: "${RUSLEX_OPENCODE_MODE:-standalone}"
       RUSLEX_AI_PRIMARY_MODEL: "${RUSLEX_AI_PRIMARY_MODEL:-}"
       RUSLEX_AI_FALLBACK_MODEL: "${RUSLEX_AI_FALLBACK_MODEL:-}"
       RUSLEX_AI_RECEIPTS_DIR: /work/provider-receipts

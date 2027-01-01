@@ -5,6 +5,7 @@ import runpy
 import sys
 
 from .job_logs import run_logged, task
+from .opencode_runtime import runtime
 
 
 def main(command):
@@ -24,7 +25,8 @@ def main(command):
         else:
             runpy.run_module(module, run_name="__main__", alter_sys=True)
 
-    return run_logged(execute, info=info)
+    with runtime(os.environ.get("RUSLEX_OPENCODE_MODE") or "standalone"):
+        return run_logged(execute, info=info)
 
 
 if __name__ == "__main__":

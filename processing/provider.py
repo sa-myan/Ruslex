@@ -22,7 +22,7 @@ import threading
 import time
 
 from .storage import atomic_json
-from . import monitor, antigravity
+from . import monitor, antigravity, opencode_runtime
 
 
 class ProviderLimit(RuntimeError):
@@ -438,26 +438,9 @@ def _run_prompt(command, prompt, *, pipe_command, pipe_input, **kwargs):
 
 
 def _opencode_once(prompt: str, model: str, executable: str, timeout: int, *, image=None):
-    denied = [{"action": "*", "resource": "*", "effect": "deny"}]
-    cfg = {
-        "$schema": "https://opencode.ai/config.json",
-        "permissions": denied,
-        "policies": [{"action": "tool.use", "resource": "*", "effect": "deny"}],
-        "agents": {
-            "lexicon-enricher": {"mode": "primary", "steps": 1, "permissions": denied}
-        },
-    }
-    with tempfile.TemporaryDirectory(prefix="lexicon-enrichment-") as temp:
-        work = Path(temp)
-        (work / "opencode.json").write_text(json.dumps(cfg), encoding="utf-8")
-        env = dict(os.environ)
-        env.pop("OPENCODE_CONFIG", None)
-        env.pop("OPENCODE_CONFIG_CONTENT", None)
-        env["PWD"] = str(work)
+    with opencode_runtime.request(executable, image=image is not None) as (work, env, prefix):
         command = [
-            executable,
-            "--standalone",
-            "run",
+            *prefix,
             "--format",
             "json",
             "--agent",
@@ -487,6 +470,7 @@ def _opencode_once(prompt: str, model: str, executable: str, timeout: int, *, im
         except FileNotFoundError as exc:
             raise RuntimeError("OpenCode is not installed on this machine") from exc
         except subprocess.TimeoutExpired as exc:
+            opencode_runtime.cancel_server(image=image is not None)
             # OpenCode may itself keep retrying a 429 until our request timeout.
             raw = "\n".join(
                 x.decode(errors="replace") if isinstance(x, bytes) else x or ""
@@ -501,6 +485,7 @@ def _opencode_once(prompt: str, model: str, executable: str, timeout: int, *, im
         if result.returncode:
             errors = _error_events(result.stdout)
             raise _error(errors or (result.stdout + "\n" + result.stderr)[-3000:])
+        opencode_runtime.observe(result.stdout)
         return model_response(result.stdout)
 
 

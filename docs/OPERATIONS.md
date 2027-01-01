@@ -386,6 +386,66 @@ the existing dictionary, see the [maintenance workflow](CORE_REPAIR_RELEASE.md#a
 Its `maintain` command finishes evidence, examples, and provenance before it
 runs word-family discovery.
 
+### Compare AI runners on the VPS
+
+From the deployment account, use a separate tmux window. The installed
+processing image already contains OpenCode. This command uses read-only
+source mounts and needs no deploy or worker rebuild.
+
+```bash
+./process.sh benchmark --wait --workers 2 --samples 4
+```
+
+The command refuses to start during a running ruslex-processing Compose job
+unless queued with `--wait`. The queue checks every 30 seconds. Ctrl+C while
+waiting cancels only the queue. Let the active job finish and avoid starting
+another job during the test. The guard checks at startup and does not reserve
+the VPS against later launches. A separate lock excludes concurrent benchmarks.
+
+The default benchmark uses a synthetic local endpoint with external networking
+disabled. It mounts no books, dictionary, saved results or credentials. Each mode
+runs one cold request followed by the specified number of measured requests.
+The CLI must return the expected JSON and use fresh session IDs. Compare warm
+requests per minute, median elapsed time and child CPU seconds (including cold
+start and shutdown). On cgroup v2, peak MiB samples include cache and tmpfs.
+These are runner costs. Real throughput also depends on model latency, the
+number of stages per entry and quota waits. Processing shows each stage and
+its summary once tests begin. Raw timings go to a new file per run in
+`$DATA_ROOT/processing/benchmarks/*.jsonl`.
+
+- `standalone` starts OpenCode separately for each prompt, as before.
+- `titled` supplies a fixed session title to avoid automatic title generation.
+- `server` also reuses a private loopback server for the life of one job.
+  Each prompt starts a fresh session with tools denied. Images always use
+  standalone. A timeout stops the private server to avoid orphaned requests.
+- Add `--codex` for a fourth offline test. This builds a separate image with
+  Codex CLI 0.180.0 via npm, requiring network and disk space at build time.
+  Codex runs ephemeral, read-only sessions with plugins, apps and analytics
+  disabled. This checks the local Responses protocol and runner cost only.
+  Codex cannot process or publish entries through this experiment.
+
+Optional live OpenCode test, only when idle and with spare quota:
+
+```bash
+./process.sh benchmark --login
+./process.sh benchmark --live --workers 2 --samples 2
+```
+
+Select the OpenAI account for Astra. Protect the separate credentials under
+`$DATA_ROOT/processing/benchmarks/isolated-login`. The second command submits
+nine tiny synthetic prompts to `openai/gpt-6.3-astra` across three modes.
+Provider retries and automatic titles may add requests. This test shares
+account quota with other sessions. It stops on the first failed mode.
+
+**Use the faster runner for subsequent jobs.** Once the existing job and
+benchmark have finished, run `./process.sh build` in the updated checkout.
+Set `RUSLEX_OPENCODE_MODE=server` in `.env` or prefix a new command with it.
+Remove the setting or use `standalone` to revert. A running container keeps
+its original code and settings. Do not restart a completed rebuild. If a job
+was interrupted, resume its original command with the same model, workspace,
+strategy and approval revision. Runner choice does not change cache keys,
+the learner policy or publication rules.
+
 ### Optional Google Antigravity provider
 
 OpenCode remains the default and continues to use the existing login and

@@ -1,0 +1,161 @@
+import json
+from pathlib import Path
+from subprocess import TimeoutExpired
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from processing import opencode_runtime as oc, provider, runner_benchmark as bench
+from scripts import runner_benchmark as host
+
+
+class RunnerTests(unittest.TestCase):
+    def test_isolated_defaults_and_image(self):
+        with oc.request("opencode") as (work, _, args):
+            self.assertEqual(args, ["opencode", "--standalone", "run"])
+        self.assertFalse(work.exists())
+        with oc.runtime("server") as client, oc.request("opencode", image=True) as (
+            _,
+            _,
+            args,
+        ):
+            self.assertIn("--standalone", args)
+            self.assertIsNone(client.server)
+        with self.assertRaises(ValueError), oc.runtime("codex"):
+            pass
+
+    def test_job_local_lifecycle_and_timeout(self):
+        with TemporaryDirectory() as d:
+            cli = Path(d) / "fake"
+            cli.write_text("""#!/usr/bin/env python3
+import sys, time
+assert sys.argv[1:] == ['serve','--hostname','127.0.0.1','--port','0']
+print('server listening on http://127.0.0.1:1234', flush=True)
+time.sleep(60)
+""")
+            cli.chmod(0o700)
+            with oc.runtime("server") as client:
+                with oc.request(str(cli)) as (work, env, prefix):
+                    self.assertIn("--title", prefix)
+                    self.assertIn("http://127.0.0.1:1234", prefix)
+                    self.assertNotIn("--session", prefix)
+                    self.assertTrue(env["OPENCODE_PASSWORD"])
+                    config = json.loads((work / "opencode.json").read_text())
+                    self.assertEqual(config["policies"][0]["effect"], "deny")
+                proc = client.server
+                with oc.request(str(cli)) as (other, _, _):
+                    self.assertEqual(work, other)
+                    self.assertIs(proc, client.server)
+                with patch.object(
+                    provider, "_run_prompt", side_effect=TimeoutExpired("cli", 1)
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "timed out"):
+                        provider._opencode_once("sample", "bench/sample", str(cli), 1)
+                self.assertIsNotNone(proc.poll())
+                with self.assertRaisesRegex(RuntimeError, "stopped"), oc.request(
+                    str(cli)
+                ):
+                    pass
+            self.assertFalse(work.exists())
+
+    def test_no_shared_sessions_or_tools(self):
+        sessions = bench.Sessions()
+        sessions.check('{"sessionID":"x"}')
+        for event in [
+            '{"sessionID":"x"}',
+            "{}",
+            '{"type":"tool_use","sessionID":"y"}',
+            '{"thread_id":"a"}\n{"thread_id":"b"}',
+        ]:
+            with self.assertRaises(ValueError):
+                sessions.check(event)
+
+    def test_live_probes_require_separate_home(self):
+        def respond(prompt, model, exe, timeout):
+            i = int(prompt.split()[2].rstrip("."))
+            with oc.request(exe) as (work, env, _):
+                self.assertEqual(model, "openai/gpt-6.3-astra")
+                self.assertEqual(env["HOME"], "/state")
+                self.assertNotIn(
+                    "providers", json.loads((work / "opencode.json").read_text())
+                )
+                oc.observe(json.dumps(dict(sessionID=str(i))))
+            return bench.fixture(i)[1]
+
+        with patch.object(provider, "_opencode_once", respond):
+            row = bench.measure("titled", 4, 2, None, [])
+        self.assertEqual(row["sessions"], 5)
+        self.assertIsNone(row["local_requests"])
+        with self.assertRaises(ValueError):
+            bench.measure("codex", 1, 1, None, [])
+
+    def test_no_mutable_data_mounts(self):
+        args = SimpleNamespace(
+            workers=2, samples=4, codex=True, live=False, login=False
+        )
+        with TemporaryDirectory() as d:
+            folder = Path(d)
+            cmd = host.docker_command(args, "image", folder)
+            self.assertIn("--network=none", cmd)
+            self.assertIn("--read-only", cmd)
+            self.assertEqual(cmd.count("-v"), 2)
+            self.assertTrue(
+                all(cmd[i + 1].endswith(":ro") for i, x in enumerate(cmd) if x == "-v")
+            )
+            self.assertNotIn(str(folder), " ".join(cmd))
+            args.live, args.codex = True, False
+            cmd = host.docker_command(args, "image", folder)
+            self.assertIn(f"{folder}/isolated-login:/state", cmd)
+            self.assertIn("--live", cmd)
+            self.assertNotIn("--codex", cmd)
+
+    @patch.object(host.time, "sleep")
+    @patch.object(host.subprocess, "run")
+    def test_queue_waits_for_idle(self, run, sleep):
+        busy = SimpleNamespace(stdout="running")
+        run.side_effect = [busy, busy, SimpleNamespace(stdout="")]
+        with self.assertRaises(ValueError):
+            host.wait_for_idle(False)
+        host.wait_for_idle(True)
+        sleep.assert_called_once_with(30)
+        self.assertIn(
+            "label=com.docker.compose.project=ruslex-processing", run.call_args[0][0]
+        )
+
+    def test_host_status_and_results_are_separate_from_saved_work(self):
+        import os
+
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            (root / ".env").write_text("PUID=1000\n")
+            work = root / "processing"
+            work.mkdir()
+            (work / "prior.json").write_text("unchanged")
+            cli = root / "docker"
+            cli.write_text("""#!/bin/sh
+case "$1" in
+ps) exit 0;;
+run)
+echo 'Testing standalone'
+echo '{"mode":"standalone","median_s":2,"warm_per_min":30,"total_child_cpu_s":1}'
+;;
+*) exit 1;;
+esac
+""")
+            cli.chmod(0o700)
+            args = SimpleNamespace(
+                workers=1, samples=1, codex=False, live=False, login=False, wait=True
+            )
+            with patch.object(host, "ROOT", root), patch.object(
+                host, "data_root", return_value=root
+            ), patch.object(host.os, "getuid", return_value=1000), patch.dict(
+                os.environ, PATH=d
+            ):
+                host.run(args)
+            self.assertEqual((work / "prior.json").read_text(), "unchanged")
+            (result,) = (work / "benchmarks").glob("*.jsonl")
+            self.assertEqual(json.loads(result.read_text())["warm_per_min"], 30)
+            status = json.loads((work / "status" / (result.stem + ".json")).read_text())
+            self.assertEqual(status["state"], "completed")
+            self.assertIn("requests/min", status["events"][-1]["message"])
