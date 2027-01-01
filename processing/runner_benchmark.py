@@ -272,7 +272,16 @@ def measure(mode, count, workers, url, cases):
 def container_memory():
     """Sample this Docker cgroup, including child processes and filesystem cache."""
     current = Path("/sys/fs/cgroup/memory.current")
-    peak = {"peak_mib": None}
+    swap = current.with_name("memory.swap.current")
+
+    def swap_mib():
+        try:
+            return int(swap.read_text()) / (1024 * 1024)
+        except (ValueError, OSError):
+            return None
+
+    initial = swap_mib()
+    peak = {"peak_mib": None, "swap_growth_mib": None}
     stop = threading.Event()
 
     def sample():
@@ -282,6 +291,11 @@ def container_memory():
             except (OSError, ValueError):
                 return
             peak["peak_mib"] = max(peak["peak_mib"] or 0, round(mib, 1))
+            used = swap_mib()
+            if initial is not None and used is not None:
+                peak["swap_growth_mib"] = max(
+                    peak["swap_growth_mib"] or 0, round(used - initial, 1)
+                )
             stop.wait(0.2)
 
     thread = threading.Thread(target=sample, daemon=True)
@@ -300,7 +314,33 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--codex", action="store_true")
     group.add_argument("--live", action="store_true")
+    group.add_argument("--tune", action="store_true")
     args = parser.parse_args()
+    if args.tune:
+        from . import worker_tuning
+
+        env = dict(
+            PATH=os.environ["PATH"],
+            HOME="/state",
+            XDG_DATA_HOME="/state/data",
+            XDG_CONFIG_HOME="/state/config",
+            XDG_CACHE_HOME="/state/cache",
+            NO_PROXY="localhost,127.0.0.1",
+        )
+        try:
+            recommendation = worker_tuning.run(env, Sessions(), container_memory)
+        except provider.ProviderLimit:
+            raise SystemExit(
+                "Astra rate or quota limit. No recommendation. Retry after cooldown."
+            ) from None
+        except (ValueError, RuntimeError, subprocess.SubprocessError, OSError) as exc:
+            raise SystemExit(
+                f"Astra comparison stopped ({type(exc).__name__}). Check benchmark login and availability. No recommendation."
+            ) from None
+        print(json.dumps(recommendation), flush=True)
+        if not recommendation["workers"]:
+            raise SystemExit("No worker count passed the checks.")
+        return
     modes = list(oc.MODES)
     if args.codex:
         modes.append("codex")

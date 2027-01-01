@@ -62,7 +62,7 @@ def docker_command(args, image, folder):
         "--user",
         f"{os.getuid()}:{os.getgid()}",
     ]
-    if args.live or args.login:
+    if args.live or args.login or args.tune:
         state = folder / "isolated-login"
         state.mkdir(mode=0o700, exist_ok=True)
         if state.is_symlink():
@@ -87,11 +87,40 @@ def docker_command(args, image, folder):
         "--samples",
         str(args.samples),
     ]
+    if args.tune:
+        cmd.append("--tune")
     if args.codex:
         cmd.append("--codex")
     if args.live:
         cmd.append("--live")
     return cmd
+
+
+def report_tuning(row):
+    if row["mode"] == "tune":
+        message = f"{row['workers']} worker(s) · {row['valid']}/6 valid · {60*row['valid']/row['wall_s']:.2f} valid/min · median {row['median_s']} s"
+        if row.get("peak_mib") is not None:
+            message += f" · peak {row['peak_mib']} MiB"
+        print(message, flush=True)
+        monitor.event(message)
+        return
+    if row["mode"] != "recommendation":
+        raise ValueError("Unexpected tuning result")
+    scores = [
+        f"{w} worker(s) · {rate} valid/min" for w, rate in row["valid_per_min"].items()
+    ]
+    scores.extend(f"Excluded {w} · {reason}" for w, reason in row["excluded"].items())
+    if not row["memory_checked"]:
+        scores.append("Memory or swap metrics unavailable")
+    pick = row["workers"]
+    scores.append(
+        f"Recommended · RUSLEX_OPENCODE_MODE=server · --workers {pick}"
+        if pick
+        else "No reliable recommendation"
+    )
+    for message in scores:
+        print(message, flush=True)
+        monitor.event(message)
 
 
 def run(args):
@@ -131,6 +160,8 @@ def run(args):
             subprocess.run(cmd, check=True)
             return
         title = "Astra benchmark" if args.live else "Offline runner benchmark"
+        if args.tune:
+            title = "Astra worker comparison"
         with monitor.controller(root / "status", title):
             name = monitor.identity()["id"] + ".jsonl"
             path = folder / name
@@ -148,6 +179,9 @@ def run(args):
                         row = json.loads(line)
                         output.write(line)
                         output.flush()
+                        if args.tune:
+                            report_tuning(row)
+                            continue
                         if row["mode"] == "standalone":
                             baseline = row["warm_per_min"]
                         summary = f"{row['mode']} · median {row['median_s']} s · {row['warm_per_min']} requests/min · {row['total_child_cpu_s']} CPU s"
@@ -169,6 +203,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
+        "--tune",
+        action="store_true",
+        help="Compare 1, 2 and 3 workers on Astra using the separate login (37 live prompts)",
+    )
+    mode.add_argument(
         "--live",
         action="store_true",
         help="Use the separate benchmark login and real Astra quota",
@@ -183,11 +222,16 @@ def main():
         action="store_true",
         help="Build an isolated test image and include Codex in the offline comparison",
     )
-    parser.add_argument("--samples", type=int, choices=range(1, 21), default=5)
-    parser.add_argument("--workers", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--samples", type=int, choices=range(1, 21))
+    parser.add_argument("--workers", type=int, choices=(1, 2))
     parser.add_argument("--wait", action="store_true")
     try:
-        run(parser.parse_args())
+        args = parser.parse_args()
+        if args.tune and (args.samples or args.workers):
+            parser.error("--tune controls both worker counts and sample size")
+        args.samples = args.samples or 5
+        args.workers = args.workers or 1
+        run(args)
     except BlockingIOError:
         parser.exit(1, "Another benchmark is queued or running.\n")
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:

@@ -92,7 +92,7 @@ time.sleep(60)
 
     def test_no_mutable_data_mounts(self):
         args = SimpleNamespace(
-            workers=2, samples=4, codex=True, live=False, login=False
+            workers=2, samples=4, codex=True, tune=False, live=False, login=False
         )
         with TemporaryDirectory() as d:
             folder = Path(d)
@@ -145,7 +145,13 @@ esac
 """)
             cli.chmod(0o700)
             args = SimpleNamespace(
-                workers=1, samples=1, codex=False, live=False, login=False, wait=True
+                workers=1,
+                samples=1,
+                codex=False,
+                tune=False,
+                live=False,
+                login=False,
+                wait=True,
             )
             with patch.object(host, "ROOT", root), patch.object(
                 host, "data_root", return_value=root
@@ -159,3 +165,96 @@ esac
             status = json.loads((work / "status" / (result.stem + ".json")).read_text())
             self.assertEqual(status["state"], "completed")
             self.assertIn("requests/min", status["events"][-1]["message"])
+
+
+class TuningTests(unittest.TestCase):
+    def rows(self):
+        from processing import worker_tuning as tune
+
+        return [
+            dict(
+                round=i // 3 + 1,
+                workers=w,
+                valid=6,
+                wall_s={1: 24, 2: 13, 3: 12}[w],
+                peak_mib=500,
+                swap_growth_mib=0,
+            )
+            for i, w in enumerate(tune.ORDER)
+        ]
+
+    def test_selection_penalizes_pressure_invalid_results_and_noise(self):
+        from processing.worker_tuning import recommend
+
+        rows = self.rows()
+        self.assertEqual(recommend(rows)["workers"], 2)
+        rows[2]["wall_s"] = 7
+        self.assertEqual(recommend(rows)["workers"], 3)
+        rows[2]["swap_growth_mib"] = 20
+        self.assertEqual(recommend(rows)["workers"], 2)
+        rows[4]["valid"] = 4
+        self.assertEqual(recommend(rows)["workers"], 1)
+        rows[5]["peak_mib"] = 1030
+        self.assertIsNone(recommend(rows)["workers"])
+        with self.assertRaises(ValueError):
+            recommend(rows[:-1])
+
+    def test_live_tuning_mounts_only_benchmark_login_and_source(self):
+        args = SimpleNamespace(
+            workers=1, samples=5, tune=True, login=False, live=False, codex=False
+        )
+        with TemporaryDirectory() as root:
+            cmd = host.docker_command(args, "image", Path(root))
+            self.assertIn("--tune", cmd)
+            self.assertNotIn("--network=none", cmd)
+            mounts = [cmd[i + 1] for i, x in enumerate(cmd) if x == "-v"]
+            self.assertEqual(
+                [m for m in mounts if not m.endswith(":ro")],
+                [f"{root}/isolated-login:/state"],
+            )
+
+    def test_real_scheduler_with_fixture_responses(self):
+        from processing import worker_tuning as tune
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from itertools import count
+
+        session_ids = count()
+        sessions = bench.Sessions()
+        answers = {
+            data["lemma"]: data["proposal"]
+            for _, data in tune.tasks()
+            if "proposal" in data
+        }
+
+        def reply(prompt, model, exe, timeout):
+            self.assertEqual(model, tune.MODEL)
+            oc.observe(json.dumps({"sessionID": str(next(session_ids))}))
+            if prompt.startswith(tune.corpus.DRAFT):
+                return answers[json.loads(prompt[len(tune.corpus.DRAFT) :])["lemma"]]
+            if prompt.startswith(tune.corpus.VERIFY):
+                return {
+                    "confidence": "high",
+                    "accept": False,
+                    "reason": "Missing another sense.",
+                }
+            return {"ready": True}
+
+        out = StringIO()
+        with patch.object(
+            provider, "_opencode_once", side_effect=reply
+        ), redirect_stdout(out):
+            report = tune.run({}, sessions, bench.container_memory)
+        self.assertEqual(len(sessions.seen), 37)
+        self.assertEqual(set(report["valid_per_min"]), {1, 2, 3})
+        rows = [
+            json.loads(line)
+            for line in out.getvalue().splitlines()
+            if line.startswith("{")
+        ]
+        self.assertEqual([row["workers"] for row in rows], [1, 2, 3, 3, 2, 1])
+        self.assertEqual([row["valid"] for row in rows], [6] * 6)
+        with patch.object(
+            provider, "_opencode_once", side_effect=provider.ProviderLimit()
+        ), redirect_stdout(out), self.assertRaises(provider.ProviderLimit):
+            tune.run({}, bench.Sessions(), bench.container_memory)

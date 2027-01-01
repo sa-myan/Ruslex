@@ -437,6 +437,41 @@ nine tiny synthetic prompts to `openai/gpt-6.3-astra` across three modes.
 Provider retries and automatic titles may add requests. This test shares
 account quota with other sessions. It stops on the first failed mode.
 
+**Choose a worker count using live Astra.** For a rebuild already in
+progress, interrupt the actual rebuild once with Ctrl+C, then wait for its
+worker to exit. A running watcher is separate. Do not leave an earlier
+benchmark queued in another terminal. Use the same deployment account.
+
+```bash
+./process.sh benchmark --login  # once per benchmark account
+./process.sh benchmark --tune
+```
+
+Use the same OpenAI account as the rebuild. This test replaces the optional
+runner comparisons if the goal is choosing concurrency for persistent
+OpenCode. One warmup and 36 measured requests use real Astra quota.
+OpenCode may retry requests internally. The benchmark has no dictionary or
+checkpoint mounts. It uses the corpus draft and verification prompts on
+synthetic passages for надо, реактор and идти. Each count receives the same
+six tasks twice, in opposite order. Worker counts run in order 1, 2, 3,
+3, 2, 1, with fresh sessions on one warm server.
+
+The terminal and Processing show a recommendation based on validated
+responses per elapsed minute across both rounds. Validation checks response
+structure and evidence, not overall linguistic accuracy. A well-formed
+rejection counts as a completed verification. The recommendation excludes
+counts with fewer than 11 of 12 valid responses, a sampled container peak
+of at least 1024 MiB or at least 16 MiB of additional swap in a round.
+Unavailable memory counters are flagged. Among counts within 10% of the
+best eligible throughput, the lowest wins. A provider limit, failed run
+or no eligible result means there is no recommendation.
+
+Use the recommended `--workers N` on the original rebuild command, prefixed
+with `RUSLEX_OPENCODE_MODE=server`. The benchmark never changes defaults,
+starts a rebuild or publishes entries. Real entries vary in size, and a
+long rebuild also holds the dictionary in memory. Watch the first few
+uncached batches in Processing.
+
 **Use the faster runner for subsequent jobs.** Once the existing job and
 benchmark have finished, run `./process.sh build` in the updated checkout.
 Set `RUSLEX_OPENCODE_MODE=server` in `.env` or prefix a new command with it.
