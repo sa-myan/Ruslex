@@ -174,6 +174,41 @@ def corpus_digest(record):
     )
 
 
+REFERENCE_SECTIONS = ("verbs", "nominals", "expressions")
+
+
+def reading_groups(card):
+    """Materialize the same organized view for preview, publication and search."""
+    groups = []
+    for block in card["layout"]:
+        uses = [dict(card["senses"][i - 1], number=i) for i in block["uses"]]
+        lead = uses[0]
+        tags = {
+            k: list(dict.fromkeys(t for u in uses for t in u["tags"][k]))
+            for k in lead["tags"]
+        }
+        groups.append(
+            dict(
+                ids=[],
+                key=lead["key"],
+                section=block["section"],
+                meaning=block["meaning"],
+                alternatives=[],
+                usage=[block["description"]] if block["description"] else [],
+                examples=lead["examples"][:1],
+                patterns=block["patterns"],
+                tags=tags,
+                uses=uses,
+            )
+        )
+    # Preserve relative order and each group's identity across refreshes.
+    return sorted(groups, key=lambda g: g["section"] in REFERENCE_SECTIONS)
+
+
+def meaning_count(card):
+    return sum(g["section"] not in REFERENCE_SECTIONS for g in card.get("layout", []))
+
+
 def corpus_groups(db, wid, record):
     """A new book may add witnesses without hiding the established card."""
     from . import learner_sources
@@ -192,6 +227,8 @@ def corpus_groups(db, wid, record):
     current = learner_sources.dependencies(db, only=wid, components=True).get(wid, [])
     if not record["witnesses"] or not set(record["witnesses"]).issubset(current):
         return []
+    if record["fresh"].get("layout"):
+        return reading_groups(record["fresh"])
     return [
         dict(
             ids=[],

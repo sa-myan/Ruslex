@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LearnerReading from '../components/LearnerReading.svelte';
   import { isPlainClick } from '../lib/navigation';
   import { onDestroy, onMount } from 'svelte';
   import { request, mutate } from '../lib/http';
@@ -313,7 +314,12 @@
       </form>
     {/if}
 
-    {#if entry.learner_groups?.length && !$editMode}
+    {#if entry.learner_groups?.[0]?.section && !$editMode}
+      <section class="surface p-4 sm:p-5 mb-3">
+        <span class="badge badge-outline badge-sm">AI learner view</span>
+        <LearnerReading groups={entry.learner_groups} />
+      </section>
+    {:else if entry.learner_groups?.length && !$editMode}
       {#each entry.learner_groups as group, i}
         {@const originals = visibleSenses.filter((s) => group.ids.includes(s.id))}
         <section class="surface p-4 sm:p-5 mb-3 space-y-3">

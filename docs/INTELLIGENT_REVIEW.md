@@ -44,6 +44,34 @@ The corrected verifier can reuse matching drafts from the first corpus pilot.
 It rechecks them under the new policy, so a row can have cached stages even
 when it still needs model calls.
 
+### From verified uses to a dictionary entry
+
+After all evidence batches, the worker gives an editor the entire verified
+inventory for one headword. An independent request to the same model checks
+the proposed organization. This takes two additional calls per changed entry
+before any corrections. Matching earlier evidence checks and batch splits
+are reusable. The editor and its checker never see A. The advisory quality
+vote now compares A to the organized reading.
+
+A textbook selects the concept. Its definition should apply in ordinary new
+contexts too. For example, the dictionary use of русско-китайский can illustrate
+a general relational adjective. For любовь, affection can have several uses
+within a single heading. The editor applies separate criteria for nouns,
+verbs, adjectives, adverbs, predicates, conjunctions, particles and expressions.
+Prepositions are organized by case and function. Verb patterns, noun and
+adjective patterns, and fixed expressions appear in expandable sections.
+They remain on the preposition page without creating extra numbered meanings
+or modifying a different word's relationships.
+
+Every verified use must occur once in the proposed organization. Expanding
+the group in Sense comparison shows its examples and evidence. Use numbers
+in the proposed links refer to those individual uses. The terminal reports
+`added_uses` for individual verified uses, `added_senses` for new numbered
+meanings and `reference_uses` for uses in expandable reference sections
+across ready cards. The pilot's `focus` summarizes русско-китайский, любовь,
+на and надо where available. A rejected organization gets a correction and
+a fresh check. An incomplete or unverified result remains held.
+
 ### Evidence and practice sentences
 
 A meaning needs a literal, whole-form quotation from the indexed raw text.
@@ -94,8 +122,9 @@ restore the historical view. Retain both `processing/status/learner` and
 After C publication, the ordinary book finish workflow prepares a refresh.
 It compares source fingerprints against that release and sends only unseen
 windows with the established C inventory. Established keys and order stay
-fixed. New evidence can confirm the current use, add a supported pattern to
-one sense or append an independently supported sense. An unresolved addition
+fixed. New evidence can confirm the current use or add a supported pattern.
+The editor can attach a new use to an established heading or append a new
+group. Previously published definitions and group membership stay locked. An unresolved addition
 keeps the prior card when its sources still apply. Changed or missing old
 evidence needs inspection. Resume with `./process.sh senses refresh` if
 interrupted. Each refreshed plan needs its own publication confirmation.

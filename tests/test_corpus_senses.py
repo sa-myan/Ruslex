@@ -10,6 +10,7 @@ from lexicon_core import learner, learner_sources, repair
 from processing import (
     corpus_senses as corpus,
     learner_senses as job,
+    learner_editor as editor,
     prompts,
     context_meanings,
 )
@@ -52,6 +53,23 @@ class Corpus(unittest.TestCase):
             self.assertIn("legacy meaning", prompt)
             return dict(answer, prefer="A")
         self.assertNotIn("legacy meaning", prompt)
+        if prompt.startswith(editor.POLICY):
+            if editor.CHECK in prompt:
+                return dict(answer, accept=True)
+            data = json.loads(prompt.split(editor.EDIT)[1])
+            return dict(
+                groups=[
+                    dict(
+                        section="main",
+                        uses=[i],
+                        meaning=data["uses"][i - 1]["meaning"],
+                        description="",
+                        patterns=data["uses"][i - 1]["patterns"][:1],
+                    )
+                    for i in data["new_ids"]
+                ]
+            )
+
         if prompt.startswith(corpus.VERIFY):
             return dict(answer, accept=not self.reject)
         self.assertTrue(prompt.startswith(corpus.DRAFT))
@@ -101,6 +119,7 @@ class Corpus(unittest.TestCase):
         pilot = self.run_job("corpus")
         self.assertEqual(pilot["preferences"], {"A": 1})
         self.assertEqual(pilot["choices"], {"C": 1})
+        self.assertEqual(pilot["focus"][0]["headings"], {"main": ["need to"]})
         self.assertFalse((self.status / "active.json").exists())
         with self.assertRaises(ValueError):
             self.run_job("full", strategy="best", approve=pilot["revision"])
@@ -256,7 +275,7 @@ class Corpus(unittest.TestCase):
         self.assertEqual(pilot["ready"], 1)
         self.assertEqual(pilot["cached_stages"], 1)
         self.assertEqual(pilot["corrections"], 1)
-        self.assertEqual(pilot["calls"], 4)
+        self.assertEqual(pilot["calls"], 6)
         self.assertEqual(json.loads(path.read_text()), old)
         full = self.run_job("full", strategy="corpus", approve=pilot["revision"])
         self.assertEqual(full["calls"], 0)
@@ -337,3 +356,51 @@ class Corpus(unittest.TestCase):
         row = json.loads((self.status / "pilot.json").read_text())["rows"][0]
         self.assertIn("verbatim", row["hold"])
         self.assertIsNone(row["fresh"])
+
+    def test_editor_feedback_is_checked_and_only_approved_layout_can_publish(self):
+        def fix(prompt, *args):
+            if editor.CHECK in prompt:
+                bad = "a narrow textbook phrase" in prompt
+                return dict(
+                    confidence="high",
+                    accept=not bad,
+                    reason="Generalize the definition.",
+                )
+            reply = self.model(prompt, *args)
+            if editor.EDIT in prompt and "Generalize the definition." not in prompt:
+                reply["groups"][0]["description"] = "a narrow textbook phrase"
+            return reply
+
+        pilot = job.run(self.live, self.root, "corpus", provider=fix, workers=1)
+        self.assertEqual(pilot["corrections"], 1)
+        self.assertEqual(pilot["ready"], 1)
+        full = self.run_job("full", strategy="corpus", approve=pilot["revision"])
+        self.assertEqual(full["calls"], 0)
+        for path in (self.root / "audits/learner/answers/learner-layout-check").glob(
+            "*.json"
+        ):
+            if json.loads(path.read_text())["accept"]:
+                path.unlink()
+        with self.assertRaisesRegex(RuntimeError, "Missing corpus checkpoint"):
+            job.publish(self.live, self.root, full["revision"])
+        self.assertIsNone(self.read())
+
+    def test_editorial_failure_on_refresh_preserves_established_layout(self):
+        first = self.initial()
+        self.add(2, "Мне надо ещё десять минут.")
+
+        def reject_organization(prompt, *args):
+            if editor.CHECK in prompt:
+                return dict(
+                    accept=False, reason="Wrong semantic role.", confidence="high"
+                )
+            return self.model(prompt, *args)
+
+        report = job.run(
+            self.live, self.root, "refresh", provider=reject_organization, workers=1
+        )
+        self.assertEqual(report["hold_reasons"], {"organization": 1})
+        self.assertEqual(
+            job.publish(self.live, self.root, report["revision"])["retained"], 1
+        )
+        self.assertEqual(self.read(), first)

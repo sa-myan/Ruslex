@@ -209,6 +209,17 @@ export interface ParticipleData {
 }
 
 export interface LearnerGroup {
+  section?: string;
+  key?: string;
+  uses?: {
+    number: number;
+    meaning: string;
+    description: string;
+    patterns: string[];
+    examples: {russian: string; english: string}[];
+    evidence: {page: number; book: number; pdf: number};
+    pattern_evidence?: {pattern: string; page: number; book: number; pdf: number}[];
+  }[];
   patterns?: string[];
   tags?: Record<string,string[]>;
   examples?: {russian:string; english:string}[];

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LearnerReading from '../components/LearnerReading.svelte';
   import { onMount } from 'svelte';
   import { request } from '../lib/http';
   import { errorMessage } from '../lib/errors';
@@ -27,6 +28,7 @@
   };
   type Card = {
     fresh?: Draft;
+    reading?: LearnerGroup[];
     selection?: string;
     judgment?: { prefer: string; reason: string; confidence: string; issues: string[] };
     problem?: string;
@@ -89,6 +91,8 @@
     preferences?: Record<string, number>;
     strategy?: string;
     added_senses?: number;
+    added_uses?: number;
+    reference_uses?: number;
     unchanged?: number;
     new_windows?: number;
     verified_windows?: number;
@@ -202,10 +206,18 @@
       {#if report.previous}<p class="text-warning">Archived pilot for comparison only</p>{/if}
       {#if corpus}
         <p class="text-sm">
-          C uses textbook evidence for meanings and original practice sentences for examples.
+          {#if report.added_uses != null}
+            C groups book-supported uses into general meanings. Expand a group for examples and evidence.
+          {:else}
+            C uses textbook evidence for meanings and original practice sentences for examples.
+          {/if}
           {#if report.mode === 'pilot'}A separate quality vote cannot change C.{/if}
         </p>
         <div class="flex gap-2 flex-wrap text-sm">
+          {#if report.added_uses != null}
+            <span class="badge badge-outline">{report.added_uses} new uses</span>
+            <span class="badge badge-outline">{report.reference_uses} uses under patterns and expressions</span>
+          {/if}
           <span class="badge badge-outline">{report.added_senses} new meanings</span>
           <span class="badge badge-outline">{report.unchanged} unchanged entries</span>
           {#if report.verified_windows != null}
@@ -389,12 +401,15 @@
                 </details>
               {/if}
               {#if corpus && card.established}
-                <p class="text-xs">{card.established} established · {card.new_passages} new passages · {card.added} new meanings</p>
+                <p class="text-xs">{card.established} established uses · {card.new_passages} new passages · {card.added} new meanings</p>
               {/if}
               {#if card.fresh}
                 {#if card.fresh.stress || card.fresh.aspect}<p class="font-medium">
                     {[card.fresh.stress, card.fresh.aspect].filter(Boolean).join(' · ')}
                   </p>{/if}
+                {#if card.reading}
+                  <LearnerReading groups={card.reading} preview established={card.established ?? 0} />
+                {:else}
                 {#each card.fresh.senses as sense, i}
                   <div class="space-y-1">
                     <strong>{i + 1}. {sense.meaning}</strong>
@@ -420,6 +435,7 @@
                   </div>
                 {/each}
                 <p class="text-xs opacity-80">{card.fresh.reason}</p>
+                {/if}
               {/if}
               {#if card.problem && card.problem !== card.hold}<p>{card.problem}</p>{/if}
             </div>
@@ -450,7 +466,7 @@
               </p>{/if}
             {#each card.editorial.links as link}
               <div class="border-l-2 pl-2">
-                <b>C{link.sense + 1} · {link.kind.replaceAll('_', ' ')} · {link.target}</b>
+                <b>{card.reading ? 'Use ' : 'C'}{link.sense + 1} · {link.kind.replaceAll('_', ' ')} · {link.target}</b>
                 <p>{link.reason}</p>
                 <small>{link.state} {link.previous.join(', ')}</small>
               </div>

@@ -5,6 +5,7 @@ import json
 from django.conf import settings
 from django.views.decorators.http import require_http_methods
 
+from lexicon_core import learner
 from .api import api_errors, require, respond
 
 
@@ -83,6 +84,15 @@ def preview(request):
         return not kind or kind == row["action"]
 
     filtered = [r for r in rows if match(r)]
+    page_rows = filtered[(page - 1) * 24 : page * 24]
+    for row in page_rows:
+        card = row.get("fresh")
+        if card and card.get("layout"):
+            row["reading"] = learner.reading_groups(card)
+            # Avoid sending a second copy of all examples on large cards.
+            row["fresh"] = {
+                k: v for k, v in card.items() if k not in ("layout", "senses")
+            }
     pointer = root / "active.json"
     return respond(
         dict(
@@ -98,6 +108,6 @@ def preview(request):
                 if pointer.is_file()
                 else None
             ),
-            rows=filtered[(page - 1) * 24 : page * 24]
+            rows=page_rows
         )
     )

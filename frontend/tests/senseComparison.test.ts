@@ -184,3 +184,35 @@ it('separates partial previews from complete votes and reports unresolved passag
     expect(document.querySelector('article')!.textContent).not.toContain('Model vote');
   } finally { await unmount(view); }
 });
+
+it('presents the organized reading by case with verb patterns kept under a disclosure', async () => {
+  function block(section: string, number: number, meaning: string, phrase: string) {
+    const examples = [{ russian: phrase, english: 'Practice.' }];
+    return { section, ids: [], usage: [], meaning, patterns: [], examples,
+      uses: [{number, meaning, examples, patterns: [], evidence: {page: number, book: 2, pdf: number}}] };
+  }
+  vi.mocked(request).mockResolvedValue({
+    available: true, mode: 'pilot', strategy: 'corpus', total: 1, matches: 1, ready: 1,
+    held: 0, revision: '123456789abc', model: 'astra', calls: 3, reused: 0,
+    preferences: {}, added_uses: 3, added_senses: 2, reference_uses: 1, unchanged: 0,
+    rows: [{id: 24, lemma: 'на', pos: 'PREP', selection: 'C', action: 'add',
+      before: [], passages: 3, fresh: {stress: '', reason: ''},
+      reading: [block('prepositional', 2, 'location', 'На столе.'),
+        block('accusative', 3, 'destination', 'На работу.'),
+        block('verbs', 1, 'look at', 'Смотреть на море.')]
+    }]
+  });
+  const view = mount(SenseComparison, {target: document.body});
+  try {
+    flushSync();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Prepositional'));
+    for (const part of ['Accusative', '1. location', '1. destination', 'Verb patterns', '3 new uses', '2 new meanings'])
+      expect(document.body.textContent).toContain(part);
+    const details = [...document.querySelectorAll('details')].find((d) => d.querySelector('summary')?.textContent?.includes('Verb patterns'))!;
+    expect(details.open).toBe(false);
+    details.querySelector('summary')!.click();
+    expect(details.open).toBe(true);
+    expect(details.textContent).toContain('Смотреть на море.');
+    expect(details.querySelector('a[href="/textbook-page/1"]')).toBeTruthy();
+  } finally { await unmount(view); }
+});
