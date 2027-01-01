@@ -39,7 +39,9 @@ Within each sense put alternative English equivalents in meaning, separated by
 semicolons. Put contextual distinctions in description, grammar in patterns and
 collocations in examples. Before submitting, consolidate redundant senses and
 re-check every source_sense_index against the final ordering.
-""" + learner_patterns.GUIDANCE + """For case government use this consistent learner format:
+""" + learner_patterns.GUIDANCE + """For verbs give explicit case government, including ordinary accusative objects
+where applicable. Distinguish a conventional formula from an independent meaning.
+Keep formulaic uses visible as phrases. For case government use this consistent learner format:
 'ключ от чего? (род.)'; 'ключ к чему? (дат.)';
 'помогать кому? (дат.)'; 'зависеть от кого/чего? (род.)';
 'надеяться на кого/что? (вин.)'.

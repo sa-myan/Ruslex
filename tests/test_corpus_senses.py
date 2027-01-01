@@ -325,13 +325,13 @@ class Corpus(unittest.TestCase):
         )
         self.assertEqual(pilot["ready"], 0)
         self.assertEqual(pilot["held"], 1)
-        self.assertEqual(pilot["verified_windows"], 37)
-        self.assertEqual(pilot["unresolved_windows"], 12)
+        self.assertEqual(pilot["verified_windows"], 46)
+        self.assertEqual(pilot["unresolved_windows"], 3)
         self.assertEqual(pilot["compared"], 0)
         self.assertEqual(pilot["preferences"], {})
         self.assertEqual(pilot["partial_comparisons"], 1)
         row = json.loads((self.status / "pilot.json").read_text())["rows"][0]
-        self.assertEqual(row["unresolved"][0]["first"], 25)
+        self.assertEqual(row["unresolved"][0]["first"], 28)
         self.assertEqual(
             [s["meaning"] for s in row["fresh"]["senses"]],
             ["need to", "need something"],

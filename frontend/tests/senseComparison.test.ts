@@ -216,3 +216,37 @@ it('presents the organized reading by case with verb patterns kept under a discl
     expect(details.querySelector('a[href="/textbook-page/1"]')).toBeTruthy();
   } finally { await unmount(view); }
 });
+
+it('separates case government, linked terms, formulas and abbreviation grammar', async () => {
+  const group = {section: 'main', meaning: 'power', ids: [], usage: [], government: [],
+    patterns: [], examples: [], uses: [], items: [
+      {text: 'мощность дозы', kind: 'terms', use: 1, target: 34},
+      {text: 'мощность облучения', kind: 'terms', use: 1},
+      {text: 'мощность + чего', kind: 'frames', use: 1}
+    ]};
+  const row = {id: 1, lemma: 'мощность', pos: 'NOUN', selection: 'C', action: 'add',
+    before: [], passages: 6, fresh: {stress: '', reason: ''}, reading: [group]};
+  vi.mocked(request).mockResolvedValue({
+    available: true, mode: 'pilot', strategy: 'corpus', total: 3, matches: 3, ready: 3,
+    held: 0, revision: '123456789abc', model: 'astra', calls: 3, reused: 0,
+    preferences: {}, added_uses: 4, added_senses: 3, reference_uses: 1, unchanged: 0,
+    rows: [row, {...row, id: 2, lemma: 'яоо', display_lemma: 'ЯОО',
+      reading_type: 'abbreviation', entry_type: 'word', reading: [{...group, items: [],
+        abbreviation: {gender: 'masculine', declension: 'indeclinable', target: 84, expansion: 'ядерно опасный объект'}}]},
+      {...row, id: 3, lemma: 'слушать', pos: 'VERB', reading: [
+        {...group, meaning: 'listen', government: ['слушать кого/что (вин.)'], items: []},
+        {...group, meaning: 'Go ahead', section: 'expressions', items: [{text: 'Слушаю вас!', kind: 'expressions', use: 2, target: 52}]}]}]
+  });
+  const view = mount(SenseComparison, {target: document.body});
+  try {
+    flushSync();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Technical terms'));
+    for (const part of ['слушать кого/что (вин.)','Fixed expressions','Abbreviation','ЯОО','Stored as word']) {
+      expect(document.body.textContent).toContain(part);
+    }
+    expect(document.body.textContent).toContain('masculine · indeclinable');
+    expect(document.body.textContent).not.toContain('2. Go ahead');
+    for (const id of [34,84,52]) expect(document.querySelector('a[href="/word/'+id+'"]')).toBeTruthy();
+    expect([...document.querySelectorAll('a')].some(a => a.textContent?.includes('мощность облучения'))).toBe(false);
+  } finally { await unmount(view); }
+});

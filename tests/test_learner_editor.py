@@ -153,3 +153,143 @@ class Editor(unittest.TestCase):
             editor.validate(
                 dict(groups=[], attach=[dict(to=1, uses=[1, 2, 3, 4])]), data
             )
+
+    def test_one_use_routes_each_pattern_independently_without_highlights(self):
+        self.word.update(lemma="на", pos="PREP")
+        self.card = dict(senses=[use(1, "purpose", "Закрыт на ремонт.")])
+        patterns = [
+            "направлен + на + что",
+            "подписаться + на + что",
+            "на память",
+            "билет + на + что",
+            "на + что",
+        ]
+        self.card["senses"][0]["patterns"] = patterns
+        proposal = dict(
+            groups=[group([1], "purpose", "accusative")],
+            routes=dict(
+                nominals=["1.1", "1.4"],
+                verbs=["1.2"],
+                expressions=["1.3"],
+                frames=["1.5"],
+            ),
+        )
+        data = editor.context(self.word, self.card)
+        view = editor.review_view(data, editor.validate(proposal, data))
+        self.assertEqual([p[2] for p in view["uses"][0]["retained_patterns"]], patterns)
+        self.assertNotIn("patterns", view["proposal"]["groups"][0])
+        for ids in [["1.2"], ["2.1"], ["1.0"]]:
+            with self.assertRaises(ValueError):
+                editor.validate(
+                    dict(proposal, routes=dict(proposal["routes"], terms=ids)), data
+                )
+        published = self.organize(proposal)
+        self.assertEqual(
+            [p["kind"] for p in published[0]["items"]],
+            ["nominals", "verbs", "expressions", "nominals", "frames"],
+        )
+        patterns.append("на совесть")
+        self.assertEqual(
+            editor.context(self.word, self.card)["pending_pattern_ids"], ["1.6"]
+        )
+        updated = self.organize(dict(groups=[], routes=dict(expressions=["1.6"])))
+        self.assertEqual(updated[0]["items"][:-1], published[0]["items"])
+        self.assertEqual(updated[0]["items"][-1]["kind"], "expressions")
+
+    def test_government_and_formula_are_separate(self):
+        self.word.update(lemma="слушать", pos="VERB")
+        self.card = dict(
+            senses=[
+                use(1, "listen", "Я слушаю музыку.", "слушать, как + предложение"),
+                use(2, "go ahead", "Слушаю вас!", "Слушаю вас!"),
+            ]
+        )
+        first = dict(group([1], "listen"), government=["слушать кого/что (вин.)"])
+        proposal = dict(
+            groups=[first, group([2], "go ahead", "expressions")],
+            routes=dict(frames=["1.1"], expressions=["2.1"]),
+        )
+        groups = self.organize(proposal)
+        self.assertEqual(learner.meaning_count(self.card), 1)
+        self.assertEqual(groups[0]["government"], first["government"])
+        self.assertEqual(groups[1]["items"][0]["text"], "Слушаю вас!")
+        with self.assertRaises(ValueError):
+            editor.government(
+                ["слышать кого/что (вин.)"], editor.context(self.word, self.card)
+            )
+
+    def test_reactor_terms_and_frame_remain_distinct(self):
+        self.word.update(lemma="реактор")
+        self.card = dict(senses=[use(1, "nuclear reactor", "Реактор работает.")])
+        self.card["senses"][0]["patterns"] = [
+            "ядерный реактор",
+            "атомный реактор",
+            "реактор + на + каких нейтронах",
+        ]
+        reading = self.organize(
+            dict(
+                groups=[group([1], "reactor")],
+                routes=dict(terms=["1.1", "1.2"], frames=["1.3"]),
+            )
+        )
+        self.assertEqual(
+            [p["kind"] for p in reading[0]["items"]], ["terms", "terms", "frames"]
+        )
+
+    def test_abbreviation_expansion_and_hidden_expression_guards(self):
+        from lexicon_core import learner_usage
+        import sqlite3
+
+        self.word.update(lemma="яоо")
+        self.card = dict(
+            senses=[use(1, "hazardous facility", "На ЯОО работают инженеры.")]
+        )
+        self.card["senses"][0]["description"] = "ЯОО stands for ядерно опасный объект."
+        self.assertEqual(editor.profile(self.word), "abbreviation")
+        with self.assertRaises(ValueError):
+            editor.abbreviation(
+                dict(expansion="ядерно опасное оборудование"),
+                editor.context(self.word, self.card),
+            )
+        groups = self.organize(
+            dict(
+                groups=[group([1], "hazardous facility")],
+                abbreviation=dict(gender="masculine", declension="indeclinable"),
+            )
+        )
+        self.assertEqual(
+            groups[0]["abbreviation"]["expansion"], "ядерно опасный объект"
+        )
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript(
+            (Path(__file__).parent / "fixtures/empty_lexicon_schema.sql").read_text()
+        )
+        db.executescript("""
+        INSERT INTO lexemes(id,lemma,pos,entry_type) VALUES
+        (1,'мощность','NOUN','word'),(2,'доза','NOUN','word'),
+        (3,'мощность дозы','NOUN','expression'),(4,'ядерно опасный объект','NOUN','expression'),
+        (5,'яоо','NOUN','word');
+        INSERT INTO expression_components(expression_id,word_id,position) VALUES(3,1,1),(3,2,2);
+        """)
+
+        def terms():
+            return [
+                dict(
+                    items=[
+                        dict(text="Мо́щность дозы", kind="terms"),
+                        dict(text="мощность + чего", kind="frames"),
+                    ]
+                )
+            ]
+
+        readings = {1: terms(), 2: terms(), 5: groups}
+        learner_usage.link_expressions(db, readings)
+        self.assertEqual(groups[0]["abbreviation"]["target"], 4)
+        for wid in (1, 2):
+            self.assertEqual(readings[wid][0]["items"][0]["target"], 3)
+            self.assertNotIn("target", readings[wid][0]["items"][1])
+        db.execute("UPDATE lexemes SET human_status='hidden' WHERE id=3")
+        visible = readings[1]
+        learner_usage.link_expressions(db, {1: visible})
+        self.assertNotIn("target", visible[0]["items"][0])

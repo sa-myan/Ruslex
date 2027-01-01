@@ -3,7 +3,7 @@
 import json
 import re
 
-from . import repair
+from . import repair, learner_usage
 
 ENTRY_GUIDANCE = """Teach what is specific to this headword or construction.
 Leave general grammar to the grammar section. Omit regular conjugation,
@@ -174,7 +174,7 @@ def corpus_digest(record):
     )
 
 
-REFERENCE_SECTIONS = ("verbs", "nominals", "expressions")
+REFERENCE_SECTIONS = ("verbs", "nominals", "expressions", "terms")
 
 
 def reading_groups(card):
@@ -192,6 +192,13 @@ def reading_groups(card):
                 ids=[],
                 key=lead["key"],
                 section=block["section"],
+                government=block.get("government", []),
+                items=learner_usage.pattern_items(card, block),
+                **(
+                    {"abbreviation": dict(card["abbreviation"])}
+                    if card.get("abbreviation")
+                    else {}
+                ),
                 meaning=block["meaning"],
                 alternatives=[],
                 usage=[block["description"]] if block["description"] else [],
@@ -228,7 +235,9 @@ def corpus_groups(db, wid, record):
     if not record["witnesses"] or not set(record["witnesses"]).issubset(current):
         return []
     if record["fresh"].get("layout"):
-        return reading_groups(record["fresh"])
+        groups = reading_groups(record["fresh"])
+        learner_usage.link_expressions(db, {wid: groups})
+        return groups
     return [
         dict(
             ids=[],

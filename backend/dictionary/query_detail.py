@@ -22,6 +22,7 @@ from .models import (
 from .query_helpers import display_name, name_kinds, LEXICON, legacy_rows, one, tags_for_senses
 from .pronunciation import pronunciations_for, display_lemma, sense_ids_for
 from .abbreviation_display import display as display_abbreviation
+from lexicon_core.learner_usage import entry_type as reading_type
 from .inflections import for_entry as inflected_forms
 
 
@@ -452,13 +453,15 @@ def detail(word_id: int, *, private_notes: bool = False) -> dict:
     spellings = lexical.connected(db, word_id)
     relations, memberships = _spelling_details(db, word_id, spellings, private_notes)
     kind = name_kinds().get(entry.id)
+    category = reading_type(entry.lemma, entry.pos, entry.entry_type)
     return {
+        "reading_type": category,
         "id": entry.id,
         "lemma": entry.lemma,
         "identity_kind": kind,
         "lexical_links": spellings,
         "stressed_lemma": display_name(display_abbreviation(
-            entry.lemma, entry.entry_type, display_lemma(entry.lemma, readings)
+            entry.lemma, category, display_lemma(entry.lemma, readings)
         ), kind),
         "pronunciations": readings,
         "word_forms": (

@@ -20,7 +20,7 @@ from .pronunciation import pronunciations_for, display_lemma
 from .abbreviation_display import display as display_abbreviation
 from .inflections import ids_matching as form_ids_matching, known_lemmas, geographical_lemmas
 from lexicon_core.russian_text import plain
-from lexicon_core import lexical
+from lexicon_core import lexical, learner_usage
 from django.db import connections
 from .query_helpers import (
     LEXICON,
@@ -101,11 +101,11 @@ def summaries(words: list, matching: dict | None = None) -> list[dict]:
                 "identity_kind": names.get(entry.id),
                 "stressed_lemma": display_name(display_abbreviation(
                     entry.lemma,
-                    entry.entry_type,
+                    learner_usage.entry_type(entry.lemma, entry.pos, entry.entry_type),
                     display_lemma(entry.lemma, readings.get(entry.id, [])),
                 ), names.get(entry.id)),
                 "pos": entry.pos,
-                "entry_type": entry.entry_type,
+                "entry_type": learner_usage.entry_type(entry.lemma, entry.pos, entry.entry_type),
                 "aspect": entry.aspect,
                 "animacy": entry.animacy,
                 "human_status": entry.human_status,
@@ -169,8 +169,6 @@ def _search_queryset(params, allow_review: bool):
         if pos not in {code for code, _ in PARTS_OF_SPEECH}:
             raise ValueError("Unknown part of speech")
         if pos in {"NPRO", "ADJF"}:
-            from django.db.models import Q
-
             pronouns = [
                 r["id"]
                 for r in legacy_rows(
@@ -189,7 +187,13 @@ def _search_queryset(params, allow_review: bool):
     if kind:
         if kind not in {"word", "expression", "abbreviation"}:
             raise ValueError("Invalid entry type")
-        queryset = queryset.filter(entry_type=kind)
+        legacy = Q(entry_type="word", pos="NOUN", lemma__in=learner_usage.INITIALISMS)
+        lookup = Q(entry_type=kind)
+        if kind == "abbreviation":
+            lookup |= legacy
+        elif kind == "word":
+            lookup &= ~legacy
+        queryset = queryset.filter(lookup)
     return queryset
 
 

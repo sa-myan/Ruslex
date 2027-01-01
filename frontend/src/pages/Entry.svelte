@@ -189,7 +189,7 @@
       <p class="kicker">
         {entry.entry_type === 'expression'
           ? 'Expression'
-          : entry.entry_type === 'abbreviation'
+          : (entry.reading_type ?? entry.entry_type) === 'abbreviation'
             ? 'Abbreviation'
             : 'Word'}
       </p>
@@ -484,10 +484,11 @@
     </section>
   {/if}
 
-  {#if entry.metadata?.expansion || entry.metadata?.reading}<section class="surface p-5 mt-5">
+  {@const showExpansion = entry.metadata?.expansion && ($editMode || entry.learner_groups?.[0]?.abbreviation?.expansion !== entry.metadata.expansion)}
+  {#if showExpansion || entry.metadata?.reading}<section class="surface p-5 mt-5">
       <h3 class="font-semibold">Abbreviation</h3>
-      <p>{entry.metadata.expansion}</p>
-      <p>{entry.metadata.reading}</p>
+      {#if showExpansion}<p>{entry.metadata?.expansion}</p>{/if}
+      {#if entry.metadata?.reading}<p>{entry.metadata.reading}</p>{/if}
     </section>{/if}
   {#if $editMode && $canReview}<button
       class="btn btn-error btn-outline btn-sm mt-5"

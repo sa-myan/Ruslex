@@ -27,6 +27,9 @@
     tie: 'Tie',
   };
   type Card = {
+    display_lemma?: string;
+    entry_type?: string;
+    reading_type?: string;
     fresh?: Draft;
     reading?: LearnerGroup[];
     selection?: string;
@@ -318,8 +321,12 @@
             href={'/word/' + card.id}
             class="russian text-xl font-semibold link link-primary"
             target="_blank"
-            rel="noopener noreferrer">{card.lemma} ↗</a
+            rel="noopener noreferrer">{card.display_lemma ?? card.lemma} ↗</a
           >
+          {#if card.reading_type && card.reading_type !== 'word'}
+            <span class="badge badge-outline">{card.reading_type === 'abbreviation' ? 'Abbreviation' : 'Expression'}</span>
+            {#if card.reading_type !== card.entry_type}<span class="text-xs text-warning">Stored as {card.entry_type}</span>{/if}
+          {/if}
           <span class="opacity-60 text-xs">{card.pos} · #{card.id}</span>
           <span class="badge badge-outline ml-auto"
             >{card.selection ? labels[card.selection] : actions[card.action]}</span

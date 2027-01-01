@@ -208,7 +208,17 @@ export interface ParticipleData {
   derived: ParticipleChild[];
 }
 
+export interface UsageItem {
+  text: string;
+  kind: string;
+  use: number;
+  target?: number;
+}
+
 export interface LearnerGroup {
+  government?: string[];
+  items?: UsageItem[];
+  abbreviation?: { expansion: string; gender: string; declension: string; target?: number };
   section?: string;
   key?: string;
   uses?: {
@@ -230,6 +240,7 @@ export interface LearnerGroup {
 }
 
 export interface Entry extends Summary {
+  reading_type?: string;
   learner_groups?: LearnerGroup[];
   lexical_links?: {id: number; lemma: string; pos: string; role: string; canonical: boolean}[];
   families?: {

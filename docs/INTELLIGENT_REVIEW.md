@@ -69,8 +69,41 @@ in the proposed links refer to those individual uses. The terminal reports
 `added_uses` for individual verified uses, `added_senses` for new numbered
 meanings and `reference_uses` for uses in expandable reference sections
 across ready cards. The pilot's `focus` summarizes русско-китайский, любовь,
-на and надо where available. A rejected organization gets a correction and
-a fresh check. An incomplete or unverified result remains held.
+на, надо, идти, объект, реактор, мощность, слушать and ЯОО where available.
+A rejected organization gets a correction and a fresh check. An incomplete
+or unverified result remains held.
+
+### Reading the revised pilot
+
+Use the same corpus command after updating the worker. Matching evidence
+checkpoints remain reusable. The new organization and its independent check
+need fresh answers. The website keeps the previous pilot for comparison.
+
+* The numbered headings describe transferable meanings. A weather use of
+  идти can sit under a process heading. An example with a nuclear reactor
+  can illustrate the general concept of a reactor.
+* Verb government shows the question and case, including ordinary direct
+  objects such as слушать кого/что (вин.). A clause with как belongs in
+  constructions. A conversational formula such as Слушаю вас! can have
+  its own translation under **Fixed expressions**.
+* **Technical terms** can include ядерный реактор and мощность дозы.
+  The open slot in реактор + на + каких нейтронах makes it a construction.
+  A term, formula or collocation links to an existing visible expression
+  when its wording matches and its component link identifies a single
+  target. Unmatched phrases stay readable as text. No relationship is
+  created by the model. New or hidden expression links take effect on reload.
+* For prepositions, expand **Patterns by type**. Each pattern keeps its
+  original use number and can be classified separately. The checker sees
+  every retained pattern even when the summary highlights none. Later
+  books can add patterns to established uses without moving old ones.
+  The report's `classified_patterns` counts the assignments on ready cards.
+* The report's `abbreviations` shows stored types and possible legacy
+  misclassifications. The reader and search recognize ЯОО even on an old
+  noun record stored as a word. The comparison flags the stored type.
+  New OCR imports recognize ЯОО. A saved expansion takes precedence over
+  an expansion extracted from the verified notes. An expansion can link
+  to a unique matching expression. The pilot leaves lexical IDs, stored
+  types, editorial decisions and the published dictionary unchanged.
 
 ### Evidence and practice sentences
 
@@ -78,10 +111,10 @@ A meaning needs a literal, whole-form quotation from the indexed raw text.
 The practice example is original. The verifier checks its Russian, English
 translation and fit to the supported use. Its characters and setting can be
 different from the book. A rejected draft gets one correction with feedback
-and another verification. If needed, the worker splits the batch once and
-checks each half independently. It continues through later batches even if
-one half remains unresolved. A single disputed passage can therefore still
-hold a group of up to 12 passages.
+and another verification. If needed, the worker splits the disputed batch
+up to three times and checks each half independently. A 24-window batch
+can narrow to 12, then 6, then 3 windows. The worker continues through
+later batches even when one group remains unresolved.
 
 The terminal distinguishes available new passages (`new_windows`) from
 `verified_windows` and `unresolved_windows`. Verification counts include

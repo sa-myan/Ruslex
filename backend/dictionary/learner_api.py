@@ -5,7 +5,10 @@ import json
 from django.conf import settings
 from django.views.decorators.http import require_http_methods
 
-from lexicon_core import learner
+from django.db import connections
+from .query_helpers import LEXICON
+from .abbreviation_display import display
+from lexicon_core import learner, learner_usage
 from .api import api_errors, require, respond
 
 
@@ -86,6 +89,10 @@ def preview(request):
     filtered = [r for r in rows if match(r)]
     page_rows = filtered[(page - 1) * 24 : page * 24]
     for row in page_rows:
+        if "entry_type" in row:
+            kind = learner_usage.entry_type(row["lemma"], row["pos"], row["entry_type"])
+            row["reading_type"] = kind
+            row["display_lemma"] = display(row["lemma"], kind)
         card = row.get("fresh")
         if card and card.get("layout"):
             row["reading"] = learner.reading_groups(card)
@@ -93,6 +100,10 @@ def preview(request):
             row["fresh"] = {
                 k: v for k, v in card.items() if k not in ("layout", "senses")
             }
+    organized = {row["id"]: row["reading"] for row in page_rows if "reading" in row}
+    if organized:
+        connections[LEXICON].ensure_connection()
+        learner_usage.link_expressions(connections[LEXICON].connection, organized)
     pointer = root / "active.json"
     return respond(
         dict(

@@ -262,14 +262,16 @@ def generate(word, passages, parent, model, cache, ask, *, pilot=False):
         hold = "No confirmed textbook passage."
     unresolved = []
 
-    def process(batch, start, *, allow_split=True):
+    def process(batch, start, *, depth=0):
         nonlocal verdict
         data = dict(learner_sources.blind(word, batch), established=inventory(card))
         # A failed request can have no valid response to replay. Remember the
         # subdivision only. Both halves still require verified checkpoints.
         split_key = repair.fingerprint([BATCH_VERSION, model, data])
         marker = cache / "corpus-splits" / (split_key + ".json")
-        can_split = allow_split and len(batch) > 1
+        # A dispute in a previously split 12-window group can still be
+        # isolated. Keep the same top-level split markers and accepted work.
+        can_split = depth < 3 and len(batch) > 1
         if can_split and marker.is_file():
             route = json.loads(marker.read_text())
             if route["split"] != split_key or type(route["corrected"]) is not bool:
@@ -299,8 +301,8 @@ def generate(word, passages, parent, model, cache, ask, *, pilot=False):
             )
         counts["splits"] += 1
         middle = len(batch) // 2
-        process(batch[:middle], start, allow_split=False)
-        process(batch[middle:], start + middle, allow_split=False)
+        process(batch[:middle], start, depth=depth + 1)
+        process(batch[middle:], start + middle, depth=depth + 1)
 
     if not hold:
         for start in range(0, len(pending), BATCH):
