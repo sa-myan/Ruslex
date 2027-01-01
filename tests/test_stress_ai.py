@@ -84,6 +84,32 @@ class StressAITests(unittest.TestCase):
                             "sense_ids": senses, "confidence": confidence,
                             "reason": "Reference gloss supports existing sense"}]}
 
+    def test_parallel_stress_batches_keep_primary_and_verifier_scopes_separate(self):
+        import json
+        import threading
+        gate = threading.Barrier(2, timeout=5)
+        votes = {1: self.vote(1, "писа́ть", "10", [4]),
+                 3: self.vote(3, "лека́рство", "50", [6])}
+        seen = []
+        before = self.live.read_bytes()
+        def provider(prompt, model, *args):
+            batch, _ = json.JSONDecoder().raw_decode(prompt.split("INPUT:\n", 1)[1])
+            wid = batch[0]["id"]
+            if model == "primary/model":
+                gate.wait()
+            seen.append((wid, model))
+            return votes[wid]
+        with patch("processing.stress_ai.opencode", side_effect=provider):
+            res = analyze(self.live, self.reference, self.work, name="parallel", model="primary/model",
+                          verify_model="verifier/model", batch_size=1, workers=2)
+        self.assertEqual(res["pending"], 0)
+        self.assertEqual(sorted(seen), [(1,"primary/model"), (1,"verifier/model"),
+                                        (3,"primary/model"), (3,"verifier/model")])
+        self.assertEqual(self.live.read_bytes(), before)
+        with patch("processing.stress_ai.opencode", side_effect=AssertionError("Replayed paid batch")):
+            self.assertEqual(analyze(self.live, self.reference, self.work, name="parallel",
+                model="primary/model", verify_model="verifier/model", batch_size=1, workers=3)["new_batches"], 0)
+
     def test_auto_apply_one_meaning_distinct_homograph(self):
         before_headwords = self.live.read_bytes()
         first = self.vote(1, "писа́ть", "10", [4])
@@ -111,6 +137,52 @@ class StressAITests(unittest.TestCase):
         self.assertNotEqual(before_headwords, self.live.read_bytes())
         self.assertTrue(list(self.backups.glob("before-stress-ai-headwords-*.db")))
 
+    def test_book_finish_stages_unresolved_before_verified_readings_change_evidence(self):
+        from processing import book_finish, book_stress, book_stress_suggestions
+        from processing.storage import atomic_json
+        with sqlite3.connect(self.live) as db:
+            db.execute("""INSERT INTO lexeme_pages VALUES(
+                3,8,'Мне нужно лекарство для моего друга.',1)""")
+        for filename, record in {
+            "book-run-settings.json": {"book": "Test Book", "model": "provider/model-a",
+                                        "verify_model": "provider/model-b"},
+            "book_completion.json": {"book": "Test Book", "expressions_scanned": True,
+                                     "relationships_completed": True, "constructions_completed": True},
+            "promotion.json": {"promoted": True},
+            "book_aftercare_completion.json": {"book": "Test Book", "all_stages_completed": True},
+        }.items():
+            atomic_json(self.work / filename, record)
+        book_finish.enroll(self.work, "Test Book")
+        first = self.vote(1, "писа́ть", "10", [4])
+        second = self.vote(3, "лека́рство", "50", [6])
+        response = {"results": first["results"] + second["results"]}
+        with patch("processing.stress_ai.opencode", return_value=response) as provider:
+            book_stress.run(self.live, self.reference, self.work)
+            self.assertEqual(provider.call_count, 2)
+        batches = {p: p.read_bytes() for p in (self.work / "stress_ai" / "headwords" / "batches").glob("*.json")}
+        def verified_apply(*args, **kwargs):
+            # Advisory suggestions must be staged *before* any verified readings.
+            with sqlite3.connect(self.live) as db:
+                self.assertEqual(db.execute("SELECT lexeme_id FROM pronunciation_ai_suggestions").fetchall(), [(3,)])
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM lexeme_pronunciations").fetchone()[0], 0)
+            return apply(*args, **kwargs)
+        with patch("processing.book_stress.stress_ai.apply", side_effect=verified_apply) as ai_apply, patch(
+                "processing.book_stress.apply_form_stress", side_effect=[RuntimeError("interrupted"), {"inserted": 0}]), patch(
+                "processing.stress_ai.opencode", side_effect=AssertionError("Unexpected new model call")):
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                book_stress.apply(self.live, self.reference, self.work, self.backups, confirmed=True)
+            self.assertTrue((self.work / book_finish.STRESS_SUGGESTIONS).is_file())
+            result = book_stress.apply(self.live, self.reference, self.work, self.backups, confirmed=True)
+            self.assertEqual(result["pronunciations_inserted"], 1)
+            self.assertEqual(ai_apply.call_count, 1)
+            self.assertTrue(book_stress_suggestions.preview(
+                self.live, self.reference, self.work)["already_staged"])
+        self.assertEqual({p: p.read_bytes() for p in batches}, batches)
+        with sqlite3.connect(self.live) as db:
+            self.assertEqual(db.execute("SELECT lexeme_id FROM lexeme_pronunciations").fetchall(), [(1,)])
+            self.assertEqual(db.execute("SELECT lexeme_id FROM pronunciation_ai_suggestions").fetchall(), [(3,)])
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_invalid_model_json_is_retried_without_losing_work(self):
         good = self.vote(1, "писа́ть", "10", [4])
         malformed = {"results": [{"id": 1, "action": "select"}]}
@@ -120,6 +192,10 @@ class StressAITests(unittest.TestCase):
         self.assertEqual(model.call_count, 2)
         self.assertEqual(outcome["completed"], 1)
         self.assertEqual(outcome["auto_eligible"], 0)
+        review = plan(self.live, self.reference, self.work, "repair")["review_preview"]
+        self.assertEqual(len(review), 1)
+        self.assertEqual(review[0]["evidence_hash"], evidence(
+            self.live, self.reference, self.work)[0][0]["evidence_hash"])
         rejected = list((self.work / "stress_ai" / "repair" / "rejected").glob("*.json"))
         self.assertEqual(len(rejected), 1)
         self.assertEqual(apply(self.live, self.reference, self.work,
@@ -310,6 +386,26 @@ class StressAITests(unittest.TestCase):
         model.assert_not_called()
         self.assertEqual(output["cases"], 1)
         self.assertEqual(output["next_batch"], [1])
+
+    def test_new_book_scope_includes_import_refs_and_old_checkpoint_keeps_its_scope(self):
+        first = self.vote(1, "писа́ть", "10", [4])
+        with patch("processing.stress_ai.opencode", return_value=first):
+            analyze(self.live, self.reference, self.work, name="original-book",
+                    book="Test Book", model="provider/model-a", batch_size=1)
+        original = (self.work / "stress_ai/original-book/manifest.json").read_bytes()
+        with sqlite3.connect(self.live) as db:
+            db.executescript("""CREATE TABLE lexeme_book_refs(lexeme_id INTEGER,page_id INTEGER);
+                INSERT INTO lexeme_book_refs VALUES(1,8),(3,8);""")
+        cases, _ = evidence(self.live, self.reference, self.work, book="Test Book")
+        self.assertEqual([case["id"] for case in cases], [1, 3])
+        self.assertEqual(cases[1]["contexts"], [])
+        with patch("processing.stress_ai.opencode") as model:
+            resumed = analyze(self.live, self.reference, self.work, name="original-book",
+                              book="Test Book", model="provider/model-a", batch_size=1)
+        model.assert_not_called()
+        self.assertEqual(resumed["cases"], 1)
+        self.assertEqual(plan(self.live, self.reference, self.work, "original-book")["total_cases"], 1)
+        self.assertEqual((self.work / "stress_ai/original-book/manifest.json").read_bytes(), original)
 
     def test_evidence_excludes_hidden_entries(self):
         cases, _ = evidence(self.live, self.reference, self.work)

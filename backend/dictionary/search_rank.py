@@ -9,7 +9,8 @@ import unicodedata
 
 
 def folded(text: str) -> str:
-    normalized = unicodedata.normalize("NFD", str(text or ""))
+    # Keep Russian й distinct from и while folding stress and ё.
+    normalized = unicodedata.normalize("NFD", str(text or "").casefold()).replace("и\u0306", "й")
     letters = "".join(
         character for character in normalized
         if unicodedata.category(character) != "Mn"

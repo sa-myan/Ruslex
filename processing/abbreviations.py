@@ -12,13 +12,14 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+from lexicon_core.learner_usage import INITIALISMS
 from .pronunciations import _backup, _check
 from .storage import read_database, snapshot, write_database
 
 # Deliberately a high-precision set, not a general all-uppercase rule.
 # Stored Ruslex lemmas are case-folded; names and headings must not be
 # inferred as abbreviations from their lost capitalization.
-KNOWN_ABBREVIATIONS = frozenset("""
+KNOWN_ABBREVIATIONS = INITIALISMS | frozenset("""
 мгу сша ссср рф оон ес сми мвд фсб кгб мчс ржд гибдд гаи
 тв жкх нпп аэс гэс тэс тэц вуз загс нии пту спб эгэ огэ
 снг рсфср рнк ввэр мкс сэс жк пво пдд
@@ -94,7 +95,7 @@ def _candidates(db: sqlite3.Connection) -> list[dict]:
     cases = []
     for row in db.execute(
         """SELECT l.id,l.lemma,l.pos,l.human_status,
-                  GROUP_CONCAT(s.meaning, '; ') AS meanings
+                  GROUP_CONCAT(s.meaning || ' ' || COALESCE(s.description,''), '; ') AS meanings
            FROM lexemes l LEFT JOIN senses s
              ON s.lexeme_id=l.id AND s.active=1
            WHERE l.entry_type='word' AND l.human_status!='hidden'
@@ -245,3 +246,16 @@ def rehearse(live: Path, root: Path) -> dict:
         "migration": first, "idempotent_schema": not second["changed"],
         "classification": classification, "abbreviations_total": count,
     }
+
+
+def inventory_audit(db, words):
+    """Report the stored type separately from any proposed classification."""
+    candidates = _candidates(db)
+    counts = Counter(row["reason"] for row in candidates)
+    return dict(
+        stored=sum(w["entry_type"] == "abbreviation" for w in words.values()),
+        candidates=dict(counts),
+        sample=[dict(id=r["id"],lemma=r["lemma"],reason=r["reason"]) for r in candidates[:8]],
+        focus=[dict(id=w["id"],lemma=w["lemma"],entry_type=w["entry_type"],pos=w["pos"])
+               for w in words.values() if w["lemma"].casefold() in INITIALISMS],
+    )

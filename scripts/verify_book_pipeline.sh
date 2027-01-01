@@ -54,7 +54,7 @@ docker compose -f docker-compose.processing.yml run --rm --no-deps rehearsal \
 
 printf '\n== Django smoke tests using the migrated disposable dictionary ==\n'
 docker run --rm --network none --read-only \
-  --tmpfs /tmp:rw,nosuid,nodev,size=256m \
+  --mount type=volume,destination=/tmp \
   -v "$db_path:/data/lexicon/lexicon.db:ro" \
   -e DATA_DIR=/data \
   -e DJANGO_SECRET_KEY=isolated-book-rehearsal-only \

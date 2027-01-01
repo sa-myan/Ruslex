@@ -157,6 +157,90 @@ class ProcessingTest(unittest.TestCase):
             kinds["прочитанный/PRTF"]["reason"],
             "participial_headword_needs_lexical_verification")
 
+    def test_parallel_ocr_uses_multiple_ai_calls_but_serial_db_updates(self):
+        import threading
+        self.import_page()
+        live_bytes = self.live.read_bytes()
+        gate = threading.Barrier(2, timeout=5)
+
+        def model(prompt, name, executable, timeout):
+            batch = json.loads(prompt.split("INPUT:\n", 1)[1])
+            gate.wait()
+            return {"results": [
+                {"id": item["id"], "decision": "review",
+                 "confidence": "low", "entries": [],
+                 "reason": "Synthetic ambiguous input"}
+                for item in batch
+            ]}
+
+        with patch("processing.forms.opencode", side_effect=model) as mock:
+            from processing.forms import resolve as resolve_forms
+            with write_database(self.workspace / "candidate.db") as db:
+                result = resolve_forms(
+                    db, workspace=self.workspace, book="Book Two",
+                    model="fake", batch_size=1, max_batches=2, workers=2,
+                )
+                self.assertEqual(result["batches"], 2)
+                self.assertEqual(db.execute(
+                    "SELECT COUNT(*) FROM reviews WHERE status='needs_review'"
+                ).fetchone()[0], 2)
+            self.assertEqual(mock.call_count, 2)
+        self.assertEqual(self.live.read_bytes(), live_bytes)
+        self.assertEqual(len(list((self.workspace / "form_reviews").glob("*.json"))), 2)
+
+    def test_ocr_retries_invalid_ids_and_splits_without_reopening_completed_forms(self):
+        from processing.forms import resolve
+        self.import_page()
+        before = self.live.read_bytes()
+        calls = []
+        def model(prompt, *args):
+            batch, _ = json.JSONDecoder().raw_decode(prompt.split("INPUT:\n", 1)[1])
+            ids = [item["id"] for item in batch]
+            calls.append(ids)
+            if len(ids) > 1:
+                # Deliberately repeat an ID while keeping the result count valid.
+                ids = [ids[0]] * len(ids)
+            return {"results": [{"id": wid, "decision": "review", "confidence": "low",
+                                 "entries": [], "reason": "Synthetic ambiguous input"} for wid in ids]}
+        with patch("processing.forms.opencode", side_effect=model):
+            with write_database(self.workspace / "candidate.db") as db:
+                first = resolve(db, workspace=self.workspace, book="Book Two",
+                                model="fake", batch_size=2, max_batches=1)
+                self.assertEqual(first["results"], {"needs_review": 2})
+                self.assertEqual(len(calls), 5)  # three invalid full responses, two singletons
+                initial = set(calls[0])
+                saved = {p: p.read_bytes() for p in (self.workspace/"form_reviews").glob("*.json")}
+            with write_database(self.workspace / "candidate.db") as db:
+                resolve(db, workspace=self.workspace, book="Book Two",
+                        model="fake", batch_size=1, workers=2)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM reviews WHERE status='pending'").fetchone()[0], 0)
+            self.assertTrue(all(not initial.intersection(batch) for batch in calls[5:]))
+        self.assertEqual({p: p.read_bytes() for p in saved}, saved)
+        self.assertEqual(len(list((self.workspace/"form_reviews"/"rejected").glob("*.json"))), 3)
+        self.assertEqual(self.live.read_bytes(), before)
+
+    def test_ocr_retries_before_splitting_and_preserves_partial_split(self):
+        from processing.forms import resolve
+        self.import_page()
+        candidate = self.workspace/"candidate.db"
+        expected = []
+        def bad(prompt, *args):
+            batch, _ = json.JSONDecoder().raw_decode(prompt.split("INPUT:\n", 1)[1])
+            ids = [row["id"] for row in batch]
+            if not expected:
+                expected.extend(ids)
+            if ids == expected[:1]:
+                return {"results": [{"id": ids[0], "decision": "review", "reason": "Ambiguous"}]}
+            return {"results": [{"id": -1, "decision": "review"} for _ in ids]}
+        with patch("processing.forms.opencode", side_effect=bad):
+            with self.assertRaisesRegex(RuntimeError, "Unable to validate OCR review ID"):
+                with write_database(candidate) as db:
+                    resolve(db, workspace=self.workspace, book="Book Two", model="fake",
+                            batch_size=2, max_batches=1)
+        with sqlite3.connect(candidate) as db:
+            self.assertEqual(db.execute("SELECT status FROM reviews WHERE id=?", (expected[0],)).fetchone()[0], "needs_review")
+            self.assertEqual(db.execute("SELECT status FROM reviews WHERE id=?", (expected[1],)).fetchone()[0], "pending")
+
     def test_book_status_summarizes_pending_forms_without_writing(self):
         self.import_page()
         candidate = self.workspace / "candidate.db"
@@ -261,6 +345,18 @@ class ProcessingTest(unittest.TestCase):
         with write_database(self.live) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM books").fetchone()[0], 0)
 
+    def test_same_gloss_preserves_distinct_teaching_material(self):
+        from processing.sense_content import distinct
+
+        first = dict(meaning="write", description="compose", tags={"semantic": ["work", "art"]},
+                     patterns=["писать кому"], examples=[dict(russian="Я пишу.", english="I write.")])
+        copy = dict(first, tags={"semantic": ["art", "work"]})
+        variants = [dict(first, description="write down"), dict(first, tags={}),
+                    dict(first, patterns=["писать что"]), dict(first, examples=[])]
+        kept, owners = distinct([first, copy, *variants])
+        self.assertEqual(kept, [first, *variants])
+        self.assertEqual(owners, {0:0, 1:0, 2:1, 3:2, 4:3, 5:4})
+
     def test_one_workspace_enriches_new_words_before_single_promotion(self):
         fresh = self.root / "single_pass"
         page = self.root / "one-page.md"
@@ -291,6 +387,12 @@ class ProcessingTest(unittest.TestCase):
                 }],
             }],
         }]}
+        # The saved proposal repeats one teaching record. Its relationship
+        # still belongs to the first retained meaning after duplicate removal.
+        word = validated["entries"][0]
+        word["senses"] *= 2
+        word["relations"] = [dict(type="related", target_pos="NOUN", target_lemma="дом",
+                                  source_sense_index=1)]
         with patch("processing.workflow.opencode", return_value=validated) as model:
             stage = advance_book(self.live, fresh, book="Single Pass",
                                  model="provider/test", expressions=False)
@@ -301,6 +403,10 @@ class ProcessingTest(unittest.TestCase):
             self.assertEqual(db.execute(
                 "SELECT meaning FROM senses WHERE lexeme_id=2"
             ).fetchone()[0], "mother")
+        report = json.loads((fresh / "enrichment_review.json").read_text())
+        self.assertEqual(report["statistics"]["exact_sense_repeats_skipped"], 1)
+        self.assertEqual(report["unapplied_relationships"][0]["source_sense_index"], 0)
+        self.assertEqual(len(word["senses"]), 2)
         finalized = finalize_book(self.live, fresh, self.root / "backups",
                                   confirmed=True)
         self.assertTrue(finalized["promoted"])

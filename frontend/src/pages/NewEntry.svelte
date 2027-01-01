@@ -16,8 +16,12 @@
 
   onMount(() => {
     void request<Metadata>('/api/meta')
-      .then((data) => { metadata = data; })
-      .catch((err) => { error = errorMessage(err); });
+      .then((data) => {
+        metadata = data;
+      })
+      .catch((err) => {
+        error = errorMessage(err);
+      });
   });
 
   async function save(): Promise<void> {
@@ -41,17 +45,35 @@
   }
 </script>
 
+<svelte:head
+  ><title>{lemma.trim() ? `Add entry · ${lemma.trim()} | Ruslex` : 'Add entry | Ruslex'}</title
+  ></svelte:head
+>
+
 <p class="kicker">Editor</p>
 <h2 class="text-3xl font-bold mt-2 mb-6">Add a dictionary entry</h2>
 <section class="surface p-6 max-w-2xl">
-  <form class="space-y-4" onsubmit={(event) => { event.preventDefault(); void save(); }}>
+  <form
+    class="space-y-4"
+    onsubmit={(event) => {
+      event.preventDefault();
+      void save();
+    }}
+  >
     <label class="field">
       <span>Russian lemma or expression</span>
       <input class="russian" bind:value={lemma} required maxlength="120" />
     </label>
     <label class="field">
       <span>Part of speech</span>
-      <select bind:value={pos}>
+      <select
+        disabled={busy}
+        bind:value={pos}
+        onchange={() => {
+          if (pos !== 'NOUN') animacy = '';
+          if (pos !== 'VERB') aspect = '';
+        }}
+      >
         {#each metadata?.parts_of_speech ?? [] as part}
           <option value={part.code}>{part.label} ({part.code})</option>
         {/each}
@@ -59,26 +81,30 @@
     </label>
     <label class="field">
       <span>Entry type</span>
-      <select bind:value={entryType}>
+      <select disabled={busy} bind:value={entryType}>
         <option value="word">Word</option>
         <option value="expression">Expression</option>
         <option value="abbreviation">Abbreviation</option>
       </select>
     </label>
-    <label class="field">
-      <span>Verb aspect</span>
-      <select bind:value={aspect}>
-        <option value="">Not specified</option>
-        {#each metadata?.aspects ?? [] as value}<option value={value}>{value}</option>{/each}
-      </select>
-    </label>
-    <label class="field">
-      <span>Noun animacy</span>
-      <select bind:value={animacy}>
-        <option value="">Not specified</option>
-        {#each metadata?.animacies ?? [] as value}<option value={value}>{value}</option>{/each}
-      </select>
-    </label>
+    {#if pos === 'VERB'}
+      <label class="field">
+        <span>Verb aspect</span>
+        <select disabled={busy} bind:value={aspect}>
+          <option value="">Not specified</option>
+          {#each metadata?.aspects ?? [] as value}<option {value}>{value}</option>{/each}
+        </select>
+      </label>
+    {/if}
+    {#if pos === 'NOUN'}
+      <label class="field">
+        <span>Noun animacy</span>
+        <select disabled={busy} bind:value={animacy}>
+          <option value="">Not specified</option>
+          {#each metadata?.animacies ?? [] as value}<option {value}>{value}</option>{/each}
+        </select>
+      </label>
+    {/if}
     {#if error}<div class="alert alert-error" role="alert">{error}</div>{/if}
     <button class="btn btn-primary" disabled={busy}>Create entry</button>
   </form>

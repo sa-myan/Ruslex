@@ -102,12 +102,12 @@ approve or publish them, and does not modify expressions, existing words,
 or textbook pages. Repeating the stage command is idempotent: it does not
 reset decisions or reviewer notes.
 
-Turn on **Edit & review mode** in the app, select **Construction review**,
+Open **Review inbox → Constructions** with review permission,
 and process the pending queue one item at a time: Keep (publish), Reject
 (hide), Defer, or Skip. Source snippets and physical/printed page references
 are included, with optional notes. Pending and deferred proposals remain
 private; only kept constructions are included in the public reference.
-The reviewer-only Constructions page can reopen hidden records for corrections.
+Use **Undo changes** to recover a rejected construction when available.
 
 The following legacy command is optional and **not needed** for normal review.
 

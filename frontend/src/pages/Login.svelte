@@ -1,6 +1,6 @@
 <script lang="ts">
   import { mutate } from '../lib/http';
-  import { navigate } from '../lib/navigation';
+  import { safeReturn, navigate } from '../lib/navigation';
   import { refreshUser, user } from '../lib/session';
   import { errorMessage } from '../lib/errors';
 
@@ -27,7 +27,7 @@
       } else {
         await mutate('/api/auth/login', 'POST', { username, password });
         await refreshUser();
-        navigate('/');
+        navigate(safeReturn(new URLSearchParams(location.search).get('next')));
       }
     } catch (err) {
       error = errorMessage(err);
@@ -37,10 +37,19 @@
   }
 </script>
 
+<svelte:head><title>{register ? 'Create account | Ruslex' : 'Sign in | Ruslex'}</title></svelte:head
+>
+
 <section class="surface p-6 max-w-md mx-auto">
   <p class="kicker">Account</p>
   <h2 class="text-2xl font-bold my-3">{register ? 'Create an account' : 'Sign in'}</h2>
-  <form class="space-y-4" onsubmit={(event) => { event.preventDefault(); void submit(); }}>
+  <form
+    class="space-y-4"
+    onsubmit={(event) => {
+      event.preventDefault();
+      void submit();
+    }}
+  >
     <label class="field">
       <span>Username</span>
       <input bind:value={username} required maxlength="150" autocomplete="username" />
@@ -67,7 +76,13 @@
     </button>
   </form>
   {#if $user?.registration_open}
-    <button class="btn btn-link mt-3" onclick={() => { register = !register; error = ''; }}>
+    <button
+      class="btn btn-link mt-3"
+      onclick={() => {
+        register = !register;
+        error = '';
+      }}
+    >
       {register ? 'Already have an account? Sign in' : 'Create an account'}
     </button>
   {/if}

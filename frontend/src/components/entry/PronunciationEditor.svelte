@@ -9,14 +9,15 @@
     onSaved?: () => void;
     suggestedReading?: string;
     suggestionToken?: number;
+    saving?: boolean;
   }
-  let { entry, refresh, onSaved, suggestedReading = '', suggestionToken = 0 }: Props = $props();
+  let { entry, refresh, onSaved, suggestedReading = '', suggestionToken = 0,
+    saving = $bindable(false) }: Props = $props();
 
   let editing = $state<number | null | 'new'>(null);
   let spelling = $state('');
   let primary = $state(true);
   let selectedSenses = $state<number[]>([]);
-  let saving = $state(false);
   let error = $state('');
   let success = $state('');
 

@@ -13,6 +13,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
+if __name__ == "__main__" and not __package__:
+    # Keep the direct python3 processing/audit.py invocation working.
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from lexicon_core.relationships import canonical
+
 
 def connect_read_only(path):
     if not path.is_file():
@@ -39,12 +46,28 @@ def csv_write(path, records, fields):
         writer.writerows(records)
 
 
-def ident(relationship):
-    a, b = relationship['source_lexeme_id'], relationship['target_lexeme_id']
-    t = relationship['relation_type']
-    if t in {'aspect_pair', 'synonym', 'antonym', 'related'}:
-        a, b = min(a, b), max(a, b)
-    return (t, a, b)
+def repeated_content_groups(db):
+    repeats = {}
+    for kind, sql in {
+        'sense': """SELECT lexeme_id AS word_id, lower(trim(meaning)) AS repeated_text,
+                COUNT(*) AS copies, group_concat(id) AS row_ids
+                FROM senses WHERE active=1 GROUP BY lexeme_id,lower(trim(meaning))
+                HAVING count(*) > 1""",
+        'pattern': """SELECT s.lexeme_id AS word_id, lower(trim(p.pattern)) AS repeated_text,
+                COUNT(*) AS copies, group_concat(p.id) AS row_ids
+                FROM patterns p JOIN senses s ON s.id=p.sense_id
+                WHERE p.active=1 AND s.active=1
+                GROUP BY p.sense_id,lower(trim(p.pattern)) HAVING count(*) > 1""",
+        'example': """SELECT s.lexeme_id AS word_id,
+                lower(trim(e.russian)) || ' / ' || lower(trim(e.english)) AS repeated_text,
+                count(*) AS copies, group_concat(e.id) AS row_ids
+                FROM examples e JOIN senses s ON s.id=e.sense_id
+                WHERE e.active=1 AND s.active=1
+                GROUP BY e.sense_id,lower(trim(e.russian)),lower(trim(e.english))
+                HAVING count(*)>1""",
+    }.items():
+        repeats[kind] = rows(db, sql)
+    return repeats
 
 
 def make_audit(db, out, sample_size, seed):
@@ -63,11 +86,13 @@ def make_audit(db, out, sample_size, seed):
         relation_type,source_sense_id,target_sense_id,notes FROM lexeme_relations ORDER BY id""")
     link_groups = defaultdict(list)
     for rel in relation_records:
-        link_groups[ident(rel)].append(rel)
+        key = canonical(rel['source_lexeme_id'], rel['target_lexeme_id'], rel['relation_type'],
+                        rel['source_sense_id'], rel['target_sense_id'])
+        link_groups[key].append(rel)
 
     repeated_links = []
     duplicate_extras = 0
-    for (typ, a, b), group in sorted(link_groups.items()):
+    for (a, b, typ, sa, sb), group in link_groups.items():
         if len(group) < 2:
             continue
         duplicate_extras += len(group)-1
@@ -78,11 +103,9 @@ def make_audit(db, out, sample_size, seed):
             'word_b': lb.get('lemma','?'), 'word_b_pos': lb.get('pos','?'),
             'rows': len(group), 'surplus_rows': len(group)-1,
             'relation_row_ids': ','.join(str(r['id']) for r in group),
-            'source_sense_ids': ','.join(str(r['source_sense_id'] or '-') for r in group),
-            'target_sense_ids': ','.join(str(r['target_sense_id'] or '-') for r in group),
-            'interpretation': ('Likely redundant; aspect pairs normally connect lexemes'
-                               if typ=='aspect_pair'
-                               else 'Review: distinct sense-level links may be intentional'),
+            'source_sense_ids': ','.join(str(sa or '-') for _ in group),
+            'target_sense_ids': ','.join(str(sb or '-') for _ in group),
+            'interpretation': 'Same relationship and meaning scope. Compare notes before consolidation.',
         })
     csv_write(out/'repeated_relationships.csv', repeated_links,
               ['relation_type','word_a_id','word_a','word_a_pos','word_b_id','word_b',
@@ -105,26 +128,7 @@ def make_audit(db, out, sample_size, seed):
     csv_write(out/'aspect_pair_conflicts.csv', aspect_issues,
               ['relation_row_id','source','source_aspect','target','target_aspect','issue'])
 
-    repeats = {}
-    for kind, sql in {
-        'sense': """SELECT lexeme_id AS word_id, lower(trim(meaning)) AS repeated_text,
-                COUNT(*) AS copies, group_concat(id) AS row_ids
-                FROM senses WHERE active=1 GROUP BY lexeme_id,lower(trim(meaning))
-                HAVING count(*) > 1""",
-        'pattern': """SELECT s.lexeme_id AS word_id, lower(trim(p.pattern)) AS repeated_text,
-                COUNT(*) AS copies, group_concat(p.id) AS row_ids
-                FROM patterns p JOIN senses s ON s.id=p.sense_id
-                WHERE p.active=1 AND s.active=1
-                GROUP BY p.sense_id,lower(trim(p.pattern)) HAVING count(*) > 1""",
-        'example': """SELECT s.lexeme_id AS word_id,
-                lower(trim(e.russian)) || ' / ' || lower(trim(e.english)) AS repeated_text,
-                count(*) AS copies, group_concat(e.id) AS row_ids
-                FROM examples e JOIN senses s ON s.id=e.sense_id
-                WHERE e.active=1 AND s.active=1
-                GROUP BY e.sense_id,lower(trim(e.russian)),lower(trim(e.english))
-                HAVING count(*)>1""",
-    }.items():
-        repeats[kind] = rows(db, sql)
+    repeats = repeated_content_groups(db)
     repeated_content = []
     for kind, matches in repeats.items():
         for match in matches:
@@ -255,7 +259,7 @@ def make_audit(db, out, sample_size, seed):
           f'{r["rows"]} rows; sense IDs: {r["source_sense_ids"]}'
           for r in sorted(repeated_links,key=lambda x:-x['rows'])[:20]],
         '', '## Files to inspect',
-        '- `repeated_relationships.csv` — same endpoints/type shown more than once; review sense scope.',
+        '- `repeated_relationships.csv` — repeated endpoints, type and meaning scope.',
         '- `aspect_pair_conflicts.csv` — pairs that do not connect imperfective ↔ perfective.',
         '- `repeated_content.csv` — exact duplicated senses, examples, and patterns.',
         '- `missing_senses.csv`, `missing_examples.csv`, `empty_example_fields.csv` — coverage problems.',

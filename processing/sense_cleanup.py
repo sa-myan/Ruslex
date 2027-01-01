@@ -3,6 +3,7 @@
 The POS repair stores one exact source-sense -> destination-sense provenance
 record at copy time. Nothing is automatically approved or merged by the AI.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -13,7 +14,7 @@ from pathlib import Path
 
 from .pronunciations import _backup, _check
 from .storage import atomic_json, read_database, write_database, sources_for_lexeme
-from .provider import opencode
+from .provider import opencode, response_model
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sense_cleanup_items (
@@ -39,7 +40,7 @@ CREATE INDEX IF NOT EXISTS idx_sense_cleanup_status
 CREATE INDEX IF NOT EXISTS idx_sense_cleanup_word
   ON sense_cleanup_items(lexeme_id,status);
 CREATE TABLE IF NOT EXISTS sense_cleanup_transfers (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     sense_id INTEGER NOT NULL REFERENCES senses(id),
     target_sense_id INTEGER NOT NULL REFERENCES senses(id),
     kind TEXT NOT NULL CHECK(kind IN ('examples','patterns','sense_tags')),
@@ -49,7 +50,7 @@ CREATE TABLE IF NOT EXISTS sense_cleanup_transfers (
 CREATE INDEX IF NOT EXISTS idx_sense_cleanup_transfers
   ON sense_cleanup_transfers(sense_id);
 CREATE TABLE IF NOT EXISTS sense_cleanup_history (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     sense_id INTEGER NOT NULL REFERENCES senses(id),
     action TEXT NOT NULL,
     merge_target_id INTEGER REFERENCES senses(id),
@@ -58,10 +59,15 @@ CREATE TABLE IF NOT EXISTS sense_cleanup_history (
 );
 """
 
+
 def installed(db) -> bool:
-    return db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sense_cleanup_items'"
-    ).fetchone() is not None
+    return (
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sense_cleanup_items'"
+        ).fetchone()
+        is not None
+    )
+
 
 def install_in_transaction(db) -> None:
     """Execute schema without sqlite3.executescript() auto-committing a transaction."""
@@ -70,8 +76,15 @@ def install_in_transaction(db) -> None:
             db.execute(statement)
 
 
-def register(db, *, new_sense_id: int, old_sense_id: int,
-             word_id: int, old_word_id: int, inherited_active: int) -> None:
+def register(
+    db,
+    *,
+    new_sense_id: int,
+    old_sense_id: int,
+    word_id: int,
+    old_word_id: int,
+    inherited_active: int,
+) -> None:
     if not installed(db):
         raise RuntimeError("Semantic review schema is not initialized")
     db.execute(
@@ -79,10 +92,18 @@ def register(db, *, new_sense_id: int, old_sense_id: int,
            sense_id, lexeme_id, source_lexeme_id, source_sense_id,
            inherited_active,initial_active)
            VALUES(?,?,?,?,?,?)""",
-        (new_sense_id, word_id, old_word_id, old_sense_id, inherited_active,
-         db.execute("SELECT active FROM senses WHERE id=?",
-                    (new_sense_id,)).fetchone()[0]),
+        (
+            new_sense_id,
+            word_id,
+            old_word_id,
+            old_sense_id,
+            inherited_active,
+            db.execute(
+                "SELECT active FROM senses WHERE id=?", (new_sense_id,)
+            ).fetchone()[0],
+        ),
     )
+
 
 def initialize(live: Path, backups: Path) -> dict:
     with read_database(live) as db:
@@ -96,9 +117,11 @@ def initialize(live: Path, backups: Path) -> dict:
         _check(db)
     return {"installed": True, "changed": True, "backup": str(backup)}
 
+
 def _archived_mapping(notes: str) -> int | None:
     match = re.search(r"POS duplicate archived; canonical entry #(\d+)\.", notes)
     return int(match.group(1)) if match else None
+
 
 def recover(live: Path, backups: Path, *, confirmed: bool) -> dict:
     """For an already repaired DB: conservative inferred provenance, no content changes.
@@ -113,7 +136,7 @@ def recover(live: Path, backups: Path, *, confirmed: bool) -> dict:
             raise RuntimeError("Run sense-cleanup init --confirm first")
         count = db.execute(
             "SELECT COUNT(*) FROM lexemes WHERE human_status='hidden' "
-            "AND notes LIKE '%POS duplicate archived; canonical entry #%'", 
+            "AND notes LIKE '%POS duplicate archived; canonical entry #%'",
         ).fetchone()[0]
         if not count:
             return {"recovered": 0, "archived_sources": 0, "data_mutation": "none"}
@@ -127,9 +150,12 @@ def recover(live: Path, backups: Path, *, confirmed: bool) -> dict:
                ORDER BY id"""
         ).fetchall():
             target = _archived_mapping(source["notes"])
-            if not target or not db.execute(
-                "SELECT 1 FROM lexemes WHERE id=?", (target,)
-            ).fetchone():
+            if (
+                not target
+                or not db.execute(
+                    "SELECT 1 FROM lexemes WHERE id=?", (target,)
+                ).fetchone()
+            ):
                 stats["invalid_archive"] += 1
                 continue
             stats["archived_sources"] += 1
@@ -156,13 +182,22 @@ def recover(live: Path, backups: Path, *, confirmed: bool) -> dict:
                 if dest["active"]:
                     stats["active_uncertain_origin"] += 1
                     continue
-                register(db, new_sense_id=dest["id"], old_sense_id=orig["id"],
-                         word_id=target, old_word_id=source["id"],
-                         inherited_active=orig["active"])
+                register(
+                    db,
+                    new_sense_id=dest["id"],
+                    old_sense_id=orig["id"],
+                    word_id=target,
+                    old_word_id=source["id"],
+                    inherited_active=orig["active"],
+                )
                 stats["recovered"] += 1
         _check(db)
-    return {"counts": dict(stats), "backup": str(backup),
-            "data_mutation": "semantic_review_provenance_only"}
+    return {
+        "counts": dict(stats),
+        "backup": str(backup),
+        "data_mutation": "semantic_review_provenance_only",
+    }
+
 
 def _sense_payload(db, sense_id: int) -> dict:
     row = db.execute(
@@ -173,15 +208,22 @@ def _sense_payload(db, sense_id: int) -> dict:
     if row is None:
         raise LookupError("Unknown sense")
     item = dict(row)
-    item["examples"] = [dict(x) for x in db.execute(
-        "SELECT russian,english,active FROM examples WHERE sense_id=? ORDER BY id",
-        (sense_id,),
-    ).fetchall()][:6]
-    item["patterns"] = [dict(x) for x in db.execute(
-        "SELECT pattern,active FROM patterns WHERE sense_id=? ORDER BY id",
-        (sense_id,),
-    ).fetchall()][:6]
+    item["examples"] = [
+        dict(x)
+        for x in db.execute(
+            "SELECT russian,english,active FROM examples WHERE sense_id=? ORDER BY id",
+            (sense_id,),
+        ).fetchall()
+    ][:6]
+    item["patterns"] = [
+        dict(x)
+        for x in db.execute(
+            "SELECT pattern,active FROM patterns WHERE sense_id=? ORDER BY id",
+            (sense_id,),
+        ).fetchall()
+    ][:6]
     return item
+
 
 def _input(db, word_id: int, item_id: int) -> dict:
     word = db.execute("SELECT lemma,pos FROM lexemes WHERE id=?", (word_id,)).fetchone()
@@ -205,21 +247,30 @@ def _input(db, word_id: int, item_id: int) -> dict:
     # chains that attach examples to still-unreviewed candidate senses.
     evidence = sources_for_lexeme(db, word_id)
     return {
-        "word_id": word_id, "lemma": word["lemma"], "pos": word["pos"],
-        "candidate": candidate, "existing_senses": active,
+        "word_id": word_id,
+        "lemma": word["lemma"],
+        "pos": word["pos"],
+        "candidate": candidate,
+        "existing_senses": active,
         "textbook_evidence": evidence[:3],
     }
+
 
 def _hash_input(payload: dict) -> str:
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()
     return hashlib.sha256(raw).hexdigest()
 
+
 def plan(live: Path) -> dict:
     with read_database(live) as db:
         _check(db)
         if not installed(db):
-            return {"installed": False, "counts": {}, "total": 0,
-                    "data_mutation": "none"}
+            return {
+                "installed": False,
+                "counts": {},
+                "total": 0,
+                "data_mutation": "none",
+            }
         rows = db.execute(
             "SELECT status,COUNT(*) n FROM sense_cleanup_items GROUP BY status"
         ).fetchall()
@@ -230,9 +281,15 @@ def plan(live: Path) -> dict:
             """SELECT COUNT(*) FROM sense_cleanup_items
                WHERE suggested_action!='' AND status IN ('pending','deferred')"""
         ).fetchone()[0]
-        return {"installed": True, "counts": {row["status"]: row["n"] for row in rows},
-                "total": sum(r["n"] for r in rows), "words": word_count,
-                "suggestions_ready": suggestions, "data_mutation": "none"}
+        return {
+            "installed": True,
+            "counts": {row["status"]: row["n"] for row in rows},
+            "total": sum(r["n"] for r in rows),
+            "words": word_count,
+            "suggestions_ready": suggestions,
+            "data_mutation": "none",
+        }
+
 
 PROMPT = """You are assisting a human lexicographer with SEMANTIC RUSSIAN
 DICTIONARY SENSE REVIEW. Compare ALL candidate meanings for ONE verb with
@@ -253,9 +310,17 @@ source-language text or invent examples.
 INPUT JSON:
 """
 
-def suggest(live: Path, workspace: Path, *, model: str, limit: int = 12,
-            timeout: int = 240, executable: str = "opencode",
-            provider=opencode) -> dict:
+
+def suggest(
+    live: Path,
+    workspace: Path,
+    *,
+    model: str,
+    limit: int = 12,
+    timeout: int = 240,
+    executable: str = "opencode",
+    provider=opencode,
+) -> dict:
     """One optional AI call per verb; write resumable proposals under /work only."""
     if not 1 <= limit <= 150:
         raise ValueError("--limit must be 1–150 verbs")
@@ -263,7 +328,11 @@ def suggest(live: Path, workspace: Path, *, model: str, limit: int = 12,
         raise ValueError("Model is required")
     workspace.mkdir(parents=True, exist_ok=True)
     cache_path = workspace / "suggestions.json"
-    stored = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {}
+    stored = (
+        json.loads(cache_path.read_text(encoding="utf-8"))
+        if cache_path.exists()
+        else {}
+    )
     if not isinstance(stored, dict):
         raise ValueError("Invalid staged suggestions")
     result_counts = Counter()
@@ -274,7 +343,7 @@ def suggest(live: Path, workspace: Path, *, model: str, limit: int = 12,
             """SELECT sense_id,lexeme_id FROM sense_cleanup_items
                WHERE status IN ('pending','deferred') ORDER BY lexeme_id,sense_id"""
         ).fetchall()
-        groups: dict[int,list[int]] = {}
+        groups: dict[int, list[int]] = {}
         for row in rows:
             groups.setdefault(row["lexeme_id"], []).append(row["sense_id"])
         attempts = 0
@@ -282,9 +351,10 @@ def suggest(live: Path, workspace: Path, *, model: str, limit: int = 12,
             if attempts >= limit:
                 break
             items = [_input(db, word_id, sense_id) for sense_id in ids]
-            fingerprints = {_id: _hash_input(data) for _id,data in zip(ids, items)}
+            fingerprints = {_id: _hash_input(data) for _id, data in zip(ids, items)}
             pending = [
-                data for _id,data in zip(ids,items)
+                data
+                for _id, data in zip(ids, items)
                 if str(_id) not in stored
                 or stored[str(_id)].get("fingerprint") != fingerprints[_id]
             ]
@@ -295,7 +365,8 @@ def suggest(live: Path, workspace: Path, *, model: str, limit: int = 12,
             # related synonyms coherently; only uncached IDs need new output.
             payload = {
                 "word_id": word_id,
-                "lemma": items[0]["lemma"], "pos": items[0]["pos"],
+                "lemma": items[0]["lemma"],
+                "pos": items[0]["pos"],
                 "existing_senses": items[0]["existing_senses"],
                 "candidates": [item["candidate"] for item in pending],
                 "other_unreviewed_meanings": [
@@ -307,7 +378,9 @@ def suggest(live: Path, workspace: Path, *, model: str, limit: int = 12,
             try:
                 response = provider(
                     PROMPT + json.dumps(payload, ensure_ascii=False),
-                    model, executable, timeout,
+                    model,
+                    executable,
+                    timeout,
                 )
             except Exception:
                 # Failure is visible to the operator; already completed and
@@ -316,11 +389,15 @@ def suggest(live: Path, workspace: Path, *, model: str, limit: int = 12,
                 raise
             results = response.get("results") if isinstance(response, dict) else None
             wanted = {data["candidate"]["id"] for data in pending}
-            if (not isinstance(results, list)
+            if (
+                not isinstance(results, list)
                 or len(results) != len(wanted)
-                or any(not isinstance(r, dict) or type(r.get("sense_id")) is not int
-                       for r in results)
-                or {r["sense_id"] for r in results} != wanted):
+                or any(
+                    not isinstance(r, dict) or type(r.get("sense_id")) is not int
+                    for r in results
+                )
+                or {r["sense_id"] for r in results} != wanted
+            ):
                 result_counts["invalid_words"] += 1
                 continue
             by_id = {r["sense_id"]: r for r in results}
@@ -333,18 +410,25 @@ def suggest(live: Path, workspace: Path, *, model: str, limit: int = 12,
                 target = choice.get("target_sense_id")
                 reason = choice.get("reason")
                 valid_targets = {a["id"] for a in data["existing_senses"]}
-                if (action not in {"merge", "keep", "reject", "defer"}
-                    or (action == "merge" and
-                        (type(target) is not int or target not in valid_targets))
+                if (
+                    action not in {"merge", "keep", "reject", "defer"}
+                    or (
+                        action == "merge"
+                        and (type(target) is not int or target not in valid_targets)
+                    )
                     or (action != "merge" and target is not None)
                     or not isinstance(reason, str)
-                    or not 5 <= len(reason) <= 900):
+                    or not 5 <= len(reason) <= 900
+                ):
                     valid = False
                     break
                 candidates[str(sense_id)] = {
-                    "sense_id": sense_id, "word_id": word_id,
-                    "action": action, "target_sense_id": target,
-                    "reason": reason, "model": model,
+                    "sense_id": sense_id,
+                    "word_id": word_id,
+                    "action": action,
+                    "target_sense_id": target,
+                    "reason": reason,
+                    "model": response_model(model, provider),
                     "fingerprint": fingerprints[sense_id],
                 }
             if not valid:
@@ -355,9 +439,12 @@ def suggest(live: Path, workspace: Path, *, model: str, limit: int = 12,
             result_counts["suggested_words"] += 1
             result_counts["suggested_senses"] += len(candidates)
     return {
-        "counts": dict(result_counts), "staged_senses": len(stored),
-        "file": str(cache_path), "live_mutation": "none",
+        "counts": dict(result_counts),
+        "staged_senses": len(stored),
+        "file": str(cache_path),
+        "live_mutation": "none",
     }
+
 
 def stage(live: Path, backups: Path, workspace: Path, *, confirmed: bool) -> dict:
     if not confirmed:
@@ -375,8 +462,15 @@ def stage(live: Path, backups: Path, workspace: Path, *, confirmed: bool) -> dic
                 "SELECT lexeme_id,status FROM sense_cleanup_items WHERE sense_id=?",
                 (value["sense_id"],),
             ).fetchone()
-            if row and row["lexeme_id"] == value["word_id"] and row["status"] in {"pending","deferred"}:
-                if _hash_input(_input(db, row["lexeme_id"], value["sense_id"])) == value["fingerprint"]:
+            if (
+                row
+                and row["lexeme_id"] == value["word_id"]
+                and row["status"] in {"pending", "deferred"}
+            ):
+                if (
+                    _hash_input(_input(db, row["lexeme_id"], value["sense_id"]))
+                    == value["fingerprint"]
+                ):
                     planned += 1
         if planned == 0:
             return {"staged": 0, "data_mutation": "none"}
@@ -389,18 +483,34 @@ def stage(live: Path, backups: Path, workspace: Path, *, confirmed: bool) -> dic
                 "SELECT lexeme_id,status FROM sense_cleanup_items WHERE sense_id=?",
                 (value["sense_id"],),
             ).fetchone()
-            if not row or row["lexeme_id"] != value["word_id"] or row["status"] not in {"pending","deferred"}:
+            if (
+                not row
+                or row["lexeme_id"] != value["word_id"]
+                or row["status"] not in {"pending", "deferred"}
+            ):
                 continue
-            if _hash_input(_input(db, row["lexeme_id"], value["sense_id"])) != value["fingerprint"]:
+            if (
+                _hash_input(_input(db, row["lexeme_id"], value["sense_id"]))
+                != value["fingerprint"]
+            ):
                 continue
             db.execute(
                 """UPDATE sense_cleanup_items SET suggested_action=?,
                    suggested_target_id=?,suggested_reason=?,suggested_model=?,
                    suggested_fingerprint=? WHERE sense_id=?""",
-                (value["action"],value["target_sense_id"],value["reason"],
-                 value["model"],value["fingerprint"],value["sense_id"]),
+                (
+                    value["action"],
+                    value["target_sense_id"],
+                    value["reason"],
+                    value["model"],
+                    value["fingerprint"],
+                    value["sense_id"],
+                ),
             )
             count += 1
         _check(db)
-    return {"staged": count, "backup": str(backup),
-            "data_mutation": "AI suggestions only, no approvals"}
+    return {
+        "staged": count,
+        "backup": str(backup),
+        "data_mutation": "AI suggestions only, no approvals",
+    }

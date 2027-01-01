@@ -68,7 +68,7 @@ serves. There is **no frontend Node service** on the live VPS.
 
 1. Git changes code. Docker images run code. SQLite backups protect data.
 2. The live lexicon is never part of the image or Git repository.
-3. The website does not call an LLM or depend on OpenCode being running.
+3. The website does not call an LLM or depend on an AI provider CLI being running.
    Its container mounts only the writable `lexicon/` and `admin/` directories,
    not OpenRussian, OCR, processing workspaces, backups or AI credentials.
 4. Processing must be reproducible from original OCR + a baseline snapshot.
@@ -88,4 +88,4 @@ single web container and temporary processing containers are a deliberately
 small operational footprint for a 2 GB VPS.
 
 Read [VPS_FOUNDATIONS.md](VPS_FOUNDATIONS.md), [DEPLOYMENT.md](DEPLOYMENT.md),
-[BOOK_PROCESSING.md](BOOK_PROCESSING.md), and [OPERATIONS.md](OPERATIONS.md).
+[BOOK_AUTOMATION.md](BOOK_AUTOMATION.md), and [OPERATIONS.md](OPERATIONS.md).

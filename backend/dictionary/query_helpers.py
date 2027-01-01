@@ -8,6 +8,7 @@ from collections import defaultdict
 import math
 
 from django.db import connections
+from lexicon_core import book_refs
 
 LEXICON = "lexicon"
 SQL_BATCH_SIZE = 400  # Below SQLite's traditional 999-variable limit.
@@ -19,6 +20,15 @@ def legacy_rows(sql: str, args=()) -> list[dict]:
         cursor.execute(sql, args)
         names = [column[0] for column in cursor.description]
         return [dict(zip(names, values)) for values in cursor.fetchall()]
+
+
+def name_kinds():
+    connections[LEXICON].ensure_connection()
+    return book_refs.name_kinds(connections[LEXICON].connection)
+
+
+def display_name(text, kind):
+    return text[:1].upper() + text[1:] if kind and text else text
 
 
 def one(sql: str, args=()) -> dict:
@@ -69,12 +79,29 @@ def tags_for_senses(sense_ids: list[int]) -> dict[int, list[dict]]:
     return grouped
 
 
+def book_reference_table() -> str:
+    from lexicon_core.book_refs import occurrence_table
+
+    conn = connections[LEXICON]
+    conn.ensure_connection()
+    return occurrence_table(conn.connection)
+
+
+def book_provenance_table() -> str:
+    from lexicon_core.book_refs import table
+
+    conn = connections[LEXICON]
+    conn.ensure_connection()
+    return table(conn.connection)
+
+
 def _page_counts(word_ids: list[int]) -> dict[int, int]:
     counts = {}
+    table = book_reference_table()
     for batch in _batches(word_ids):
         rows = legacy_rows(
             f"""SELECT lexeme_id, COUNT(DISTINCT page_id) AS n
-                FROM lexeme_pages
+                FROM {table}
                 WHERE lexeme_id IN ({_sql_placeholders(len(batch))})
                 GROUP BY lexeme_id""",
             batch,

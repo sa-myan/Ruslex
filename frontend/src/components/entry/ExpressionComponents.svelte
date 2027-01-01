@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isPlainClick } from '../../lib/navigation';
   import { editMode } from '../../lib/session';
   import { navigate } from '../../lib/navigation';
   import { mutate } from '../../lib/http';
@@ -25,7 +26,8 @@
     selected = component
       ? { id: component.word_id, lemma: component.word_lemma, pos: component.word_pos }
       : null;
-    position = component?.position ?? Math.max(0, ...entry.components.map((part) => part.position)) + 1;
+    position =
+      component?.position ?? Math.max(0, ...entry.components.map((part) => part.position)) + 1;
     surface = component?.surface ?? '';
     notes = component?.notes ?? '';
     error = '';
@@ -40,12 +42,14 @@
     error = '';
     const selectedWordId = selected.id;
     const endpoint = `/api/lexemes/${entry.id}/components${editingId ? `/${editingId}` : ''}`;
-    const saved = await saveChange(() => mutate(endpoint, editingId ? 'PUT' : 'POST', {
-      word_id: selectedWordId,
-      position: Number(position),
-      surface,
-      notes,
-    }));
+    const saved = await saveChange(() =>
+      mutate(endpoint, editingId ? 'PUT' : 'POST', {
+        word_id: selectedWordId,
+        position: Number(position),
+        surface,
+        notes,
+      }),
+    );
     if (saved) editing = false;
   }
 
@@ -69,9 +73,13 @@
         <a
           class="link link-primary"
           href={`/word/${component.word_id}`}
-          onclick={(event) => { event.preventDefault(); navigate(`/word/${component.word_id}`); }}
-        >{component.word_lemma}</a>
-        <span>{component.surface}</span>
+          onclick={(event) => {
+            if (!isPlainClick(event)) return;
+            event.preventDefault();
+            navigate(`/word/${component.word_id}`);
+          }}>{component.word_lemma}</a
+        >
+        <span>{component.surface === component.word_lemma ? '' : component.surface}</span>
         {#if $editMode}
           <button class="btn btn-xs" onclick={() => start(component)}>Edit</button>
           <button class="btn btn-xs" onclick={() => remove(component.id)}>Remove</button>
@@ -80,10 +88,21 @@
     {/each}
 
     {#if editing && $editMode}
-      <form class="mt-4 space-y-2" onsubmit={(event) => { event.preventDefault(); void save(); }}>
+      <form
+        class="mt-4 space-y-2"
+        onsubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
         <div class="field">
           <span>Constituent word</span>
-          <EntryPicker {selected} onSelect={(item) => { selected = item; }} />
+          <EntryPicker
+            {selected}
+            onSelect={(item) => {
+              selected = item;
+            }}
+          />
         </div>
         <label class="field">
           <span>Position</span>
@@ -99,7 +118,7 @@
         </label>
         {#if error}<p class="text-error text-sm" role="alert">{error}</p>{/if}
         <button class="btn btn-primary">Save constituent</button>
-        <button class="btn ml-2" type="button" onclick={() => editing = false}>Cancel</button>
+        <button class="btn ml-2" type="button" onclick={() => (editing = false)}>Cancel</button>
       </form>
     {/if}
   </section>

@@ -3,6 +3,7 @@
 This is deliberately independent of OCR append-only promotion. The live
 migration is run only inside the network-disabled promoter container.
 """
+
 from __future__ import annotations
 
 import sqlite3
@@ -23,7 +24,7 @@ CREATE TABLE IF NOT EXISTS pronunciation_schema_versions (
 INSERT OR IGNORE INTO pronunciation_schema_versions(version, applied_at)
 VALUES (1, datetime('now'));
 CREATE TABLE IF NOT EXISTS lexeme_pronunciations (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     lexeme_id INTEGER NOT NULL REFERENCES lexemes(id) ON DELETE CASCADE,
     stressed TEXT NOT NULL,
     source TEXT NOT NULL CHECK (source IN ('openrussian', 'manual', 'other')),
@@ -62,9 +63,12 @@ END;
 
 
 def installed(db: sqlite3.Connection) -> bool:
-    return db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lexeme_pronunciations'"
-    ).fetchone() is not None
+    return (
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lexeme_pronunciations'"
+        ).fetchone()
+        is not None
+    )
 
 
 def _check(db: sqlite3.Connection) -> None:
@@ -95,8 +99,12 @@ def initialize(live: Path, backups: Path) -> dict:
     with write_database(live) as db:
         db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
         _check(db)
-    return {"installed": True, "changed": True, "backup": str(backup),
-            "schema_version": SCHEMA_VERSION}
+    return {
+        "installed": True,
+        "changed": True,
+        "backup": str(backup),
+        "schema_version": SCHEMA_VERSION,
+    }
 
 
 def backfill_plan(live: Path, reference: Path) -> dict:
@@ -106,28 +114,56 @@ def backfill_plan(live: Path, reference: Path) -> dict:
         has_storage = installed(lexicon)
         present = set()
         if has_storage:
-            present = {r[0] for r in lexicon.execute(
-                """SELECT DISTINCT p.lexeme_id FROM lexeme_pronunciations p
+            present = {
+                r[0]
+                for r in lexicon.execute(
+                    """SELECT DISTINCT p.lexeme_id FROM lexeme_pronunciations p
                    JOIN lexemes l ON l.id=p.lexeme_id
                    WHERE l.entry_type='word' AND l.human_status != 'hidden'"""
-            )}
-    candidates = [r for r in rows if r["safe_backfill"] and r["lexeme_id"] not in present]
+                )
+            }
+    candidates = [
+        r for r in rows if r["safe_backfill"] and r["lexeme_id"] not in present
+    ]
     from collections import Counter
+
     return {
         "schema_installed": has_storage,
         "total_headwords": len(rows),
         "hidden_entries_excluded": True,
         "statuses": dict(Counter(r["status"] for r in rows)),
         "backfill_methods": dict(Counter(r["backfill_method"] for r in candidates)),
-        "backfill_blockers": dict(Counter(r["backfill_blocker"] for r in rows if r["lexeme_id"] not in present and not r["safe_backfill"])),
-        "candidate_blocked_reference_types": dict(Counter(r["reference_types"] for r in rows if r["lexeme_id"] not in present and r["status"] == "candidate" and not r["safe_backfill"]).most_common(12)),
+        "backfill_blockers": dict(
+            Counter(
+                r["backfill_blocker"]
+                for r in rows
+                if r["lexeme_id"] not in present and not r["safe_backfill"]
+            )
+        ),
+        "candidate_blocked_reference_types": dict(
+            Counter(
+                r["reference_types"]
+                for r in rows
+                if r["lexeme_id"] not in present
+                and r["status"] == "candidate"
+                and not r["safe_backfill"]
+            ).most_common(12)
+        ),
         "yo_checks": dict(Counter(r["yo_check"] for r in rows)),
         "safe_new_pronunciations": len(candidates),
         "existing_pronunciations_skipped": len(present),
-        "unresolved": len(rows) - len(candidates) - sum(r["lexeme_id"] in present for r in rows),
+        "unresolved": len(rows)
+        - len(candidates)
+        - sum(r["lexeme_id"] in present for r in rows),
         "reference_sha256": reference_fingerprint(reference),
-        "preview": [{"id": r["lexeme_id"], "lemma": r["lemma"],
-                     "stressed": r["stress_candidates"]} for r in candidates[:20]],
+        "preview": [
+            {
+                "id": r["lexeme_id"],
+                "lemma": r["lemma"],
+                "stressed": r["stress_candidates"],
+            }
+            for r in candidates[:20]
+        ],
         "data_mutation": "none",
     }
 
@@ -152,7 +188,7 @@ def apply_backfill(live: Path, reference: Path, backups: Path) -> dict:
                 continue
             if db.execute(
                 "SELECT 1 FROM lexeme_pronunciations WHERE lexeme_id=?",
-                (row["lexeme_id"],)
+                (row["lexeme_id"],),
             ).fetchone():
                 continue
             # A single stressed spelling may have multiple OpenRussian IDs.
@@ -162,17 +198,27 @@ def apply_backfill(live: Path, reference: Path, backups: Path) -> dict:
                    (lexeme_id, stressed, source, reference_id,
                     reference_fingerprint, verification, is_primary, created_at)
                    VALUES (?, ?, 'openrussian', ?, ?, 'source_backed', 1, ?)""",
-                (row["lexeme_id"], row["stress_candidates"], reference_id,
-                 fingerprint, stamp),
+                (
+                    row["lexeme_id"],
+                    row["stress_candidates"],
+                    reference_id,
+                    fingerprint,
+                    stamp,
+                ),
             )
             count += 1
         _check(db)
-    return {**preview, "inserted": count, "backup": str(backup),
-            "data_mutation": "pronunciations_inserted" if count else "none"}
+    return {
+        **preview,
+        "inserted": count,
+        "backup": str(backup),
+        "data_mutation": "pronunciations_inserted" if count else "none",
+    }
 
 
-def backfill_new_lexemes(db: sqlite3.Connection, reference: Path,
-                         lexeme_ids: set[int]) -> int:
+def backfill_new_lexemes(
+    db: sqlite3.Connection, reference: Path, lexeme_ids: set[int]
+) -> int:
     """Populate safe readings for newly promoted words in the same transaction.
 
     If the optional reference is absent, book promotion remains usable.
@@ -189,8 +235,7 @@ def backfill_new_lexemes(db: sqlite3.Connection, reference: Path,
         if row["lexeme_id"] not in lexeme_ids or not row["safe_backfill"]:
             continue
         if db.execute(
-            "SELECT 1 FROM lexeme_pronunciations WHERE lexeme_id=?",
-            (row["lexeme_id"],)
+            "SELECT 1 FROM lexeme_pronunciations WHERE lexeme_id=?", (row["lexeme_id"],)
         ).fetchone():
             continue
         db.execute(
@@ -198,8 +243,13 @@ def backfill_new_lexemes(db: sqlite3.Connection, reference: Path,
                (lexeme_id, stressed, source, reference_id, reference_fingerprint,
                 verification, is_primary, created_at)
                VALUES (?, ?, 'openrussian', ?, ?, 'source_backed', 1, ?)""",
-            (row["lexeme_id"], row["stress_candidates"],
-             row["reference_ids"].split(",")[0], fingerprint, stamp),
+            (
+                row["lexeme_id"],
+                row["stress_candidates"],
+                row["reference_ids"].split(",")[0],
+                fingerprint,
+                stamp,
+            ),
         )
         inserted += 1
     return inserted
@@ -236,7 +286,9 @@ def rehearse(live: Path, reference: Path, workspace_root: Path) -> dict:
             "SELECT COUNT(*) FROM lexeme_pronunciations"
         ).fetchone()[0]
     if after_counts != original_counts or second["inserted"]:
-        raise RuntimeError("Rehearsal failed: existing data changed or backfill was not idempotent")
+        raise RuntimeError(
+            "Rehearsal failed: existing data changed or backfill was not idempotent"
+        )
     if before["safe_new_pronunciations"] != first["inserted"]:
         raise RuntimeError("Rehearsal failed: backfill differs from read-only plan")
     return {
