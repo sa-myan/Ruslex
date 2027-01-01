@@ -127,7 +127,7 @@ checks and SQLite application remain serialized. Independent file-only audits
 each own disjoint atomic checkpoint paths. A proposal and its required critic
 or verifier remain a single task; no nested worker pools are created. Book
 jobs share three model-request slots. Explicitly larger server-mode learner
-rebuilds can use up to six shared slots. See [worker benchmarking](OPERATIONS.md#compare-ai-runners-on-the-vps).
+rebuilds can use up to twelve shared slots. See [worker benchmarking](OPERATIONS.md#compare-ai-runners-on-the-vps).
 Provider cooldown waits do not consume slots. Do not run competing mutation commands for
 the same workspace, or apply unrelated live data while a book is being
 prepared. The workspace writer lock refuses overlapping book commands.

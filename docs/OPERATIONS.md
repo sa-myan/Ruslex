@@ -491,11 +491,51 @@ can run with the existing processing image. Rebuild that image with
 Only explicit higher concurrency on server-mode learner sense jobs
 uses the extra slots. The default worker count stays the same.
 
-Use the recommended `--workers N` on the original rebuild command, prefixed
-with `RUSLEX_OPENCODE_MODE=server`. The benchmark never changes defaults,
-starts a rebuild or publishes entries. Real entries vary in size, and a
-long rebuild also holds the dictionary in memory. Watch the first few
-uncached batches in Processing.
+**Test only 7 through 12 workers.** After the wide sweep, keep the same
+benchmark login and stop any active processing. For an interrupted Astra
+corpus rebuild, use the original approved pilot revision. In tmux, run
+
+```bash
+./process.sh build &&
+./process.sh benchmark --tune-high --resume-rebuild PILOT_REVISION
+```
+
+Omit `--resume-rebuild PILOT_REVISION` to measure only. The host checks
+the most recent usable completed wide report in the benchmark folder,
+recalculates its six-worker score and supplies just that rate to the worker.
+This comparison uses historical data from a shorter workload, so account
+or provider load changes can affect the comparison. There are no new
+trials at one through six workers. A missing baseline stops the test.
+
+One warmup and 432 measured requests use real Astra quota. Each worker
+count runs 36 tasks in each of two rounds. The second reverses both
+orders. The same 12 tasks from the wide run are repeated three times
+per round. The report includes median, 95th percentile and maximum
+request times. Require at least 66 of 72 valid responses and all CPU,
+memory and swap counters. The wide pressure checks still apply. In
+addition, allow 256 MiB for dictionary data against the 1024 MiB threshold,
+so measured peaks of 768 MiB or higher are excluded. This allowance is a
+planning estimate. Real memory use and input lengths vary by collection.
+
+If at least one new count qualifies, compare the eligible scores and the
+saved six-worker result using the same 10% rule. The fastest measured
+count is listed separately. A failed or incomplete run, reported rate
+limit, missing checkpoints or mismatched pilot prevents automatic resume.
+When requested, the host verifies the pilot and presence of learner
+checkpoints before the benchmark and again before launching the full
+rebuild. The worker repeats the usual evidence checks. The benchmark
+container has no checkpoint or dictionary mounts.
+
+To resume manually, use the recommended `--workers N` on the original
+command, for example
+
+```bash
+RUSLEX_OPENCODE_MODE=server ./process.sh senses full --strategy corpus --model openai/gpt-6.3-astra --approve PILOT_REVISION --workers N
+```
+
+The counter restarts as the job reconstructs its plan from validated
+checkpoints. Watch reuse and the first few uncached batches in Processing.
+Neither path publishes entries or changes the default runner.
 
 **Use the faster runner for subsequent jobs.** Once the existing job and
 benchmark have finished, run `./process.sh build` in the updated checkout.
@@ -559,7 +599,7 @@ stress, OCR, enrichment and construction analysis commands accept
 ```
 
 Worker containers share three request slots by default. An explicit
-`--workers 4`, `5` or `6` on a persistent OpenCode learner job allows that
+worker count from 4 to 12 on a persistent OpenCode learner job allows that
 job to use additional slots up to the requested count. The slots use OS
 locks in private provider state across providers and concurrent commands.
 Waiting for quota does not occupy a slot. Promotion stays serial, and the

@@ -280,7 +280,7 @@ def cancellation_scope(event: threading.Event, *, workers=1):
 
 
 MAX_AI_REQUESTS = 3
-MAX_SERVER_REQUESTS = 6
+MAX_SERVER_REQUESTS = 12
 _local_request_slots = [threading.Lock() for _ in range(MAX_SERVER_REQUESTS)]
 
 

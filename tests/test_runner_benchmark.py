@@ -304,7 +304,7 @@ class TuningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             tune.recommend(rows[:-1], wide=True)
 
-    def test_six_real_request_slots_only_for_extended_server_batch(self):
+    def test_twelve_real_request_slots_only_for_extended_server_batch(self):
         import os
         from threading import Barrier
         from processing.parallel import process_batches
@@ -321,28 +321,28 @@ class TuningTests(unittest.TestCase):
                 with patch.dict(os.environ, RUSLEX_AI_STATE_DIR=root), oc.runtime(
                     "server"
                 ):
-                    barrier = Barrier(6)
+                    barrier = Barrier(12)
                     done = []
                     process_batches(
-                        range(6),
-                        workers=6,
+                        range(12),
+                        workers=12,
                         produce=work,
                         save=lambda _, result: done.append(result),
                     )
-                    self.assertEqual(sorted(done), list(range(6)))
+                    self.assertEqual(sorted(done), list(range(12)))
                     with self.assertRaises(ValueError):
                         process_batches(
-                            [], workers=7, produce=work, save=lambda *args: None
+                            [], workers=13, produce=work, save=lambda *args: None
                         )
             with patch.object(
                 sys,
                 "argv",
-                ["learner_senses", "full", "--strategy", "corpus", "--workers", "6"],
+                ["learner_senses", "full", "--strategy", "corpus", "--workers", "12"],
             ), oc.runtime("server"), patch(
                 "processing.learner_senses.execute"
             ) as execute:
                 main()
-                self.assertEqual(execute.call_args.args[0].workers, 6)
+                self.assertEqual(execute.call_args.args[0].workers, 12)
             self.assertEqual(provider.worker_limit(), 3)
 
     def test_cpu_measurement(self):
@@ -364,3 +364,184 @@ class TuningTests(unittest.TestCase):
             self.assertNotIn("--tune", cmd)
             self.assertNotIn("--network=none", cmd)
             self.assertIn(f"{d}/isolated-login:/state", cmd)
+
+
+class HighWorkerTests(unittest.TestCase):
+    @staticmethod
+    def records(high):
+        from processing import worker_tuning as t
+
+        order = t.HIGH_ORDER if high else t.WIDE_ORDER
+        n = 36 if high else 12
+        rows = [
+            dict(
+                mode="tune",
+                model=t.MODEL,
+                workers=w,
+                round=i // 6 + 1,
+                count=n,
+                valid=n,
+                median_s=5,
+                wall_s=60 * n / (7 * w),
+                peak_mib=500,
+                cpu_pct=40,
+                swap_growth_mib=0,
+            )
+            for i, w in enumerate(order)
+        ]
+        result = t.recommend(rows, wide=not high, baseline_six=42 if high else None)
+        return rows + [result]
+
+    def test_only_seven_to_twelve_new_trials(self):
+        from processing import worker_tuning as t
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from itertools import count
+
+        sessions = bench.Sessions()
+        seq = count()
+
+        def emit(*args):
+            oc.observe(json.dumps({"sessionID": str(next(seq))}))
+            return True, 1
+
+        def warmup(*args):
+            emit()
+            return {"ready": True}
+
+        stream = StringIO()
+        with redirect_stdout(stream), patch.object(
+            t, "call", side_effect=emit
+        ), patch.object(provider, "_opencode_once", side_effect=warmup):
+            t.run({}, sessions, bench.container_memory, baseline_six=42.26)
+        rows = [
+            json.loads(line)
+            for line in stream.getvalue().splitlines()
+            if line.startswith("{")
+        ]
+        self.assertEqual(
+            [r["workers"] for r in rows], [7, 8, 9, 10, 11, 12, 12, 11, 10, 9, 8, 7]
+        )
+        self.assertEqual([r["count"] for r in rows], [36] * 12)
+        self.assertEqual(len(sessions.seen), 433)
+        self.assertTrue(all("p95_s" in r and "slowest_s" in r for r in rows))
+
+    def test_historical_fallback_and_pressure(self):
+        from processing.worker_tuning import recommend
+
+        rows = self.records(True)[:-1]
+        self.assertEqual(recommend(rows, baseline_six=42)["workers"], 11)
+        self.assertEqual(recommend(rows, baseline_six=80)["workers"], 6)
+        rows[4]["peak_mib"] = 768
+        rows[5]["cpu_pct"] = rows[6]["cpu_pct"] = 98
+        self.assertEqual(recommend(rows, baseline_six=42)["workers"], 9)
+        for row in rows:
+            row["swap_growth_mib"] = 22
+        self.assertIsNone(recommend(rows, baseline_six=42)["workers"])
+        with self.assertRaises(ValueError):
+            recommend(rows[:-1], baseline_six=42)
+
+    def test_ignore_incomplete_or_mismatched_reports(self):
+        with TemporaryDirectory() as d:
+            folder = Path(d)
+            wide = self.records(False)
+
+            def write(name, rows):
+                (folder / name).write_text(
+                    "".join(json.dumps(row) + "\n" for row in rows)
+                )
+
+            write("f.jsonl", wide[:-1])
+            write("e.jsonl", self.records(True))
+            write("d.jsonl", wide[:-1] + [dict(wide[-1], model="other")])
+            with self.assertRaises(ValueError):
+                host.six_baseline(folder)
+            write("a.jsonl", wide)
+            self.assertEqual(host.six_baseline(folder), ("a.jsonl", 42.0))
+
+    def test_verified_handoff_preserves_pilot_and_checkpoints(self):
+        from processing import learner_senses as learner
+        import os
+
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            (root / ".env").write_text("PUID=1000\n")
+            work = root / "processing"
+            folder = work / "benchmarks"
+            folder.mkdir(parents=True)
+            prior = folder / "old.jsonl"
+            prior.write_text("".join(json.dumps(r) + "\n" for r in self.records(False)))
+            pilot = dict(
+                mode="pilot",
+                model=learner.DEFAULT,
+                version=learner.VERSION,
+                strategy="corpus",
+                rows=[{"id": 1}],
+                ready=1,
+            )
+            pilot["revision"] = learner.revision_of(pilot)
+            path = work / "status" / "learner" / "pilot.json"
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(pilot))
+            with self.assertRaisesRegex(ValueError, "checkpoints"):
+                host.check_resume(work, pilot["revision"])
+            checkpoint = work / "audits" / "learner" / "answers" / "corpus" / "a.json"
+            checkpoint.parent.mkdir(parents=True)
+            checkpoint.write_text('{"protected":true}')
+            with self.assertRaises(ValueError):
+                host.check_resume(work, "f" * 64)
+            cli = root / "docker"
+            cli.write_text(
+                '#!/bin/sh\nif [ "$1" = ps ]; then exit 0; fi\n'
+                + "".join("echo '" + json.dumps(r) + "'\n" for r in self.records(True))
+            )
+            cli.chmod(0o700)
+            args = SimpleNamespace(
+                workers=1,
+                samples=5,
+                tune="high",
+                wait=False,
+                login=False,
+                live=False,
+                codex=False,
+                resume_rebuild=pilot["revision"][:12],
+            )
+            with patch.object(host, "ROOT", root), patch.object(
+                host, "data_root", return_value=root
+            ), patch.object(host.os, "getuid", return_value=1000), patch.dict(
+                os.environ, PATH=d
+            ), patch.object(
+                host.os, "execve"
+            ) as launch, patch.object(
+                host.os, "chdir"
+            ), patch(
+                "builtins.print"
+            ):
+                host.run(args)
+                cmd = launch.call_args.args[1]
+                self.assertEqual(
+                    cmd,
+                    [
+                        "./process.sh",
+                        "senses",
+                        "full",
+                        "--strategy",
+                        "corpus",
+                        "--model",
+                        learner.DEFAULT,
+                        "--approve",
+                        pilot["revision"],
+                        "--workers",
+                        "11",
+                    ],
+                )
+                self.assertEqual(
+                    launch.call_args.args[2]["RUSLEX_OPENCODE_MODE"], "server"
+                )
+                launch.reset_mock()
+                cli.write_text('#!/bin/sh\nif [ "$1" = ps ]; then exit 0; fi\nexit 1\n')
+                with self.assertRaises(RuntimeError):
+                    host.run(args)
+                launch.assert_not_called()
+            self.assertEqual(json.loads(path.read_text()), pilot)
+            self.assertEqual(checkpoint.read_text(), '{"protected":true}')

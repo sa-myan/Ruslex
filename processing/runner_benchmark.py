@@ -331,8 +331,9 @@ def main():
     group.add_argument("--live", action="store_true")
     group.add_argument("--tune", action="store_true")
     group.add_argument("--tune-wide", action="store_true")
+    group.add_argument("--tune-high", type=float, metavar="SAVED_SIX_RATE")
     args = parser.parse_args()
-    if args.tune or args.tune_wide:
+    if args.tune or args.tune_wide or args.tune_high is not None:
         from . import worker_tuning
 
         env = dict(
@@ -345,7 +346,11 @@ def main():
         )
         try:
             recommendation = worker_tuning.run(
-                env, Sessions(), container_memory, wide=args.tune_wide
+                env,
+                Sessions(),
+                container_memory,
+                wide=args.tune_wide,
+                baseline_six=args.tune_high,
             )
         except provider.ProviderLimit:
             raise SystemExit(

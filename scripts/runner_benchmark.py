@@ -87,7 +87,9 @@ def docker_command(args, image, folder):
         "--samples",
         str(args.samples),
     ]
-    if args.tune:
+    if args.tune == "high":
+        cmd.extend(["--tune-high", str(args.six_rate)])
+    elif args.tune:
         cmd.append("--tune-wide" if args.tune == "wide" else "--tune")
     if args.codex:
         cmd.append("--codex")
@@ -99,6 +101,8 @@ def docker_command(args, image, folder):
 def report_tuning(row):
     if row["mode"] == "tune":
         message = f"{row['workers']} worker(s) · {row['valid']}/{row['count']} valid · {60*row['valid']/row['wall_s']:.2f} valid/min · median {row['median_s']} s"
+        if "p95_s" in row:
+            message += f" · p95 {row['p95_s']} s · slowest {row['slowest_s']} s"
         if row.get("peak_mib") is not None:
             message += f" · peak {row['peak_mib']} MiB"
         if row.get("cpu_pct") is not None:
@@ -111,9 +115,15 @@ def report_tuning(row):
     if row["mode"] != "recommendation":
         raise ValueError("Unexpected tuning result")
     scores = []
+    if row["baseline"] == 6:
+        scores.append(
+            f"Historical baseline · 6 workers · {row['baseline_rate']} valid/min"
+        )
     for w, rate in row["measured_per_min"].items():
-        factor = row["relative_to_three"].get(w)
-        change = f" · {factor:.2f}× 3 workers" if factor is not None else ""
+        reference = row["baseline_rate"]
+        change = (
+            f" · {rate/reference:.2f}× {row['baseline']} workers" if reference else ""
+        )
         exclude = row["excluded"].get(w)
         warning = f" · excluded ({exclude})" if exclude else ""
         scores.append(f"{w} worker(s) · {rate} valid/min{change}{warning}")
@@ -132,6 +142,80 @@ def report_tuning(row):
     for message in scores:
         print(message, flush=True)
         monitor.event(message)
+
+
+def six_baseline(folder):
+    """Only accept a completed matching wide test. Never launch smaller batches."""
+    from processing import worker_tuning as tuning
+
+    for path in sorted(folder.glob("*.jsonl"), reverse=True):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            records = [json.loads(line) for line in path.read_text().splitlines()]
+            if len(records) != 13 or any(r["model"] != tuning.MODEL for r in records):
+                continue
+            if records[-1]["mode"] != "recommendation" or any(
+                r["mode"] != "tune" for r in records[:-1]
+            ):
+                continue
+            report = tuning.recommend(records[:-1], wide=True)
+            rate = report["valid_per_min"].get(6)
+            if rate and records[-1]["valid_per_min"].get("6") == rate:
+                return path.name, rate
+        except (KeyError, ValueError, TypeError, AttributeError):
+            continue
+    raise ValueError(
+        "No usable six-worker result in the saved wide benchmarks. Restore the previous JSONL before continuing."
+    )
+
+
+def check_resume(root, revision):
+    from processing import learner_senses, worker_tuning
+
+    if not re.fullmatch("[a-f0-9]{12,64}", revision):
+        raise ValueError("Expected the original pilot revision.")
+    pilot = learner_senses.approved(
+        root / "status" / "learner" / "pilot.json", revision, "pilot"
+    )
+    if (
+        pilot["strategy"] != "corpus"
+        or pilot["model"] != worker_tuning.MODEL
+        or not pilot["ready"]
+    ):
+        raise ValueError("Expected the approved Astra corpus pilot.")
+    if not any((root / "audits" / "learner" / "answers").glob("*/*.json")):
+        raise ValueError(
+            "No learner checkpoints found. Check DATA_ROOT before resuming."
+        )
+    return pilot["revision"]
+
+
+def resume(root, revision, workers):
+    from processing.worker_tuning import MODEL
+
+    if type(workers) is not int or not 6 <= workers <= 12:
+        raise ValueError(
+            "No eligible high-concurrency recommendation. Rebuild remains paused."
+        )
+    wait_for_idle(False)
+    check_resume(root, revision)
+    command = [
+        "./process.sh",
+        "senses",
+        "full",
+        "--strategy",
+        "corpus",
+        "--model",
+        MODEL,
+        "--approve",
+        revision,
+        "--workers",
+        str(workers),
+    ]
+    print("Resuming · RUSLEX_OPENCODE_MODE=server", *command, flush=True)
+    os.chdir(ROOT)
+    os.execve(command[0], command, dict(os.environ, RUSLEX_OPENCODE_MODE="server"))
 
 
 def run(args):
@@ -155,6 +239,15 @@ def run(args):
     with (folder / "runner.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         wait_for_idle(args.wait)
+        revision = None
+        if args.tune == "high":
+            source, args.six_rate = six_baseline(folder)
+            print(
+                f"Saved six-worker baseline · {args.six_rate} valid/min · {source}",
+                flush=True,
+            )
+            if args.resume_rebuild:
+                revision = check_resume(root, args.resume_rebuild)
         if args.codex:
             preflight(root.parent, "build")
             recipe = f"FROM {image}\nRUN npm install -g --ignore-scripts --no-audit --no-fund @openai/codex@0.180.0\n"
@@ -178,6 +271,10 @@ def run(args):
             path = folder / name
             print("Results", path, flush=True)
             baseline = None
+            winner = None
+            trials = []
+            if args.tune == "high":
+                monitor.event(f"Saved six-worker baseline · {args.six_rate} valid/min")
             with path.open("x", encoding="utf-8") as output, subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, text=True
             ) as proc:
@@ -188,7 +285,24 @@ def run(args):
                         monitor.stage(line.strip())
                     elif line.startswith("{"):
                         row = json.loads(line)
-                        output.write(line)
+                        if args.tune == "high":
+                            from processing import worker_tuning as tuning
+
+                            if row["model"] != tuning.MODEL or winner is not None:
+                                raise ValueError("Unexpected benchmark output")
+                            if row["mode"] == "tune":
+                                trials.append(row)
+                            elif row["mode"] == "recommendation":
+                                verified = tuning.recommend(
+                                    trials, baseline_six=args.six_rate
+                                )
+                                if row["workers"] != verified["workers"]:
+                                    raise ValueError(
+                                        "Inconsistent worker recommendation"
+                                    )
+                                row["baseline_source"] = source
+                                winner = verified["workers"]
+                        output.write(json.dumps(row) + "\n")
                         output.flush()
                         if args.tune:
                             report_tuning(row)
@@ -204,15 +318,30 @@ def run(args):
                             summary += f" · {row['peak_mib']} MiB peak"
                         print(summary, flush=True)
                         monitor.event(summary)
-                if proc.wait():
+                if proc.wait() or (args.tune == "high" and winner is None):
                     raise RuntimeError(
                         "Benchmark incomplete. Only completed measurements were saved."
                     )
+
+        if revision:
+            resume(root, revision, winner)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--tune-high",
+        dest="tune",
+        action="store_const",
+        const="high",
+        help="Compare only 7–12 workers against the saved six-worker result (433 Astra prompts)",
+    )
+    parser.add_argument(
+        "--resume-rebuild",
+        metavar="PILOT_REVISION",
+        help="Resume the matching corpus rebuild after a successful --tune-high",
+    )
     mode.add_argument(
         "--tune-wide",
         dest="tune",
@@ -245,6 +374,10 @@ def main():
     parser.add_argument("--wait", action="store_true")
     try:
         args = parser.parse_args()
+        if args.resume_rebuild is not None and (
+            args.tune != "high" or not args.resume_rebuild
+        ):
+            parser.error("--resume-rebuild requires --tune-high")
         if args.tune and (args.samples or args.workers):
             parser.error("--tune controls both worker counts and sample size")
         args.samples = args.samples or 5
