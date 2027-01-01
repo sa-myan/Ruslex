@@ -77,6 +77,12 @@ a stage change, and disappears during provider waits or long stalls. Future
 stages such as expression completion are excluded. A few unusually complex
 entries can move the estimate considerably.
 
+For learner rebuilds, the live card also shows the configured worker count
+and, when Linux provides the counters, host CPU usage between samples,
+available RAM and swap in use. These are server totals. Expand **Recent
+activity** to compare timestamped completed entries, AI calls and reused
+results. The speed estimate skips the initial replay of cached entries.
+
 For a full rebuild started with the old image, update the checkout and run
 this in a **second** terminal. Leave the original job alone.
 
@@ -86,7 +92,9 @@ cd /srv/apps/ruslex
 tmux new-session -s ruslex-watch './process.sh jobs --watch-rebuild'
 ```
 
-Detach with Ctrl+B then D. The watcher exits with the worker. It reads the
+Detach with Ctrl+B then D. The watcher exits with the worker. When a
+legacy rebuild restarts with a different worker count, start the watcher
+again for the new container. It selects the current full rebuild automatically. It reads the
 container metadata, latest log counts and exit code. Only the dashboard
 snapshot is written. Older workers print every 20 entries, so updates can
 lag. Restart only the watcher to pick up updated monitoring code. It reads

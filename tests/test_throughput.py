@@ -98,3 +98,53 @@ class ThroughputTests(unittest.TestCase):
             self.assertIsNone(message())
             monitor.finish(0)
             self.assertNotIn("hour", message())
+
+    def test_restarted_rebuild_uses_fresh_work_and_safe_history(self):
+        events = []
+        _, points = rebuild_history(
+            "2027-01-01T03:00:00.001Z full · 5580 entries · private-model\n"
+            "2027-01-01T03:00:04Z 20/5580 · 0 calls · 20 reused\n"
+            "2027-01-01T03:00:06Z 40/5580 · 0 calls · 40 reused\n"
+            "2027-01-01T03:00:07Z private content\n"
+            "2027-01-01T03:10:06Z 60/5580 · 98 calls · 40 reused\n",
+            events=events,
+        )
+        self.assertEqual([n for _, n in points], [40, 60])
+        self.assertNotIn("private", json.dumps(events))
+        self.assertIn("98 calls · 40 reused", events[-1]["message"])
+        with tempfile.TemporaryDirectory() as root, patch.dict(
+            os.environ, RUSLEX_STATUS_DIR=root
+        ), patch.object(monitor, "_record", None), patch.object(
+            monitor.time, "time", return_value=points[-1][0] + 2
+        ):
+            monitor.start("two", {"processing": "Rebuild"})
+            monitor.publish(
+                workers=2,
+                stage="Learner entries",
+                completed=60,
+                total=5580,
+                checkpoints=points,
+                events=events,
+            )
+            row = json.loads((Path(root) / "two.json").read_text())
+            self.assertIn("120 entries/hour · 2 workers", row["next"])
+            self.assertEqual(row["events"], events)
+
+    def test_server_usage_samples_and_missing_procfs(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc = Path(root)
+            load = monitor.HostLoad(proc)
+            self.assertEqual(load.read(0), "")
+            (proc / "stat").write_text("cpu  50 0 50 100 0 0 0 0 0 0\n")
+            (proc / "meminfo").write_text(
+                "MemAvailable: 464896 kB\nSwapFree: 1656832 kB\nSwapTotal: 2097152 kB\n"
+            )
+            initial = load.read(10)
+            self.assertIn("454 MiB RAM available", initial)
+            self.assertIn("430 MiB swap used", initial)
+            self.assertNotIn("CPU", initial)
+            (proc / "stat").write_text("cpu  120 0 70 110 0 0 0 0 0 0\n")
+            self.assertEqual(load.read(11), initial)
+            self.assertIn("Host CPU 90%", load.read(20))
+            (proc / "stat").unlink()
+            self.assertEqual(load.read(30), "")

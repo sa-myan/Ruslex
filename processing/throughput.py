@@ -61,3 +61,45 @@ class StageRate:
         per_hour = speed * 3600
         rate = f"{per_hour:,.0f}" if per_hour >= 10 else f"{per_hour:.1f}"
         return f"{left} left in this stage · {rate} {unit}/hour"
+
+
+class HostLoad:
+    """Small Linux host sample shared by the worker and the legacy watcher."""
+
+    def __init__(self, proc):
+        self.proc = proc
+        self.previous = None
+        self.sampled_at = None
+        self.summary = ""
+
+    def read(self, now):
+        if self.sampled_at is not None and 0 <= now - self.sampled_at < 9:
+            return self.summary
+        self.sampled_at = now
+        try:
+            with (self.proc / "stat").open() as stream:
+                # Exclude guest counters already included in user/nice.
+                ticks = [int(v) for v in stream.readline().split()[1:9]]
+            total, idle = sum(ticks), ticks[3] + ticks[4]
+            memory = {}
+            for line in (self.proc / "meminfo").read_text().splitlines():
+                name, _, value = line.partition(":")
+                if name in {"MemAvailable", "SwapTotal", "SwapFree"}:
+                    memory[name] = int(value.split()[0])
+            available = memory["MemAvailable"] // 1024
+            swap = (memory["SwapTotal"] - memory["SwapFree"]) // 1024
+        except (OSError, ValueError, KeyError, IndexError):
+            # Monitoring must also work without Linux procfs.
+            self.previous = None
+            self.summary = ""
+            return ""
+        parts = []
+        if self.previous:
+            elapsed = total - self.previous[0]
+            busy = elapsed - (idle - self.previous[1])
+            if elapsed > 0 and 0 <= busy <= elapsed:
+                parts.append(f"Host CPU {busy / elapsed:.0%}")
+        self.previous = total, idle
+        parts.extend([f"{available:,} MiB RAM available", f"{swap:,} MiB swap used"])
+        self.summary = " · ".join(parts)
+        return self.summary

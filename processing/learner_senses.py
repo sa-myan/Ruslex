@@ -473,7 +473,7 @@ def run(
             model = active["model"]
             strategy = active["strategy"]
             mode = "full"
-        monitor.publish(model=model)
+        monitor.publish(model=model, workers=workers)
         monitor.stage("Selecting textbook passages")
         print("Reading dictionary and selecting textbook passages…", flush=True)
         with read_database(live) as db:
@@ -603,7 +603,7 @@ def run(
             )
             if not entry:
                 return
-            monitor.publish(completed=len(result))
+            monitor.publish(completed=len(result), reset_rate=not stats["calls"])
             if len(result) % 20 == 0 or mode == "pilot" or len(result) == len(chosen):
                 monitor.event(
                     f"{len(result)}/{len(chosen)} entries · {stats['calls']} calls · {stats['reused']} reused"

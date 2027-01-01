@@ -8,14 +8,15 @@ import threading
 import time
 from pathlib import Path
 from .storage import atomic_json
-from .throughput import StageRate
+from .throughput import HostLoad, StageRate
 
 _lock = threading.RLock()
 _record = None
 _rate = StageRate()
+_load = HostLoad(Path("/proc"))
 
 
-def publish(*, checkpoints=None, **changes):
+def publish(*, checkpoints=None, reset_rate=False, **changes):
     global _rate
     root = os.environ.get("RUSLEX_STATUS_DIR")
     if not root:
@@ -31,6 +32,8 @@ def publish(*, checkpoints=None, **changes):
             _rate = StageRate()
         else:
             stage = snapshot.get("stage")
+            if reset_rate:
+                _rate = StageRate()
             if checkpoints:
                 # Older workers emit timestamped Docker logs. Reconstruct once
                 # per poll from the bounded tail, never count a repeated poll.
@@ -45,6 +48,12 @@ def publish(*, checkpoints=None, **changes):
                 snapshot["next"] = (
                     _rate.message(now) or "Estimating time left from completed work…"
                 )
+        workers = snapshot.get("workers")
+        if workers and snapshot["state"] in {"running", "waiting"}:
+            count = f"{workers} worker" + ("s" if workers != 1 else "")
+            snapshot["next"] = " · ".join(
+                filter(None, [snapshot.get("next"), count, _load.read(now)])
+            )
         atomic_json(Path(root) / (_record["id"] + ".json"), snapshot)
 
 
@@ -58,9 +67,10 @@ def identity():
 
 
 def start(run_id, info):
-    global _record
+    global _record, _load
     if not os.environ.get("RUSLEX_STATUS_DIR"):
         return
+    _load = HostLoad(Path("/proc"))
     _record = {
         "id": run_id,
         "task": info["processing"],

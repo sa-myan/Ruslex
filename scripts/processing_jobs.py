@@ -18,7 +18,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from processing.provider import cooldown_deadline
 
-from processing.job_logs import TASKS, task
+from processing.job_logs import TASKS, option, task
 from processing import monitor
 
 INSPECT = (
@@ -40,12 +40,15 @@ def docker(*args):
     )
 
 
+ENTRY = re.compile(r"(\d+)/(\d+) · (\d+) calls · (\d+) reused")
+
+
 def stage_progress(line):
     # Whitelist numeric terminal formats. Never forward raw container output.
     start = re.fullmatch(r"full · (\d+) entries · .+", line)
     if start:
         return "Learner entries", 0, int(start[1])
-    entry = re.fullmatch(r"(\d+)/(\d+) · \d+ calls · \d+ reused", line)
+    entry = ENTRY.fullmatch(line)
     if entry:
         return "Learner entries", int(entry[1]), int(entry[2])
     batch = re.fullmatch(r"Checking (\d+) expression batches…", line)
@@ -60,7 +63,7 @@ def stage_progress(line):
     return None
 
 
-def rebuild_history(output):
+def rebuild_history(output, *, events=None):
     """Read Docker UTC timestamps, retaining only contiguous stage counts."""
     lines, points = [], []
     current = None
@@ -81,7 +84,16 @@ def rebuild_history(output):
             if current != (stage, total):
                 current = (stage, total)
                 points.clear()
+            entry = ENTRY.fullmatch(line)
+            if entry and int(entry[3]) == 0:
+                # Replaying the cache on restart is much faster than new work.
+                points.clear()
             points.append((timestamp, completed))
+            if events is not None:
+                message = f"{completed:,}/{total:,} · {stage}"
+                if entry:
+                    message += f" · {int(entry[3]):,} calls · {int(entry[4]):,} reused"
+                events.append(dict(at=timestamp, message=message))
     return "\n".join(lines), points
 
 
@@ -250,7 +262,10 @@ def watch_rebuild(project, root, *, run=docker, wait=subprocess.Popen):
     stamp = datetime.fromisoformat(target["started_at"][:19] + "+00:00")
     run_id = stamp.strftime("%Y%m%dT%H%M%S.%fZ-") + cid[:12]
     info = task(target["command"])
+    workers = option(target["command"][4:], "--workers") or "2"
     monitor.start(run_id, info)
+    if workers in {"1", "2", "3"}:
+        monitor.publish(workers=int(workers))
     monitor.event("Following terminal progress from an older worker")
     print("Reporting to Processing. Ctrl+C stops only the watcher.", flush=True)
     # Register before reading logs so --rm cannot hide a normal exit code.
@@ -259,7 +274,10 @@ def watch_rebuild(project, root, *, run=docker, wait=subprocess.Popen):
         while True:
             logs = run("logs", "--timestamps", "--tail", "100", cid)
             if logs.returncode == 0:
-                output, points = rebuild_history(logs.stdout + "\n" + logs.stderr)
+                events = []
+                output, points = rebuild_history(
+                    logs.stdout + "\n" + logs.stderr, events=events
+                )
                 job = describe(target, output, now=time.time())
                 retry = job["provider_retry_at"]
                 changes = dict(
@@ -271,6 +289,8 @@ def watch_rebuild(project, root, *, run=docker, wait=subprocess.Popen):
                 )
                 if job["completed"] is not None:
                     changes.update({k: job[k] for k in ("stage", "completed", "total")})
+                if events:
+                    changes["events"] = events[-30:]
                 monitor.publish(checkpoints=points, **changes)
             else:
                 monitor.publish(
