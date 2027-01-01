@@ -140,12 +140,12 @@ shift || true
 case "$command" in
   senses)
     case "${1:-}" in
-      compare|pilot|full|refresh)
+      compare|corpus|pilot|full|refresh)
         ensure_state
         compose run --rm --no-deps -T worker python -m processing.learner_senses "$@" ;;
       publish|disable)
         compose run --rm --no-deps -T rehearsal python -m processing.learner_senses "$@" ;;
-      *) echo 'Usage: ./process.sh senses {compare|pilot|full --strategy best|fresh|revised --approve REV|refresh|publish --confirm REV|disable --confirm REV}' >&2; exit 2 ;;
+      *) echo 'Usage: ./process.sh senses {compare|corpus|pilot|full --strategy corpus|best|fresh|revised --approve REV|refresh|publish --confirm REV|disable --confirm REV}' >&2; exit 2 ;;
     esac
     ;;
   review-check)
@@ -592,7 +592,7 @@ case "$command" in
     compose run --rm --no-deps promoter python -m processing.cli promote "$@"
     ;;
   help|-h|--help)
-    echo 'senses {compare|pilot|full --strategy best|fresh|revised --approve REV|refresh|publish --confirm REV|disable --confirm REV}'
+    echo 'senses {compare|corpus|pilot|full --strategy corpus|best|fresh|revised --approve REV|refresh|publish --confirm REV|disable --confirm REV}'
     echo 'review-check [--ask PROVIDER/MODEL]  Check coverage and past decisions, optionally prepare a second pass'
     echo 'proofread [PDF_PACK.zip] [--sample | --preview] [--details] [--workers 1|2] [--model PROVIDER/MODEL]'
     echo 'ocr-cleanup [--preview] [--offline | --model PROVIDER/MODEL] [--details]'

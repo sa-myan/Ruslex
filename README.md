@@ -10,6 +10,7 @@ These commands run independently of the website.
 
 | You want to… | Read |
 | --- | --- |
+| Build book-based learner cards and extend them with each import | [C pilot](docs/INTELLIGENT_REVIEW.md#book-based-dictionary-with-independent-c-meanings) |
 | Compare current, revised and independently generated meanings | [Three-way pilot](docs/INTELLIGENT_REVIEW.md#compare-the-current-dictionary-revisions-and-independent-drafts) |
 | Run CLI reviews, optional model checks and book imports | [Intelligent review](docs/INTELLIGENT_REVIEW.md) |
 | Track milestones, release criteria and the stabilization checklist | [Release plan](docs/ROADMAP.md) |

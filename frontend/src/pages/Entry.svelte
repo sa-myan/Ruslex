@@ -273,10 +273,12 @@
     </section>
   {/if}
 
-  {#if !visibleSenses.some((sense) => sense.meaning?.trim())}
+  {#if !$editMode && entry.learner_groups?.length === 0}
+    <p class="surface p-4 mb-4 text-sm">No confirmed book meaning yet.</p>
+  {:else if ($editMode || !entry.learner_groups) && !visibleSenses.some((sense) => sense.meaning?.trim())}
     <p class="surface p-4 mb-4 text-sm">No active meaning is recorded for this entry.</p>
   {/if}
-  {#if visibleSenses.length || $editMode}
+  {#if visibleSenses.length || entry.learner_groups?.length || $editMode}
     <div class="flex justify-between items-center mb-3">
       <h3 class="text-xl font-semibold">Meanings</h3>
       {#if $editMode}
@@ -367,7 +369,7 @@
         {/each}
       {/if}
     {/snippet}
-    {#if entry.learner_groups?.length && !$editMode}
+    {#if entry.learner_groups && !$editMode && visibleSenses.length}
       <details>
         <summary class="cursor-pointer font-semibold py-2"
           >Original meanings, tags and relationships</summary

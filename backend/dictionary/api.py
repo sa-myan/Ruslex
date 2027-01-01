@@ -147,7 +147,7 @@ def lexeme(request, word_id: int):
             connections[LEXICON].connection,
             result["id"],
         )
-        if groups:
+        if groups is not None:
             result["learner_groups"] = groups
         return respond(result)
 

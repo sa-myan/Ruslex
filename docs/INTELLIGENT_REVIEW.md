@@ -17,6 +17,69 @@ pairing `book.zip` with `book.proof.pdf` opts into paid Astra image checks
 and automatic use of accepted readings before extraction. Leave out the
 companion to keep the ordinary import workflow.
 
+## Book-based dictionary with independent C meanings
+
+The recommended pilot runs in tmux on the server after rebuilding the worker
+and deploying the matching website.
+
+```sh
+./process.sh senses corpus --workers 1
+```
+
+This preview selects up to 48 entries, including simple, technical and
+multi-meaning words where available. In **Review inbox → Sense comparison**,
+A shows the original data for reference. C is generated from the headword,
+part of speech, entry type and linked textbook passages. There is no B step.
+A separate check verifies the additions before the pilot compares C to A.
+The comparison is for understanding changes. Even an A vote cannot replace
+a verified C entry. Entries without a confirmed meaning stay held.
+
+Each matched page and surface contributes text windows, including distant
+uses on the same page. Overlapping contexts may share a window. This mode
+removes the 12-passage sample limit. Coverage depends on existing word
+references and literal surface matches. It cannot discover unlinked words.
+The worker processes up to 24 windows at a time and may make many calls for
+common words. Repeat the same command to resume. A different generation
+policy has separate checkpoints. Prior pilots are archived.
+
+The model must distinguish word-specific grammar from general lessons.
+Keep case government, unusual forms and meaningful contrasts. Leave standard
+copula and tense rules to grammar notes. Inflected forms can appear in
+examples. For instance, `(кому) + надо + инфинитив` expresses an obligation.
+Another tense or an omitted person alone does not create a sense. A newly
+attested need for an amount may support an additional sense.
+
+### After approving the C pilot
+
+Only after inspecting the sample, use its new revision to prepare the full
+dictionary. This can require thousands of model calls.
+
+```sh
+./process.sh senses full --strategy corpus --approve PILOT_REVISION --workers 1
+```
+
+Inspect the full preview. To activate it run
+`./process.sh senses publish --confirm FULL_REVISION`. Offline replay checks
+the source, release and model checkpoints. This switches reading cards,
+search glosses and search tags to the C release. Original records and IDs
+remain in the database and can be inspected under the original cards.
+Editing and existing links still target the original data. No guessed link
+is installed. A held entry without a verified C card shows a missing book
+meaning. Use `./process.sh senses disable --confirm ACTIVE_REVISION` to
+restore the historical view. Retain both `processing/status/learner` and
+`processing/audits/learner` when backing up.
+
+After C publication, the ordinary book finish workflow prepares a refresh.
+It compares source fingerprints against that release and sends only unseen
+windows with the established C inventory. Established keys and order stay
+fixed. New evidence can confirm the current use, add a supported pattern to
+one sense or append an independently supported sense. An unresolved addition
+keeps the prior card when its sources still apply. Changed or missing old
+evidence needs inspection. Resume with `./process.sh senses refresh` if
+interrupted. Each refreshed plan needs its own publication confirmation.
+The full run and refresh omit pilot quality votes. No scheduled model runs
+or live edits are enabled by the pilot.
+
 ## Compare the current dictionary, revisions and independent drafts
 
 Run `./process.sh senses compare` on the server. The older `pilot` name also
@@ -77,7 +140,7 @@ current pilot revision. A pilot from the previous two-column policy cannot
 authorize it.
 
 1. Prepare the full report with `./process.sh senses full --strategy best --approve PILOT_REVISION`.
-   Use the same `--model` if you specified one. All strategies build the
+   Use the same `--model` if you specified one. The three older strategies build the
    comparison. **best** accepts eligible winners from B or C and keeps A on
    ties. **fresh** limits replacements to eligible C winners. **revised**
    uses B's independent checks for eligibility regardless of the vote.

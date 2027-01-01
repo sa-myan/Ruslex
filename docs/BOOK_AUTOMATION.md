@@ -34,6 +34,11 @@ pairing `book.zip` with `book.proof.pdf` opts into paid Astra image checks
 and automatic use of accepted readings before extraction. Leave out the
 companion to keep the ordinary import workflow.
 
+After [book-based C publication](INTELLIGENT_REVIEW.md#book-based-dictionary-with-independent-c-meanings),
+both book-finish paths automatically prepare a staged refresh for the new
+evidence. Previously confirmed learner senses stay in order. Check the
+report and publish its revision separately.
+
 ## Processing a NEW book
 
 Supply a Mistral OCR ZIP, JSON, per-page directory, or page-marked Markdown under `/srv/data/ruslex/ocr/`. Use an identifier unique to this import and a distinct book title for each edition.

@@ -58,6 +58,10 @@ def validated_model_batch(
             for entry in entries:
                 source = requested[entry["id"]] if stage == "lexemes" else entry
                 for sense in entry["senses"]:
+                    if sense.get("description"):
+                        sense["description"] = learner_patterns.usage(
+                            source.get("lemma", ""), sense["description"]
+                        )
                     sense["patterns"] = learner_patterns.compact(
                         source.get("lemma", ""), sense["patterns"]
                     )

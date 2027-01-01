@@ -6,7 +6,7 @@ import json
 import re
 
 from lexicon_core import learner, repair, learner_sources, russian_text
-from . import sense_trials as trials
+from . import corpus_senses as corpus, sense_trials as trials
 from . import context_meanings, review_check, review_models
 from .quality import lock
 from .parallel import process_batches
@@ -50,7 +50,7 @@ Return only {"accept":true,"reason":"brief concrete English justification"}.
 Use false if uncertain. Limit reason to 400 characters.
 """
 REVISION_POLICY = repair.fingerprint([learner.SCHEMA, PROMPT, VERIFY])
-VERSION = repair.fingerprint([REVISION_POLICY, trials.VERSION, 2])
+VERSION = repair.fingerprint([REVISION_POLICY, trials.VERSION, corpus.VERSION, 3])
 
 
 def text(value, limit=400, gloss=False):
@@ -359,11 +359,12 @@ def approved(path, receipt, mode):
     return saved
 
 
-def inputs(db, root):
+def inputs(db, root, *, exhaustive=False):
     words = learner.snapshots(db)
     extra = {}
-    saved_meanings(db, root, words, extra)
-    evidence = learner_sources.sources(db, extra=extra)
+    if not exhaustive:
+        saved_meanings(db, root, words, extra)
+    evidence = learner_sources.sources(db, extra=extra, exhaustive=exhaustive)
     return words, evidence, trials.EditorialIndex(db, words)
 
 
@@ -391,19 +392,31 @@ def run(
     provider=opencode,
     strategy="revised",
 ):
+    if mode == "corpus":
+        mode, strategy = "pilot", "corpus"
     if mode == "compare":
         mode = "pilot"
         strategy = "best"
-    if strategy not in ("best", "fresh", "revised"):
+    if strategy not in ("best", "fresh", "revised", "corpus"):
         raise ValueError("Unknown strategy")
     status = root / "status" / "learner"
     work = root / "audits" / "learner"
     if mode not in ("pilot", "full", "refresh"):
         raise ValueError("Unknown mode")
     with lock(work):
+        active = corpus.active_release(status)
         if mode == "full":
             pilot = approved(status / "pilot.json", approve, "pilot")
-            if strategy != "revised" and not any(
+            if (strategy == "corpus") != (pilot["strategy"] == "corpus"):
+                raise ValueError("Run the corresponding pilot for this strategy first.")
+            if strategy == "corpus" and (
+                not pilot["ready"]
+                or pilot["rows"][0]["parent"] != active.get("revision")
+            ):
+                raise ValueError(
+                    "Review an eligible corpus pilot against the current release."
+                )
+            if strategy not in ("corpus", "revised") and not any(
                 r["comparable"] for r in pilot["rows"]
             ):
                 raise ValueError(
@@ -427,7 +440,7 @@ def run(
         print("Reading dictionary and selecting textbook passages…", flush=True)
         with read_database(live) as db:
             db.execute("BEGIN")
-            words, evidence, index = inputs(db, root)
+            words, evidence, index = inputs(db, root, exhaustive=strategy == "corpus")
         chosen = sample(words, evidence) if mode == "pilot" else list(words.values())
         if mode == "full" and approve:
             for row in pilot["rows"]:
@@ -450,6 +463,22 @@ def run(
 
         def produce(word):
             passages = evidence.get(word["id"], [])
+            if strategy == "corpus":
+                parent = corpus.previous(status, word, active)
+                result = corpus.generate(
+                    word,
+                    passages,
+                    parent,
+                    model,
+                    cache,
+                    lambda prompt, chosen_model: ask(prompt, chosen_model, provider),
+                    pilot=mode == "pilot",
+                )
+                return dict(
+                    **result,
+                    parent=active.get("revision"),
+                    editorial=index.match(word, result["fresh"]),
+                )
             revised = propose(revision_input(word, passages), model, cache, provider)
             counts = Counter()
             fresh, decision, problem = trials.compare(
@@ -555,6 +584,12 @@ def run(
             reused=stats["reused"],
             calls=stats["calls"],
         )
+        if strategy == "corpus":
+            report.update(
+                added_senses=sum(r["added"] for r in rows),
+                new_windows=sum(r["new_passages"] for r in rows),
+                unchanged=sum(r["action"] == "keep" for r in rows),
+            )
         report["revision"] = revision_of(report)
         atomic_json(
             work / "queues" / (report["revision"] + ".json"),
@@ -580,11 +615,13 @@ def publish(live, root, receipt):
         report = approved(status / "full.json", receipt, "full")
         revision = report["revision"]
         folder = status / "releases" / revision
-        count = 0
+        count = retained = 0
+        corpus_mode = report["strategy"] == "corpus"
+        active = corpus.active_release(status)
         with read_database(live) as db:
             db.execute("BEGIN")
-            words, evidence, index = inputs(db, root)
-            dependencies = learner_sources.dependencies(db)
+            words, evidence, index = inputs(db, root, exhaustive=corpus_mode)
+            dependencies = learner_sources.dependencies(db, components=corpus_mode)
             if list(words) != [row["id"] for row in report["rows"]]:
                 raise ValueError("Entry list changed. Refresh the plan.")
             for row in report["rows"]:
@@ -596,6 +633,22 @@ def publish(live, root, receipt):
                     raise ValueError(
                         "Source passage changed. Prepare a new comparison."
                     )
+                if corpus_mode:
+                    outcome = corpus.replay(
+                        status,
+                        active,
+                        word,
+                        row,
+                        passages,
+                        dependencies.get(word["id"], []),
+                        report["model"],
+                        work / "answers",
+                        folder,
+                        index,
+                    )
+                    count += outcome == "checked"
+                    retained += outcome == "retained"
+                    continue
                 if row["hold"] or row["selection"] == "A":
                     continue
                 if row["selection"] not in ("B", "C") or word.get("saved_model"):
@@ -657,8 +710,10 @@ def publish(live, root, receipt):
                 count += 1
         if count != report["ready"]:
             raise ValueError("Preview count changed")
-        if not count:
+        if not count and not retained:
             raise ValueError("No eligible changes.")
+        if corpus_mode:
+            corpus.search_index(folder, words)
         atomic_json(
             status / "active.json",
             dict(
@@ -668,23 +723,28 @@ def publish(live, root, receipt):
                 strategy=report["strategy"],
             ),
         )
-        return dict(learner_cards=count, revision=revision)
+        return dict(
+            learner_cards=count + retained,
+            revision=revision,
+            **({"retained": retained} if corpus_mode else {}),
+        )
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "step", choices=["compare", "pilot", "full", "refresh", "publish", "disable"]
+        "step",
+        choices=["compare", "corpus", "pilot", "full", "refresh", "publish", "disable"],
     )
     parser.add_argument("--workers", type=int, choices=[1, 2, 3], default=2)
     parser.add_argument("--model", default=DEFAULT, type=review_models.model_id)
-    parser.add_argument("--strategy", choices=["revised", "fresh", "best"])
+    parser.add_argument("--strategy", choices=["revised", "fresh", "best", "corpus"])
     parser.add_argument("--approve")
     parser.add_argument("--confirm")
     args = parser.parse_args()
     root, live = review_check.ROOT, review_check.LIVE
     if bool(args.strategy) != (args.step == "full"):
-        parser.error("Choose --strategy best, fresh or revised for full only.")
+        parser.error("Choose --strategy corpus, best, fresh or revised for full only.")
     if bool(args.approve) != (args.step == "full") or bool(args.confirm) != (
         args.step in ("publish", "disable")
     ):

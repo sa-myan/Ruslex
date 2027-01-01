@@ -5,8 +5,12 @@ and result ordering intentionally remain compatible with the v3 fixtures.
 """
 
 from collections import defaultdict
+from functools import lru_cache
+import json
 import re
+from types import SimpleNamespace
 
+from django.conf import settings
 from django.db.models import Q
 from django.db.models.expressions import RawSQL
 
@@ -340,12 +344,38 @@ def _filter_sources(queryset, params):
     return queryset.filter(id__in=RawSQL(sql, arguments))
 
 
-def _rank_words(words: list, query: str, english: bool, surface: str) -> list:
-    matching_senses = defaultdict(list)
-    for item in Sense.objects.using(LEXICON).filter(
-        lexeme_id__in=[entry.id for entry in words], active=1
-    ):
-        matching_senses[item.lexeme_id].append(item)
+@lru_cache(maxsize=2)
+def _corpus_index(path):
+    index = json.loads(path.read_text())
+    return {
+        (int(wid), e["lemma"], e["pos"], e["entry_type"]):
+            [SimpleNamespace(**s) for s in e["senses"]]
+        for wid, e in index.items()
+    }
+
+
+def _published_senses(words):
+    root = settings.DATA_DIR / "processing-status" / "learner"
+    pointer = root / "active.json"
+    if not pointer.is_file():
+        return None
+    state = json.loads(pointer.read_text())
+    if state.get("strategy") != "corpus":
+        return None
+    revision = state["revision"]
+    if not re.fullmatch("[a-f0-9]{64}", revision):
+        return None
+    index = _corpus_index(root / "releases" / revision / "search.json")
+    return {w.id: index.get((w.id, w.lemma, w.pos, w.entry_type), []) for w in words}
+
+
+def _rank_words(words: list, query: str, english: bool, surface: str, matching_senses=None) -> list:
+    if matching_senses is None:
+        matching_senses = defaultdict(list)
+        for item in Sense.objects.using(LEXICON).filter(
+            lexeme_id__in=[entry.id for entry in words], active=1
+        ):
+            matching_senses[item.lexeme_id].append(item)
 
     exact_forms = (
         form_ids_matching(query, {entry.id for entry in words})
@@ -388,18 +418,37 @@ def search(params, *, allow_review: bool = False) -> dict:
 
     page, size = _search_paging(params)
     words = list(_filter_sources(_search_queryset(params, allow_review), params))
+    published = _published_senses(words)
+    if published is not None:
+        tag_map = {(r["category"], r["name"]): r["id"] for r in legacy_rows("SELECT id,category,name FROM tags")}
+
+        def tags(sense):
+            return {(tag_map[cat, name], name, cat) for cat, names in sense.tags.items()
+                    for name in names if (cat, name) in tag_map}
 
     tag_ids = _selected_tag_ids(params)
     if tag_ids:
-        allowed_ids = _word_ids_with_tags(tag_ids)
+        if published is None:
+            allowed_ids = _word_ids_with_tags(tag_ids)
+        else:
+            allowed_ids = {wid for wid, senses in published.items()
+                           if any(tag_ids <= {t[0] for t in tags(s)} for s in senses)}
         words = [entry for entry in words if entry.id in allowed_ids]
     english = bool(re.search("[a-z]", query)) and not bool(re.search("[а-я]", query))
     if query:
-        words = _rank_words(words, query, english, surface)
+        words = _rank_words(words, query, english, surface, published)
 
     if not params.get("identity") or params.get("identity") == "vocabulary":
         connections[LEXICON].ensure_connection()
         words = lexical.fold(connections[LEXICON].connection, words)
     result = paginate(words, page, size)
     result["items"] = summaries(result["items"], {"english": english, "query": query})
+    if published is not None:
+        for row in result["items"]:
+            senses = published[row["id"]]
+            if english:
+                senses = sorted(senses, key=lambda s: -english_quality(s.meaning, query))
+            row["gloss_preview"] = " · ".join(s.meaning for s in senses[:2]) or None
+            row["tags"] = [dict(id=i, name=n, category=c)
+                           for i,n,c in sorted({t for s in senses for t in tags(s)})]
     return result

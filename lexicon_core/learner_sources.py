@@ -39,7 +39,7 @@ def _books(db, readings):
     return {}
 
 
-def sources(db, only=None, extra=None):
+def sources(db, only=None, extra=None, *, exhaustive=False):
     """One page lookup per page, including current attestation-only references.
 
     Extra locations come from the existing morphology scan for missing meanings.
@@ -93,7 +93,10 @@ def sources(db, only=None, extra=None):
                 if len(tokens) == 1
                 else _pattern(surface).finditer(plain)
             )
+            covered = -1
             for m in matches:
+                if exhaustive and m.end() + 100 <= covered:
+                    continue
                 start, end = max(0, m.start() - 165), min(len(raw), m.end() + 165)
                 while start and start < m.start() and not raw[start - 1].isspace():
                     start += 1
@@ -110,20 +113,22 @@ def sources(db, only=None, extra=None):
                     ).strip()
                 else:
                     reading = ocr_reading(excerpt)
-                found[wid].append(
-                    dict(
-                        page=pid,
-                        book=book,
-                        pdf=pdf,
-                        printed=printed,
-                        surface=surface,
-                        raw=excerpt,
-                        **(
-                            {"suggested_reading": reading} if reading != excerpt else {}
-                        ),
-                    )
+                window = dict(
+                    page=pid,
+                    book=book,
+                    pdf=pdf,
+                    printed=printed,
+                    surface=surface,
+                    raw=excerpt,
+                    **({"suggested_reading": reading} if reading != excerpt else {}),
                 )
-                break
+                if not exhaustive or not found[wid] or found[wid][-1] != window:
+                    found[wid].append(window)
+                if not exhaustive:
+                    break
+                covered = end
+    if exhaustive:
+        return dict(found)
     result = {}
     for wid, passages in found.items():
         chosen = []
@@ -140,7 +145,7 @@ def sources(db, only=None, extra=None):
     return result
 
 
-def dependencies(db, only=None):
+def dependencies(db, only=None, *, components=False):
     """Cheap release guard for web requests. Never run OCR on a word page."""
     table = book_refs.occurrence_table(db)
     args = () if only is None else (only,)
@@ -168,6 +173,11 @@ def dependencies(db, only=None):
                         [digests[pid], readings.index[identity]]
                     )
         parts[wid].append((pid, surface, digests[pid]))
+    if components:
+        return {
+            wid: [repair.fingerprint(item) for item in items]
+            for wid, items in parts.items()
+        }
     return {wid: repair.fingerprint(items) for wid, items in parts.items()}
 
 

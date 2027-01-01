@@ -136,3 +136,25 @@ it('shows A, B and C independently, includes a source link and separates the vot
     await unmount(view);
   }
 });
+
+it('compares current and book-backed entries without a revision column', async () => {
+  vi.mocked(request).mockResolvedValue({
+    available: true, mode: 'pilot', strategy: 'corpus', total: 1, matches: 1,
+    ready: 1, held: 0, revision: '123456789abc', model: 'astra', calls: 3, reused: 0,
+    preferences: { A: 1 }, added_senses: 1, unchanged: 0,
+    rows: [{id: 1228, lemma: 'надо', pos: 'PRED', selection: 'C', action: 'add',
+      before: [{id: 1, meaning: 'have to', patterns: [], readings: []}], passages: 14,
+      fresh: {senses: [{meaning: 'need something', examples: [], patterns: [], tags: {},
+        evidence: {page: 11, book: 1, pdf: 7}}]}, judgment: {prefer: 'A',reason: 'More detail.',confidence: 'high',issues: []}
+    }]
+  });
+  const view = mount(SenseComparison, {target: document.body});
+  try {
+    flushSync();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('need something'));
+    expect(document.body.textContent).toContain('have to');
+    expect(document.body.textContent).not.toContain('B · Revised');
+    expect(document.body.textContent).toContain('14 passages');
+    expect(document.body.textContent).toContain('Model vote · A');
+  } finally { await unmount(view); }
+});

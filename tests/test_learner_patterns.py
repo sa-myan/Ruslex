@@ -107,7 +107,7 @@ class LearnerPatterns(unittest.TestCase):
                 self.assertFalse(problem)
                 group = sense_trials.fresh_groups(draft, decision)[0]
                 self.assertEqual(group["patterns"], [ACTION])
-                self.assertIn("надо было", group["usage"][0])
+                self.assertEqual(group["usage"],["The person is optional and takes the dative."])
                 self.assertEqual(draft["senses"][0]["quote"], passage["raw"])
             self.assertEqual(counts, {"calls": 2, "hits": 2})
 
@@ -144,3 +144,4 @@ class LearnerPatterns(unittest.TestCase):
                     [s["patterns"] for s in result[0]["senses"]],
                     [[ACTION], ["надо + что"]],
                 )
+                self.assertNotIn("надо было",result[0]["senses"][0]["description"])

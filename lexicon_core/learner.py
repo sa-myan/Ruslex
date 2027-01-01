@@ -5,7 +5,18 @@ import re
 
 from . import repair
 
-POLICY = """Organize meanings for an English-speaking learner of Russian.
+ENTRY_GUIDANCE = """Teach what is specific to this headword or construction.
+Leave general grammar to the grammar section. Omit regular conjugation,
+declension, routine tense formation and explanations of the Russian zero
+copula or its past and future forms. Do not list predictable variants.
+Ordinary inflections may occur naturally in examples. Explain only a
+lexically restricted form, irregularity, case requirement, idiomatic reading
+or usage contrast that changes how the learner understands or uses the word.
+If no such point is useful, leave the description empty.
+"""
+
+POLICY = (
+    ENTRY_GUIDANCE + """Organize meanings for an English-speaking learner of Russian.
 Choose the smallest set of distinct concepts that preserves every useful contrast.
 Count meanings in Russian, not translations in English. Put translation alternatives
 together. Explain differences due to a noun, collocation, preposition, construction,
@@ -19,6 +30,7 @@ Do not invent unseen dictionary meanings or flatten distinctions simply to reduc
 the count. Preserve stress contrasts, technical terms and sense-specific links.
 Never quote or imitate a dictionary definition. Write original short English glosses.
 """
+)
 SCHEMA = 1
 
 
@@ -152,19 +164,66 @@ def guard(word, groups):
     return ""
 
 
+def corpus_identity(word):
+    return repair.fingerprint([word[k] for k in ("id", "lemma", "pos", "entry_type")])
+
+
+def corpus_digest(record):
+    return repair.fingerprint(
+        [record[k] for k in ("identity", "fresh", "seen", "witnesses")]
+    )
+
+
+def corpus_groups(db, wid, record):
+    """A new book may add witnesses without hiding the established card."""
+    from . import learner_sources
+
+    row = db.execute(
+        "SELECT id,lemma,pos,entry_type FROM lexemes WHERE id=? AND human_status!='hidden'",
+        (wid,),
+    ).fetchone()
+    if (
+        not row
+        or record["schema"] != SCHEMA
+        or record["identity"] != repair.fingerprint(list(row))
+        or record["digest"] != corpus_digest(record)
+    ):
+        return []
+    current = learner_sources.dependencies(db, only=wid, components=True).get(wid, [])
+    if not record["witnesses"] or not set(record["witnesses"]).issubset(current):
+        return []
+    return [
+        dict(
+            ids=[],
+            key=s["key"],
+            meaning=s["meaning"],
+            alternatives=[],
+            usage=[s["description"]] if s["description"] else [],
+            patterns=s["patterns"],
+            tags=s["tags"],
+            examples=s["examples"],
+        )
+        for s in record["fresh"]["senses"]
+    ]
+
+
 def current(root, db, wid):
     """A missing, stale or interrupted release falls back to ordinary cards."""
     try:
         pointer = root / "active.json"
         if not pointer.is_file():
             return None
-        version = json.loads(pointer.read_text())["revision"]
+        state = json.loads(pointer.read_text())
+        version = state["revision"]
+        corpus = state.get("strategy") == "corpus"
         if not re.fullmatch("[a-f0-9]{64}", version):
-            return None
+            return [] if corpus else None
         path = root / "releases" / version / f"{wid}.json"
         if not path.is_file():
-            return None
+            return [] if corpus else None
         record = json.loads(path.read_text())
+        if corpus:
+            return corpus_groups(db, wid, record)
         word = snapshots(db, wid).get(wid)
         if (
             not word

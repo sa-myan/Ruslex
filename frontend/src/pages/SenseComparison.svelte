@@ -32,6 +32,9 @@
     problem?: string;
     revision_hold?: string;
     passages?: number;
+    established?: number;
+    added?: number;
+    new_passages?: number;
     editorial?: {
       links: {
         kind: string;
@@ -82,6 +85,8 @@
     compared?: number;
     preferences?: Record<string, number>;
     strategy?: string;
+    added_senses?: number;
+    unchanged?: number;
     queue_counts?: Record<string, number>;
     rows: Card[];
     matches: number;
@@ -103,6 +108,7 @@
     review: 'Check evidence',
   };
   let report = $state.raw<Preview>();
+  const corpus = $derived(report?.strategy === 'corpus');
   let busy = $state(false);
   let error = $state('');
   let query = $state(''),
@@ -187,7 +193,21 @@
         {/if}
       </div>
       {#if report.previous}<p class="text-warning">Archived pilot for comparison only</p>{/if}
-      {#if report.preferences}
+      {#if corpus}
+        <p class="text-sm">
+          C uses textbook evidence. The original meanings remain available for comparison.
+          {#if report.mode === 'pilot'}A separate quality vote cannot change C.{/if}
+        </p>
+        <div class="flex gap-2 flex-wrap text-sm">
+          <span class="badge badge-outline">{report.added_senses} new meanings</span>
+          <span class="badge badge-outline">{report.unchanged} unchanged entries</span>
+          {#if report.mode === 'pilot'}
+            {#each ['A', 'C', 'tie', 'review'] as choice}
+              <span class="badge badge-outline">{labels[choice]} · {report.preferences?.[choice] ?? 0}</span>
+            {/each}
+          {/if}
+        </div>
+      {:else if report.preferences}
         <p class="text-sm">
           The same model compares all three versions after drafting C from the textbook alone. Its
           preferences are advisory.
@@ -205,7 +225,7 @@
         </p>
       {/if}
       <p class="text-lg font-semibold">
-        {report.total} entries · {report.ready} proposed changes · {report.held} held
+        {report.total} entries · {report.ready} {corpus ? 'verified cards' : 'proposed changes'} · {report.held} held
       </p>
       <p class="text-sm">
         {#if report.mode === 'pilot'}Sample only. No changes have been applied.
@@ -241,19 +261,24 @@
       >
         <option value="">All entries</option>
         {#if report.preferences}
-          {#each Object.entries(labels) as [key, label]}{#if key !== 'hold'}<option
+          {#each Object.entries(labels) as [key, label]}{#if key !== 'hold' && (!corpus || (key !== 'B' && report.mode === 'pilot'))}<option
                 value={'prefer-' + key}>Model vote · {label}</option
               >{/if}{/each}
           <option value="technical">Technical tags</option>
-          <option value="unavailable">No comparison verdict</option>
+          {#if !corpus || report.mode === 'pilot'}<option value="unavailable">No comparison verdict</option>{/if}
           <option value="graph">Suggested links</option>
           <option value="queue">New review list</option>
         {/if}
-        <option value="ready">Proposed changes</option>
+        <option value="ready">{corpus ? 'Verified cards' : 'Proposed changes'}</option>
         <option value="held">Held for review</option>
         <option value="simple">One original meaning</option>
         <option value="complex">Three or more meanings</option>
-        {#each Object.entries(actions) as [value, label]}<option {value}>{label}</option>{/each}
+        {#if corpus}
+          <option value="add">New or extended</option>
+          <option value="keep">Unchanged</option>
+        {:else}
+          {#each Object.entries(actions) as [value, label]}<option {value}>{label}</option>{/each}
+        {/if}
       </select>
       <span class="text-sm opacity-70">{report.matches} matches</span>
     </div>
@@ -272,7 +297,7 @@
           >
         </div>
         <div
-          class={report.preferences
+          class={report.preferences && !corpus
             ? 'grid gap-3 lg:grid-cols-3 text-sm wrap-anywhere'
             : 'grid gap-3 md:grid-cols-2 text-sm'}
         >
@@ -298,6 +323,7 @@
               </div>
             {:else}<p>No active meaning</p>{/each}
           </div>
+          {#if !corpus}
           <div class="rounded-xl border border-primary/30 p-3 space-y-3">
             <h3 class="text-xs font-semibold uppercase tracking-wide text-primary">
               B · Revised · {actions[card.action]}
@@ -328,11 +354,15 @@
                 B held · {card.revision_hold}
               </p>{/if}
           </div>
-          {#if report.preferences}
+          {/if}
+          {#if report.preferences || corpus}
             <div class="rounded-xl bg-success/5 border border-success/30 p-3 space-y-3">
               <h3 class="text-xs font-semibold uppercase tracking-wide">
                 C · Fresh · {card.passages} passages
               </h3>
+              {#if corpus && card.established}
+                <p class="text-xs">{card.established} established · {card.new_passages} new passages · {card.added} new meanings</p>
+              {/if}
               {#if card.fresh}
                 {#if card.fresh.stress || card.fresh.aspect}<p class="font-medium">
                     {[card.fresh.stress, card.fresh.aspect].filter(Boolean).join(' · ')}
@@ -340,6 +370,7 @@
                 {#each card.fresh.senses as sense, i}
                   <div class="space-y-1">
                     <strong>{i + 1}. {sense.meaning}</strong>
+                    {#if corpus && card.established && i >= card.established}<span class="badge badge-sm">New</span>{/if}
                     {#if sense.description}<p>{sense.description}</p>{/if}
                     {#each sense.patterns as pattern}<p class="russian" lang="ru">
                         {pattern}
@@ -362,7 +393,7 @@
                 {/each}
                 <p class="text-xs opacity-80">{card.fresh.reason}</p>
               {/if}
-              {#if card.problem}<p>{card.problem}</p>{/if}
+              {#if card.problem && card.problem !== card.hold}<p>{card.problem}</p>{/if}
             </div>
           {/if}
         </div>
