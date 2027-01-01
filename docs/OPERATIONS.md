@@ -68,6 +68,15 @@ may appear together. A stage without item counts still reports its heartbeat
 and outcome. Sense runs count learner entries, expression checks, expression
 cards and final verification separately. Progress can reset at a stage change.
 
+For counted stages, the message below the progress bar shows an estimate
+and recent throughput after at least 30 seconds of measured progress.
+The rate uses the change in completed items between checkpoints, usually
+over the last hour, with up to 360 observations. Counts already present at
+the start are excluded. The estimate updates when work finishes, resets on
+a stage change, and disappears during provider waits or long stalls. Future
+stages such as expression completion are excluded. A few unusually complex
+entries can move the estimate considerably.
+
 For a full rebuild started with the old image, update the checkout and run
 this in a **second** terminal. Leave the original job alone.
 
@@ -80,7 +89,9 @@ tmux new-session -s ruslex-watch './process.sh jobs --watch-rebuild'
 Detach with Ctrl+B then D. The watcher exits with the worker. It reads the
 container metadata, latest log counts and exit code. Only the dashboard
 snapshot is written. Older workers print every 20 entries, so updates can
-lag. The watcher cannot recover removed containers or create missing private
+lag. Restart only the watcher to pick up updated monitoring code. It reads
+recent timestamped checkpoints from Docker to reconstruct the rate.
+The watcher cannot recover removed containers or create missing private
 logs. Ctrl+C in the watcher stops observation only. On a small VPS defer
 the image build until the worker finishes to avoid competing for RAM and
 disk. No website deployment, schema migration or model rerun is needed.

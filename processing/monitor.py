@@ -8,20 +8,44 @@ import threading
 import time
 from pathlib import Path
 from .storage import atomic_json
+from .throughput import StageRate
 
 _lock = threading.RLock()
 _record = None
+_rate = StageRate()
 
 
-def publish(**changes):
+def publish(*, checkpoints=None, **changes):
+    global _rate
     root = os.environ.get("RUSLEX_STATUS_DIR")
     if not root:
         return
     with _lock:
         if _record is None:
             return
-        _record.update(changes, updated_at=time.time())
-        atomic_json(Path(root) / (_record["id"] + ".json"), _record)
+        now = time.time()
+        _record.update(changes, updated_at=now)
+        snapshot = _record.copy()
+        total, done = snapshot["total"], snapshot["completed"]
+        if snapshot["state"] != "running" or not total or done >= total:
+            _rate = StageRate()
+        else:
+            stage = snapshot.get("stage")
+            if checkpoints:
+                # Older workers emit timestamped Docker logs. Reconstruct once
+                # per poll from the bounded tail, never count a repeated poll.
+                _rate = StageRate()
+                for timestamp, count in checkpoints:
+                    _rate.observe(stage, total, count, timestamp)
+            else:
+                _rate.observe(stage, total, done, now)
+            # Use the existing dashboard message slot without persisting the
+            # estimate as an instruction or replacing an operator warning.
+            if not snapshot.get("next"):
+                snapshot["next"] = (
+                    _rate.message(now) or "Estimating time left from completed work…"
+                )
+        atomic_json(Path(root) / (_record["id"] + ".json"), snapshot)
 
 
 def identity():
@@ -86,7 +110,9 @@ def finish(code):
         else ("paused" if unfinished else "completed")
     )
     if state == "completed" and _record.get("stage") == "Preparing comparison":
-        publish(state=state, retry_at=None, next="Open Review inbox → Sense comparison.")
+        publish(
+            state=state, retry_at=None, next="Open Review inbox → Sense comparison."
+        )
         return
     publish(
         state=state,

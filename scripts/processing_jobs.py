@@ -42,6 +42,9 @@ def docker(*args):
 
 def stage_progress(line):
     # Whitelist numeric terminal formats. Never forward raw container output.
+    start = re.fullmatch(r"full · (\d+) entries · .+", line)
+    if start:
+        return "Learner entries", 0, int(start[1])
     entry = re.fullmatch(r"(\d+)/(\d+) · \d+ calls · \d+ reused", line)
     if entry:
         return "Learner entries", int(entry[1]), int(entry[2])
@@ -55,6 +58,31 @@ def stage_progress(line):
     if pages:
         return "Proofreading pages", int(pages[1]), int(pages[2])
     return None
+
+
+def rebuild_history(output):
+    """Read Docker UTC timestamps, retaining only contiguous stage counts."""
+    lines, points = [], []
+    current = None
+    for line in output.splitlines():
+        match = re.match(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z (.*)$", line)
+        if not match:
+            lines.append(line)
+            continue
+        line = match[2]
+        lines.append(line)
+        try:
+            timestamp = datetime.fromisoformat(match[1] + "+00:00").timestamp()
+        except ValueError:
+            continue
+        counts = stage_progress(line)
+        if counts:
+            stage, completed, total = counts
+            if current != (stage, total):
+                current = (stage, total)
+                points.clear()
+            points.append((timestamp, completed))
+    return "\n".join(lines), points
 
 
 def log_progress(output):
@@ -229,11 +257,10 @@ def watch_rebuild(project, root, *, run=docker, wait=subprocess.Popen):
     waiter = wait(["docker", "wait", cid], stdout=subprocess.PIPE, text=True)
     try:
         while True:
-            logs = run("logs", "--tail", "100", cid)
+            logs = run("logs", "--timestamps", "--tail", "100", cid)
             if logs.returncode == 0:
-                job = describe(
-                    target, logs.stdout + "\n" + logs.stderr, now=time.time()
-                )
+                output, points = rebuild_history(logs.stdout + "\n" + logs.stderr)
+                job = describe(target, output, now=time.time())
                 retry = job["provider_retry_at"]
                 changes = dict(
                     state="waiting" if retry else "running",
@@ -244,7 +271,7 @@ def watch_rebuild(project, root, *, run=docker, wait=subprocess.Popen):
                 )
                 if job["completed"] is not None:
                     changes.update({k: job[k] for k in ("stage", "completed", "total")})
-                monitor.publish(**changes)
+                monitor.publish(checkpoints=points, **changes)
             else:
                 monitor.publish(
                     next="Progress unavailable. Check the original terminal."

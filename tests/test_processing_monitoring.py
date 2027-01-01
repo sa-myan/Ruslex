@@ -145,7 +145,9 @@ class ProcessingMonitoringTests(unittest.TestCase):
             elif args[0] == "inspect":
                 data = json.dumps(target)
             else:
-                self.assertEqual(args, ("logs", "--tail", "100", target["id"]))
+                self.assertEqual(
+                    args, ("logs", "--timestamps", "--tail", "100", target["id"])
+                )
                 data = "PRIVATE\n" + next(counts)
             return subprocess.CompletedProcess(args, 0, data, "")
 
