@@ -5,6 +5,7 @@ import json
 import re
 
 from lexicon_core import ocr_prose, repair
+from . import monitor
 from .provider import opencode, requested_model_only, response_model
 from .review_models import model_id
 from .storage import atomic_json
@@ -113,6 +114,7 @@ def advise(root, model, revision, provider=opencode):
     print(
         f"OCR advice · {len(pending)} new · {len(answers)} reused · {model}", flush=True
     )
+    monitor.stage("OCR opinions", len(set(keys)), len(answers))
     for start in range(0, len(pending), 8):
         batch = pending[start : start + 8]
         prompt = PROMPT + json.dumps(
@@ -125,6 +127,7 @@ def advise(root, model, revision, provider=opencode):
         for (key, _), row in zip(batch, validated(result, len(batch))):
             atomic_json(folder / (key + ".json"), row)
             answers[key] = row
+        monitor.publish(completed=len(answers))
         print(f"{len(answers)}/{len(queue)} opinions saved", flush=True)
     rows = [dict(case, **answers[key]) for key, case in zip(keys, queue)]
     atomic_json(root / "advice.json", dict(model=model, revision=revision, items=rows))

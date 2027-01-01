@@ -8,6 +8,7 @@ import sys
 
 from lexicon_core import relationship_audit as checks, repair, russian_text
 from . import context_meanings as meanings, review_models
+from . import monitor
 from .parallel import process_batches
 from .provider import (
     opencode,
@@ -61,6 +62,7 @@ def inspect(live, root, model=None, provider=opencode):
                 if file.exists():
                     opinions[token] = validate(json.loads(file.read_text()))
             pending = [t for t in tasks if t not in opinions]
+            monitor.stage("Checking decisions", len(tasks), len(opinions))
             print(
                 f"Decision checks · {len(pending)} new · {len(opinions)} reused",
                 flush=True,
@@ -88,6 +90,7 @@ def inspect(live, root, model=None, provider=opencode):
             def save(token, answer):
                 atomic_json(cache / (token + ".json"), answer)
                 opinions[token] = answer
+                monitor.publish(completed=len(opinions))
                 if len(opinions) % 10 == 0:
                     print(f"Checked {len(opinions)} of {len(tasks)}", flush=True)
 

@@ -12,6 +12,10 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from processing import monitor
+
 UID = re.compile(r"[0-9a-f]{24}")
 READ_ONLY = {"status", "show", "list"}
 DEFAULT_MODEL = "openai/gpt-6.3-astra"
@@ -199,7 +203,7 @@ def parse(argv):
 
 
 @contextmanager
-def installation(write):
+def installation(write, title="AI review"):
     values = dict(
         line.split("=", 1)
         for line in (ROOT / ".env").read_text().splitlines()
@@ -225,7 +229,8 @@ def installation(write):
             raise ValueError(
                 "Another review is running. Check status or stop the old service when idle."
             ) from exc
-        yield
+        with monitor.controller(data / "processing" / "status", title):
+            yield
 
 
 def run(*args, **kwargs):
@@ -304,7 +309,9 @@ def advance(options, source=None):
                 phase = dict(
                     phase, guided_model=result["state"]["config"]["book_model"]
                 )
+            monitor.stage("Processing " + phase["phase"])
             external(uid, phase)
+            monitor.stage("Checking results")
         except (
             ValueError,
             OSError,
@@ -538,7 +545,8 @@ def main(argv):
         raise ValueError("Use --guided in a terminal or tmux")
     if options["action"] == "batch":
         return batch(options["config"], machine, inbox=options["inbox"])
-    with installation(options["action"] not in READ_ONLY):
+    title = "Book import" if argv[0] == "book-import" else "AI review"
+    with installation(options["action"] not in READ_ONLY, title):
         if (
             options["action"] == "book-import"
             and source
@@ -575,7 +583,7 @@ def main(argv):
             confirm=answer,
             guided=True,
         )
-        with installation(True):
+        with installation(True, "Book promotion"):
             saved = advance(promotion)
         display(saved, promotion, False)
 

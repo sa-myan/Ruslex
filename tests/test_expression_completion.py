@@ -8,6 +8,7 @@ import unittest
 
 from lexicon_core import learner, repair
 from processing import (
+    monitor,
     corpus_senses as corpus,
     learner_editor as editor,
     learner_senses as job,
@@ -120,6 +121,25 @@ class Completion(unittest.TestCase):
         return job.publish(
             self.live, self.root, result["revision"], expression_backups=self.backups
         )
+
+    def test_progress_covers_the_full_rebuild_and_expression_stages(self):
+        snapshots = self.root / "snapshots"
+        with monitor.controller(snapshots, "Learner senses · full rebuild"):
+            self.prepare()
+        (path,) = snapshots.glob("*.json")
+        run = json.loads(path.read_text())
+        self.assertEqual(run["state"], "completed")
+        self.assertEqual((run["completed"], run["total"]), (3, 3))
+        self.assertIn("Sense comparison", run["next"])
+        events = [event["message"] for event in run["events"]]
+        for stage in (
+            "Learner entries",
+            "Expression checks",
+            "Expression cards",
+            "Checking staged entries",
+        ):
+            self.assertIn(stage, events)
+        self.assertNotIn("мощность", path.read_text())
 
     def test_add_once_and_refresh(self):
         original = self.live.read_bytes()

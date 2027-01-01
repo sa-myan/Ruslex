@@ -622,6 +622,7 @@ case "$command" in
     compose run --rm --no-deps promoter python -m processing.cli promote "$@"
     ;;
   help|-h|--help)
+    echo 'jobs [--json | --watch-rebuild]  List jobs or follow an older running sense rebuild in Processing'
     echo 'senses {compare|corpus|pilot|full --strategy corpus|best|fresh|revised --approve REV|refresh|publish --confirm REV [--include-expressions]|disable --confirm REV}'
     echo 'review-check [--ask PROVIDER/MODEL]  Check coverage and past decisions, optionally prepare a second pass'
     echo 'proofread [PDF_PACK.zip] [--sample | --preview] [--details] [--workers 1|2] [--model PROVIDER/MODEL]'

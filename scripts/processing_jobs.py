@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only inventory of Ruslex AI containers, including already-running jobs."""
+"""List processing containers or mirror an older full rebuild to Processing."""
 
 from __future__ import annotations
 
@@ -18,10 +18,12 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from processing.provider import cooldown_deadline
 
-from processing.job_logs import TASKS, task, option
+from processing.job_logs import TASKS, task
+from processing import monitor
 
 INSPECT = (
     '{"id":{{json .Id}},"name":{{json .Name}},"command":{{json .Config.Cmd}},'
+    '"entrypoint":{{json .Config.Entrypoint}},'
     '"state":{{json .State.Status}},"started_at":{{json .State.StartedAt}},'
     '"mounts":{{json .Mounts}}}'
 )
@@ -38,10 +40,32 @@ def docker(*args):
     )
 
 
+def stage_progress(line):
+    # Whitelist numeric terminal formats. Never forward raw container output.
+    entry = re.fullmatch(r"(\d+)/(\d+) · \d+ calls · \d+ reused", line)
+    if entry:
+        return "Learner entries", int(entry[1]), int(entry[2])
+    batch = re.fullmatch(r"Checking (\d+) expression batches…", line)
+    if batch:
+        return "Expression checks", 0, int(batch[1])
+    expression = re.fullmatch(r"(Expression checks|Expression cards) (\d+)/(\d+)", line)
+    if expression:
+        return expression[1], int(expression[2]), int(expression[3])
+    pages = re.match(r"^(\d+)/(\d+) pages processed · ", line)
+    if pages:
+        return "Proofreading pages", int(pages[1]), int(pages[2])
+    return None
+
+
 def log_progress(output):
     """Extract only structured progress, never echo prompts or full model responses."""
     result = {"stage": None, "completed": None, "total": None, "retry_at": 0}
     for line in output.splitlines():
+        counts = stage_progress(line)
+        if counts:
+            stage, completed, total = counts
+            result.update(stage=stage, completed=completed, total=total, retry_at=0)
+            continue
         limit = re.match(r"^\[AI provider\].*?waiting until ([0-9T:+-]+)", line)
         if limit:
             try:
@@ -116,21 +140,18 @@ def describe(container, logs, *, now):
     }
 
 
-def collect(*, project="ruslex-processing", run=docker):
+def containers(project, run):
     listing = run(
         "ps",
         "--all",
         "--quiet",
         "--filter",
         f"label=com.docker.compose.project={project}",
-        "--filter",
-        "label=com.docker.compose.service=worker",
     )
     if listing.returncode:
         raise RuntimeError(
             "Cannot list processing jobs. Check Docker access and whether the Docker daemon is running."
         )
-    jobs, warnings = [], []
     for cid in listing.stdout.split():
         inspected = run("inspect", "--format", INSPECT, cid)
         if inspected.returncode:
@@ -147,7 +168,13 @@ def collect(*, project="ruslex-processing", run=docker):
             "created",
         } or not task(container.get("command")):
             continue
-        logs = run("logs", "--tail", "100", cid)
+        yield container
+
+
+def collect(*, project="ruslex-processing", run=docker):
+    jobs, warnings = [], []
+    for container in containers(project, run):
+        logs = run("logs", "--tail", "100", container["id"])
         if logs.returncode:
             warnings.append(
                 f"Batch progress unavailable for {container['name'].lstrip('/')}"
@@ -165,14 +192,99 @@ def collect(*, project="ruslex-processing", run=docker):
     }
 
 
+def watch_rebuild(project, root, *, run=docker, wait=subprocess.Popen):
+    """Observe a pre-monitor rebuild. No exec, attach, worker signals or model calls."""
+    targets = [
+        c
+        for c in containers(project, run)
+        if c["state"] == "running"
+        and c["command"][2:4] == ["processing.learner_senses", "full"]
+        and any(
+            m["Destination"] == "/work"
+            and m["Type"] == "bind"
+            and Path(m["Source"]).resolve() == root.resolve()
+            for m in c["mounts"]
+        )
+    ]
+    if len(targets) != 1:
+        raise RuntimeError(
+            f"Expected one running full rebuild for this installation, found {len(targets)}. Check ./process.sh jobs."
+        )
+    target = targets[0]
+    if "processing.launch" in (target.get("entrypoint") or []):
+        print("This worker already reports directly to Processing.")
+        return
+    cid = target["id"]
+    if not re.fullmatch(r"[0-9a-f]{64}", cid):
+        raise ValueError("Invalid Docker container ID")
+    os.environ["RUSLEX_STATUS_DIR"] = str(root / "status")
+    # Docker emits nanoseconds. Python 3.10 accepts at most microseconds.
+    stamp = datetime.fromisoformat(target["started_at"][:19] + "+00:00")
+    run_id = stamp.strftime("%Y%m%dT%H%M%S.%fZ-") + cid[:12]
+    info = task(target["command"])
+    monitor.start(run_id, info)
+    monitor.event("Following terminal progress from an older worker")
+    print("Reporting to Processing. Ctrl+C stops only the watcher.", flush=True)
+    # Register before reading logs so --rm cannot hide a normal exit code.
+    waiter = wait(["docker", "wait", cid], stdout=subprocess.PIPE, text=True)
+    try:
+        while True:
+            logs = run("logs", "--tail", "100", cid)
+            if logs.returncode == 0:
+                job = describe(
+                    target, logs.stdout + "\n" + logs.stderr, now=time.time()
+                )
+                retry = job["provider_retry_at"]
+                changes = dict(
+                    state="waiting" if retry else "running",
+                    next=None,
+                    retry_at=(
+                        datetime.fromisoformat(retry).timestamp() if retry else None
+                    ),
+                )
+                if job["completed"] is not None:
+                    changes.update({k: job[k] for k in ("stage", "completed", "total")})
+                monitor.publish(**changes)
+            else:
+                monitor.publish(
+                    next="Progress unavailable. Check the original terminal."
+                )
+            try:
+                output, _ = waiter.communicate(timeout=10)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        if waiter.returncode or not output.strip().isdigit():
+            raise RuntimeError(
+                "Could not verify the rebuild exit. Check the original terminal."
+            )
+        code = int(output)
+        if code == 0:
+            # Old workers log every 20 items and may omit the final partial batch.
+            monitor.stage("Comparison ready")
+        monitor.finish(code)
+        if code == 0:
+            monitor.publish(next="Open Review inbox → Sense comparison.")
+    except BaseException:
+        monitor.publish(
+            state="stopped_or_unreachable",
+            next="Watcher stopped. Check the original rebuild terminal.",
+        )
+        raise
+    finally:
+        if waiter.poll() is None:
+            waiter.terminate()  # Local docker wait client only.
+            waiter.communicate()
+
+
 def clean(value):
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", str(value))
 
 
 def format_jobs(report):
     if not report["jobs"]:
-        return "No active Ruslex AI processing jobs."
-    lines = [f"Active Ruslex AI jobs: {report['active_jobs']}"]
+        return "No active Ruslex processing jobs."
+    lines = [f"Active Ruslex processing jobs: {report['active_jobs']}"]
     for job in report["jobs"]:
         lines.extend(
             [
@@ -199,7 +311,7 @@ def format_jobs(report):
             lines.append("  Mode: dry run")
         if job["provider_retry_at"]:
             lines.append(f"  Provider cooldown until (UTC): {job['provider_retry_at']}")
-        if not job["cooldown_readable"]:
+        if job["model"] and not job["cooldown_readable"]:
             lines.append(
                 "  Provider state unavailable; quota waits shown only when present in recent logs"
             )
@@ -216,14 +328,25 @@ def main(argv=None):
     parser.add_argument(
         "--project", default=os.environ.get("COMPOSE_PROJECT_NAME", "ruslex-processing")
     )
+    parser.add_argument(
+        "--watch-rebuild",
+        action="store_true",
+        help="Mirror an older full rebuild to Processing until it exits",
+    )
     args = parser.parse_args(argv)
     try:
+        if args.watch_rebuild:
+            from scripts.processing_logs import configured_root
+
+            return watch_rebuild(args.project, configured_root().parent)
         report = collect(project=args.project)
         print(
             json.dumps(report, indent=2, ensure_ascii=False)
             if args.json
             else format_jobs(report)
         )
+    except KeyboardInterrupt:
+        parser.exit(130, "Stopped observing. The worker is unaffected.\n")
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
         parser.exit(1, f"ERROR: {exc}\n")
 

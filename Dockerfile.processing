@@ -27,4 +27,5 @@ COPY backend/accounts/ /app/backend/accounts/
 COPY backend/siteconf/ /app/backend/siteconf/
 COPY backend/review_cli.py /app/backend/review_cli.py
 LABEL io.ruslex.storage.role="worker"
+ENTRYPOINT ["python", "-m", "processing.launch"]
 CMD ["python", "-m", "processing.cli", "--help"]

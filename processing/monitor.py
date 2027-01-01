@@ -1,6 +1,9 @@
 """Sanitized, read-only-to-web progress snapshots; never publish prompts/log files."""
 
+from contextlib import contextmanager
+from datetime import datetime, timezone
 import os
+import uuid
 import threading
 import time
 from pathlib import Path
@@ -23,7 +26,11 @@ def publish(**changes):
 
 def identity():
     with _lock:
-        return {k: _record.get(k) for k in ("id", "task", "workspace", "stage")} if _record else {}
+        return (
+            {k: _record.get(k) for k in ("id", "task", "workspace", "stage")}
+            if _record
+            else {}
+        )
 
 
 def start(run_id, info):
@@ -42,6 +49,12 @@ def start(run_id, info):
         "events": [],
     }
     publish()
+
+
+def stage(name, total=None, completed=0):
+    """Start a new stage without carrying counts from the previous one."""
+    publish(stage=name, total=total, completed=completed)
+    event(name)
 
 
 def event(message):
@@ -72,6 +85,9 @@ def finish(code):
         if code
         else ("paused" if unfinished else "completed")
     )
+    if state == "completed" and _record.get("stage") == "Preparing comparison":
+        publish(state=state, retry_at=None, next="Open Review inbox → Sense comparison.")
+        return
     publish(
         state=state,
         retry_at=None,
@@ -81,3 +97,36 @@ def finish(code):
             else "Inspect saved results / stage proposals."
         ),
     )
+
+
+@contextmanager
+def controller(root, title):
+    """Track host orchestration without recording prompts, stdin or confirmations."""
+    global _record
+    previous = os.environ.get("RUSLEX_STATUS_DIR")
+    os.environ["RUSLEX_STATUS_DIR"] = str(root)
+    run_id = (
+        datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ-") + uuid.uuid4().hex[:8]
+    )
+    stop = threading.Event()
+    pulse = threading.Thread(target=heartbeat, args=(stop,), daemon=True)
+    try:
+        start(run_id, {"processing": title})
+        pulse.start()
+        code = 1
+        try:
+            yield
+            code = 0
+        except KeyboardInterrupt:
+            code = 130
+            raise
+        finally:
+            stop.set()
+            pulse.join()
+            finish(code)
+    finally:
+        _record = None
+        if previous is None:
+            os.environ.pop("RUSLEX_STATUS_DIR", None)
+        else:
+            os.environ["RUSLEX_STATUS_DIR"] = previous

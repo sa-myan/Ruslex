@@ -13,6 +13,7 @@ import zipfile
 
 from lexicon_core import proofreading, repair, book_refs
 from . import ocr, visual_proof
+from . import monitor
 from .parallel import process_batches
 from .quality import lock
 from .review_models import model_id
@@ -109,6 +110,7 @@ def preview(jobs, root, model, workers, offline=False):
     if not jobs or len({(j["title"], j["number"]) for j in jobs}) != len(jobs):
         raise ValueError("Empty or duplicate pages")
     result = {}
+    monitor.stage("Verifying pages" if offline else "Proofreading pages", len(jobs))
     reused = failures = 0
 
     def produce(job):
@@ -126,6 +128,7 @@ def preview(jobs, root, model, workers, offline=False):
         row, hits = outcome
         reused += hits
         result[job["key"]] = row
+        monitor.publish(completed=len(result))
         # Avoid spending the rest of a book's quota on a systemic provider issue.
         failures = failures + 1 if row["status"] == "unverified" else 0
         if not offline and failures >= 3:

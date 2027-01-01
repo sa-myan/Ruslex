@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from lexicon_core.intelligent import read, save, validate_answer, RUN, MODEL
 from lexicon_core.repair import fingerprint
 from . import openrussian
+from . import monitor
 from .parallel import process_batches, workspace_writer
 from .provider import (
     opencode,
@@ -77,8 +78,11 @@ def infer(request, output, cache, provider=opencode):
         else:
             pending.append(task)
     reused = len(results)
+    monitor.publish(model=model)
+    monitor.stage("Review items", len(tasks), reused)
 
     def update():
+        monitor.publish(completed=len(results))
         save(
             output / "progress.json",
             dict(completed=len(results), total=len(tasks), reused=reused),

@@ -20,6 +20,7 @@ from . import corpus_senses as corpus, sense_trials as trials, prompts
 from .context_meanings import removed_sense_ids
 from . import expression_identity
 from .enrichment_merge import create_expression, verified_surfaces
+from . import monitor
 from .parallel import process_batches
 from .taxonomy import seed_tags
 from .validation import validate_pages
@@ -380,11 +381,13 @@ def prepare(
     elif tasks:
         print(f"Checking {len(tasks)} expression batches…", flush=True)
 
+    monitor.stage("Expression checks", len(tasks))
     checked = 0
 
     def save(data, result):
         nonlocal checked
         checked += 1
+        monitor.publish(completed=checked)
         if approved is None and (checked % 20 == 0 or checked == len(tasks)):
             print(f"Expression checks {checked}/{len(tasks)}", flush=True)
         proposal, problem, counts = result
@@ -469,10 +472,16 @@ def prepare(
     changes = []
     receipts = []
 
+    monitor.stage("Expression cards", len(additions))
+    finished = 0
+
     def finish(pair, answer):
+        nonlocal finished
         i, item = pair
-        if approved is None and (i % 20 == 0 or i == len(additions)):
-            print(f"Expression cards {i}/{len(additions)}", flush=True)
+        finished += 1
+        monitor.publish(completed=finished)
+        if approved is None and (finished % 20 == 0 or finished == len(additions)):
+            print(f"Expression cards {finished}/{len(additions)}", flush=True)
         stats["calls"] += answer["calls"]
         stats["cached_stages"] += answer["cached_stages"]
         name = item["lemma"]

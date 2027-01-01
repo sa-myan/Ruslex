@@ -15,6 +15,7 @@ from . import (
 )
 from . import context_meanings, review_check, review_models
 from .quality import lock
+from . import monitor
 from .parallel import process_batches
 from .provider import (
     requested_model_only,
@@ -472,6 +473,8 @@ def run(
             model = active["model"]
             strategy = active["strategy"]
             mode = "full"
+        monitor.publish(model=model)
+        monitor.stage("Selecting textbook passages")
         print("Reading dictionary and selecting textbook passages…", flush=True)
         with read_database(live) as db:
             db.execute("BEGIN")
@@ -500,6 +503,7 @@ def run(
         cache = work / "answers"
         result = {}
         stats = Counter()
+        monitor.stage("Learner entries", len(chosen))
         print(f"{mode} · {len(chosen)} entries · {model}", flush=True)
 
         def produce(word):
@@ -562,7 +566,7 @@ def run(
 
         reused_entries = set()
 
-        def save(word, answer):
+        def save(word, answer, *, entry=True):
             if answer["reused"]:
                 reused_entries.add(word["id"])
             stats["calls"] += answer.pop("calls")
@@ -597,7 +601,13 @@ def run(
                 links=len(word["links"]),
                 **answer,
             )
-            if len(result) % 20 == 0 or mode == "pilot":
+            if not entry:
+                return
+            monitor.publish(completed=len(result))
+            if len(result) % 20 == 0 or mode == "pilot" or len(result) == len(chosen):
+                monitor.event(
+                    f"{len(result)}/{len(chosen)} entries · {stats['calls']} calls · {stats['reused']} reused"
+                )
                 print(
                     f"{len(result)}/{len(chosen)} · {stats['calls']} calls · {stats['reused']} reused",
                     flush=True,
@@ -607,6 +617,7 @@ def run(
         rows = [result[w["id"]] for w in chosen]
         completion_report = None
         if strategy == "corpus" and mode == "full":
+            monitor.stage("Finding expressions")
             completion_report, staged = completion.stage(
                 live,
                 work,
@@ -627,7 +638,8 @@ def run(
                     raise ValueError(
                         "Entry list changed during the job. Resume the same command."
                     )
-                for word in chosen:
+                monitor.stage("Checking staged entries", len(chosen))
+                for number, word in enumerate(chosen, 1):
                     wid = word["id"]
                     if wid in actions:
                         if wid in result:
@@ -637,7 +649,7 @@ def run(
                             raise ValueError(
                                 "Expression evidence changed during rehearsal"
                             )
-                        save(word, answer)
+                        save(word, answer, entry=False)
                         result[wid]["completion"] = actions[wid]
                     else:
                         row = result[wid]
@@ -648,7 +660,10 @@ def run(
                                 "Entry changed during the job. Resume the same command."
                             )
                         row["editorial"] = index.match(word, row["fresh"])
+                    if number % 20 == 0 or number == len(chosen):
+                        monitor.publish(completed=number)
                 rows = [result[w["id"]] for w in chosen]
+        monitor.stage("Preparing comparison", len(chosen), len(chosen))
         queue = trials.queue(rows)
         affected = {q["entry"] for q in queue}
         for r in rows:
@@ -776,7 +791,10 @@ def publish(live, root, receipt, *, expression_backups=None):
             dependencies = learner_sources.dependencies(db, components=corpus_mode)
             if list(words) != [row["id"] for row in report["rows"]]:
                 raise ValueError("Entry list changed. Refresh the plan.")
-            for row in report["rows"]:
+            monitor.stage("Verifying release", len(report["rows"]))
+            for number, row in enumerate(report["rows"]):
+                if number % 20 == 0:
+                    monitor.publish(completed=number)
                 word = words[row["id"]]
                 if row["source"] != repair.fingerprint(word):
                     raise ValueError(f"Entry {row['id']} changed. Refresh the plan.")
@@ -860,6 +878,7 @@ def publish(live, root, receipt, *, expression_backups=None):
                     ),
                 )
                 count += 1
+            monitor.publish(completed=len(report["rows"]))
             if count != report["ready"]:
                 raise ValueError("Preview count changed")
             if not count and not retained:

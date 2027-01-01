@@ -52,9 +52,50 @@ reload the site in a signed-out browser window and try a direct page link.
 command. `./manage.sh update` remains as an alias for the old workflow but
 should not be used in scripts with ambiguous meaning.
 
+## Processing and live progress
+
+On the website, open **Processing** with the processing status permission.
+It refreshes every ten seconds while visible. Start and confirm work in the
+server terminal. The dashboard only reads sanitized snapshots. A completed
+preview does not publish a release. Open **Review inbox → Sense comparison**
+after a rebuild to inspect the saved plan.
+
+Build the processing image once with `./process.sh build` after updating.
+The existing website already accepts these snapshots. Worker, rehearsal and
+promoter jobs run through the image entry point, including commands invoked
+during imports. The import or review controller and its current worker stage
+may appear together. A stage without item counts still reports its heartbeat
+and outcome. Sense runs count learner entries, expression checks, expression
+cards and final verification separately. Progress can reset at a stage change.
+
+For a full rebuild started with the old image, update the checkout and run
+this in a **second** terminal. Leave the original job alone.
+
+```sh
+cd /srv/apps/ruslex
+./process.sh jobs
+tmux new-session -s ruslex-watch './process.sh jobs --watch-rebuild'
+```
+
+Detach with Ctrl+B then D. The watcher exits with the worker. It reads the
+container metadata, latest log counts and exit code. Only the dashboard
+snapshot is written. Older workers print every 20 entries, so updates can
+lag. The watcher cannot recover removed containers or create missing private
+logs. Ctrl+C in the watcher stops observation only. On a small VPS defer
+the image build until the worker finishes to avoid competing for RAM and
+disk. No website deployment, schema migration or model rerun is needed.
+
+For new processing code, use `python -m processing.NAME` or a
+`processing.cli` subcommand in the processing image. The shared launcher
+tracks both automatically. Label maps are optional. For exact counts use
+`monitor.stage("Stage name", total)` and `monitor.publish(completed=count)`
+after saving work. Never publish raw arguments, input text or provider
+output. Host-only orchestrators can use `monitor.controller`. Setup, login,
+help and status queries do not produce processing jobs.
+
 ## Active AI jobs
 
-`./process.sh jobs` lists active Ruslex AI processing containers, including jobs
+`./process.sh jobs` lists active Ruslex processing containers, including jobs
 launched with `background`, paronym `start`, and ordinary foreground commands
 that are still running. Each summary identifies the task, workspace, book/model
 when available, container state, current stage and latest batch counts from logs.
@@ -72,9 +113,9 @@ This command runs on the host using Python 3 and read-only Docker queries.
 Updating the checkout is sufficient; no image rebuild or job restart is needed.
 It never launches workers or changes their state. A Docker access failure is
 reported as an error, rather than as an empty job list. With no active jobs, it
-prints `No active Ruslex AI processing jobs.`
+prints `No active Ruslex processing jobs.`
 
-This is an inventory of the processing worker containers, not a history of
+This is an inventory of the processing module containers, not a history of
 completed jobs or an inventory of unrelated AI programs on the host. Auto-removed
 containers disappear on completion. Progress is the latest logged stage count;
 stages without batch logging show only the task/state. A shared provider cooldown
@@ -84,7 +125,7 @@ information is still shown. Use `--project NAME` for a custom Compose project na
 
 ## Persistent AI logs
 
-AI CLI runs started with the updated processing image write private logs and exit
+Processing module runs started with the updated image write private logs and exit
 metadata to `${DATA_ROOT}/processing/logs`. This applies to foreground commands,
 `background`, and paronym `start`. Reading logs runs on the host and does not
 require a container or image rebuild. Recording new runs requires rebuilding the

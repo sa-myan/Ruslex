@@ -74,7 +74,7 @@ class ProcessingJobsTests(unittest.TestCase):
         report = jobs.collect(run=docker)
         self.assertEqual(report["active_jobs"], 2)
         self.assertIn("label=com.docker.compose.project=ruslex-processing", calls[0])
-        self.assertIn("label=com.docker.compose.service=worker", calls[0])
+        self.assertNotIn("label=com.docker.compose.service=worker", calls[0])
         self.assertEqual(
             {r["processing"] for r in report["jobs"]},
             {"Paronym audit", "Book processing"},
@@ -85,7 +85,7 @@ class ProcessingJobsTests(unittest.TestCase):
         self.assertTrue(all(call[0] in {"ps", "inspect", "logs"} for call in calls))
         self.assertEqual(sum(call[0] == "logs" for call in calls), 2)
 
-    def test_all_ai_commands_are_identified_and_non_ai_commands_excluded(self):
+    def test_ai_and_offline_work_is_identified_but_diagnostics_excluded(self):
         for prefix, expected in jobs.TASKS.items():
             with self.subTest(prefix=prefix):
                 info = jobs.task(
@@ -103,10 +103,18 @@ class ProcessingJobsTests(unittest.TestCase):
                 self.assertEqual(info["workspace"], "workspace")
         for command in (
             ["opencode", "auth", "login"],
+            ["python", "-m", "processing.cli", "--help"],
+            ["python", "-m", "processing.antigravity", "auth"],
+        ):
+            self.assertIsNone(jobs.task(command))
+        for command in (
+            ["python", "-m", "processing.new_module", "private-source.zip"],
+            ["python", "-m", "processing.cli", "future-audit", "private-source.zip"],
             ["python", "-m", "processing.cli", "paronyms", "plan", "audit"],
             ["python", "-m", "processing.cli", "book-promote", "book", "--confirm"],
         ):
-            self.assertIsNone(jobs.task(command))
+            self.assertNotIn("private-source", json.dumps(jobs.task(command)))
+            self.assertIsNotNone(jobs.task(command))
 
     def test_saved_book_settings_and_shared_cooldowns_are_read_without_mutation(self):
         work = self.root / "book2"
@@ -193,7 +201,7 @@ class ProcessingJobsTests(unittest.TestCase):
         report = jobs.collect(run=disappeared)
         self.assertEqual(report["active_jobs"], 0)
         self.assertEqual(
-            jobs.format_jobs(report), "No active Ruslex AI processing jobs."
+            jobs.format_jobs(report), "No active Ruslex processing jobs."
         )
 
     def test_unavailable_logs_or_metadata_preserve_inventory(self):
@@ -233,7 +241,7 @@ class ProcessingJobsTests(unittest.TestCase):
             output = io.StringIO()
             with redirect_stdout(output):
                 jobs.main([])
-            self.assertIn("No active Ruslex AI processing jobs", output.getvalue())
+            self.assertIn("No active Ruslex processing jobs", output.getvalue())
 
     def test_real_host_launcher_reads_docker_inventory_without_a_worker_image(self):
         binary = self.root / "bin"

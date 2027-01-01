@@ -54,27 +54,85 @@ def option(args, name):
     return None
 
 
+# Labels only. Recognition never depends on adding a task here.
+MODULES = {
+    "learner_senses": "Learner senses",
+    "proofread": "OCR proofreading",
+    "review_check": "Previous decisions",
+    "ocr_cleanup": "OCR cleanup",
+    "intelligent_worker": "Intelligent review",
+}
+STEPS = {
+    "full": "full rebuild",
+    "refresh": "book refresh",
+    "corpus": "corpus pilot",
+    "compare": "comparison",
+    "pilot": "pilot",
+    "publish": "publish",
+    "disable": "disable",
+    "preview": "preview",
+    "activate": "activate",
+    "apply": "apply",
+    "inspect": "inspect",
+    "advise": "advice",
+    "stage": "book staging",
+    "infer": "second pass",
+    "rehearse": "rehearsal",
+    "plan": "plan",
+    "prepare": "prepare",
+    "run": "run",
+    "scan": "scan",
+}
+
+
 def task(command):
-    if not isinstance(command, list):
+    """Describe a processing invocation without exposing arbitrary arguments."""
+    if (
+        not isinstance(command, list)
+        or len(command) < 3
+        or command[0] not in ("python", "python3")
+        or command[1] != "-m"
+        or not re.fullmatch(r"processing\.[a-zA-Z0-9_.]+", command[2])
+    ):
         return None
-    for index in range(len(command) - 1):
-        if command[index : index + 2] == ["-m", "processing.cli"]:
-            args = command[index + 2 :]
-            for prefix, label in TASKS.items():
-                if args[: len(prefix)] == list(prefix):
-                    tail = args[len(prefix) :]
-                    return {
-                        "task": prefix[0],
-                        "processing": label,
-                        "workspace": (
-                            tail[0] if tail and not tail[0].startswith("-") else None
-                        ),
-                        "book": option(tail, "--book"),
-                        "model": option(tail, "--model"),
-                        "verify_model": option(tail, "--verify-model"),
-                        "dry_run": "--dry-run" in tail,
-                    }
-    return None
+    module = command[2].split(".", 1)[1]
+    args = command[3:]
+    if module in ("antigravity", "launch") or "--help" in args or "-h" in args:
+        return None
+    workspace = None
+    if module == "cli":
+        if not args or not re.fullmatch(r"[a-z][a-z0-9_-]*", args[0]):
+            return None
+        name, *tail = args
+        if name in ("inventory", "status") or tail[:1] == ["status"]:
+            return None
+        label = name.replace("-", " ").capitalize()
+        for prefix, title in TASKS.items():
+            if args[: len(prefix)] == list(prefix):
+                label = title
+                rest = args[len(prefix) :]
+                if rest and re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_-]{0,119}", rest[0]):
+                    workspace = rest[0]
+                break
+        else:
+            if tail and tail[0] in STEPS:
+                label += " · " + STEPS[tail[0]]
+    else:
+        name = module.replace("_", "-").replace(".", "-")
+        label = MODULES.get(module, name.replace("-", " ").capitalize())
+        if args and args[0] in STEPS:
+            label += " · " + STEPS[args[0]]
+            if module == "learner_senses":
+                name = "senses-" + args[0]
+    return dict(
+        task=name,
+        processing=label,
+        workspace=workspace,
+        book=option(args, "--book"),
+        model=option(args, "--model"),
+        verify_model=option(args, "--verify-model"),
+        dry_run="--dry-run" in args,
+    )
 
 
 def log_root():
@@ -185,9 +243,9 @@ class _FileHandler(RotatingFileHandler):
         raise  # Logging failures must stop work rather than hide a missing log.
 
 
-def run_logged(main, *, argv=None, root=None):
+def run_logged(main, *, argv=None, root=None, info=None):
     args = sys.argv[1:] if argv is None else argv
-    info = task(["python", "-m", "processing.cli", *args])
+    info = info or task(["python", "-m", "processing.cli", *args])
     if info is None:
         return main()
     root = log_root() if root is None else root
