@@ -250,3 +250,27 @@ it('separates case government, linked terms, formulas and abbreviation grammar',
     expect([...document.querySelectorAll('a')].some(a => a.textContent?.includes('мощность облучения'))).toBe(false);
   } finally { await unmount(view); }
 });
+
+it('previews expression additions separately from held meanings and links to real components only', async () => {
+  vi.mocked(request).mockResolvedValue({
+    available: true, mode: 'full', strategy: 'corpus', total: 1, matches: 1,
+    ready: 1, held: 0, revision: '123456789abc', model: 'astra', calls: 4, reused: 0,
+    preferences: {}, added_uses: 1, added_senses: 1, reference_uses: 0, unchanged: 0,
+    expression_completion: {created: 1, updated: 0, links: 2, references: 1,
+      held: 1, issues: [['друг друга','uncertain identification']]},
+    rows: [{id: 333, lemma: 'мощность дозы', pos: 'NOUN', selection: 'C', action: 'add',
+      before: [], completion: {action: 'create', components: [1, 2], words: ['мощность','доза'], pages: [4]},
+      passages: 1, fresh: {stress: '', reason: '', senses: []}}]
+  });
+  const view = mount(SenseComparison, {target: document.body});
+  try {
+    flushSync();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Expression completion'));
+    expect(document.body.textContent).toContain('New expression');
+    expect(document.body.textContent).toContain('uncertain identification');
+    expect(document.querySelector('a[href="/word/333"]')).toBeFalsy();
+    expect(document.querySelector('a[href="/word/2"]')).toBeTruthy();
+    [...document.querySelectorAll('button')].find(b => b.textContent?.includes('Inspect expression changes'))!.click();
+    await vi.waitFor(() => expect(vi.mocked(request).mock.calls.at(-1)?.[0]).toContain('filter=expressions'));
+  } finally { await unmount(view); }
+});

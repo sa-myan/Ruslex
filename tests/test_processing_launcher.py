@@ -90,6 +90,16 @@ class ProcessingLauncherTest(unittest.TestCase):
             self.log_lines()[-1],
         )
 
+    def test_only_confirmed_expression_release_uses_offline_writer(self):
+        self.assertEqual(self.run_command("senses", "publish", "--confirm", "a"*64,
+                                         "--include-expressions").returncode, 0)
+        self.assertIn("promoter python -m processing.learner_senses publish", self.log_lines()[-1])
+        self.env["RUSLEX_GUIDED_MODEL"]="fixture/book"
+        self.env["RUSLEX_REVIEWED_BOOK"]="f"*64
+        result=self.run_command("book-finish","import_x","--confirm","--workers","1")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertTrue(any("identity-audit run import_x --scope imported --model fixture/book" in line for line in self.log_lines()))
+
     def test_review_checks_default_to_no_network_or_writes(self):
         result = self.run_command("review-check")
         self.assertEqual(result.returncode, 0, result.stderr)

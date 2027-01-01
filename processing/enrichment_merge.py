@@ -90,6 +90,50 @@ def _staged_expressions(stage: Path, source: Path):
     return pages, expressions
 
 
+def verified_surfaces(expression, pages):
+    from lexicon_core.book_refs import contains_surface, surface_tokens
+    lemma, pos = expression["lemma"].strip().lower(), expression["pos"]
+    attestations = [
+        a for a in expression["attestations"]
+        if word_usage.compatible(lemma, pos, a["surface"])
+        and contains_surface(surface_tokens(pages[a["page_id"]]), surface_tokens(a["surface"]))
+    ]
+    return attestations
+
+
+def create_expression(db, expression, statistics, missing_words, *, resolved=None, distinct=sense_content.distinct):
+    """One writer for page discovery and evidence-backed completion."""
+    lemma, pos = expression["lemma"].strip().lower(), expression["pos"]
+    expression_id = db.execute(
+        """INSERT INTO lexemes
+        (lemma,pos,entry_type,human_status) VALUES(?,?,'expression','followup')""",
+        (lemma, pos),
+    ).lastrowid
+    senses, _ = distinct(expression["senses"])
+    insert_senses(db, expression_id, senses, model=expression.get("actual_model", ""))
+    parts = word_usage.spelling(lemma).split()
+    for position, component in enumerate(expression["components"], start=1):
+        base = word_usage.component_lemma(
+            component["lemma"], component["pos"], component["surface"],
+            expression=lemma, position=position,
+        )
+        if base is None or (base != component["lemma"] and (
+            position > len(parts) or parts[position - 1] != word_usage.spelling(component["surface"])
+        )):
+            statistics["held_components"] = statistics.get("held_components", 0) + 1
+            continue
+        word_id = (resolved[position - 1] if resolved is not None
+                   else find_or_add_word(db, base, component["pos"], missing_words))
+        if word_id is None:
+            continue
+        db.execute(
+            """INSERT INTO expression_components
+            (expression_id,word_id,position,surface) VALUES (?,?,?,?)""",
+            (expression_id, word_id, position, russian_text.generated(component["surface"])),
+        )
+    return expression_id
+
+
 def apply_enrichment(workspace: Path) -> dict:
     """Safely insert missing senses/expressions in workspace candidate only."""
     stage = workspace / "enrichment"
@@ -209,17 +253,13 @@ def apply_enrichment(workspace: Path) -> dict:
                         continue
                     relation = dict(relation, source_sense_index=owners[indices[index]])
                 suggestions.append({"lexeme_id": entry_id, **relation})
-        from lexicon_core.book_refs import contains_surface, surface_tokens
         aliases = expression_identity.aliases(db, lexical.entries(db))
+        owners, protected, _, observed = expression_identity.registry(db)
         # Insert classified expressions first so generic proposals in the same
         # batch can reuse them even when OTHER sorts before VERB.
         for lemma, pos in sorted(expressions, key=lambda k: (k[0], k[1] == "OTHER", k[1])):
-            expression = expressions[lemma, pos]
-            attestations = [
-                a for a in expression["attestations"]
-                if word_usage.compatible(lemma, pos, a["surface"])
-                and contains_surface(surface_tokens(pages[a["page_id"]]), surface_tokens(a["surface"]))
-            ]
+            expression = dict(expressions[lemma, pos], lemma=lemma, pos=pos)
+            attestations = verified_surfaces(expression, pages)
             held = len(expression["attestations"]) - len(attestations)
             if held:
                 statistics["held_expression_passages"] = statistics.get("held_expression_passages", 0) + held
@@ -235,6 +275,12 @@ def apply_enrichment(workspace: Path) -> dict:
                 row = expression_identity.classified_owner(
                     db, lemma, expression["senses"], row, aliases, removed
                 )
+            key = expression_identity.spelling(lemma)
+            if not row and (key in protected or owners[key] or observed[key]):
+                # A different POS or an inflected spelling alone never
+                # warrants creating a second owner for an existing phrase.
+                statistics["held_expression_identities"] = statistics.get("held_expression_identities", 0) + 1
+                continue
             if row and row["entry_type"] != "expression":
                 raise ValueError(
                     f"Expression conflicts with a word entry: {lemma}/{pos}"
@@ -242,35 +288,12 @@ def apply_enrichment(workspace: Path) -> dict:
             if row:
                 expression_id = row["id"]
             else:
-                expression_id = db.execute(
-                    """INSERT INTO lexemes
-                    (lemma,pos,entry_type,human_status) VALUES(?,?,'expression','followup')""",
-                    (lemma, pos),
-                ).lastrowid
-                senses, _ = distinct_senses(expression["senses"])
-                insert_senses(db, expression_id, senses, model=expression.get("actual_model", ""))
-                parts = word_usage.spelling(lemma).split()
-                for position, component in enumerate(expression["components"], start=1):
-                    base = word_usage.component_lemma(
-                        component["lemma"], component["pos"], component["surface"],
-                        expression=lemma, position=position,
-                    )
-                    if base is None or (base != component["lemma"] and (
-                        position > len(parts) or parts[position - 1] != word_usage.spelling(component["surface"])
-                    )):
-                        statistics["held_components"] = statistics.get("held_components", 0) + 1
-                        continue
-                    word_id = find_or_add_word(db, base, component["pos"], missing_words)
-                    if word_id is None:
-                        continue
-                    db.execute(
-                        """INSERT INTO expression_components
-                        (expression_id,word_id,position,surface) VALUES (?,?,?,?)""",
-                        (expression_id, word_id, position, russian_text.generated(component["surface"])),
-                    )
+                expression_id = create_expression(db, expression, statistics, missing_words, distinct=distinct_senses)
+                owners[key].append((expression_id, pos))
                 statistics["new_expressions"] += 1
             for attestation in attestations:
                 page_id, surface = attestation["page_id"], attestation["surface"]
+                observed[expression_identity.spelling(surface)].add(expression_id)
                 current = db.execute(
                     "SELECT markdown FROM pages WHERE id=?", (page_id,)
                 ).fetchone()

@@ -126,12 +126,35 @@ finish_dictionary() {
   return 1
 }
 
-# The first published release enables incremental, preview-only maintenance.
+# Only a published release authorizes an incremental preparation.
 refresh_learner_senses() {
   state_path=$(state_directory)
-  if [ -f "${state_path%/state}/status/learner/active.json" ]; then
+  if [ ! -f "${state_path%/state}/status/learner/active.json" ]; then
+    echo 'No active learner release. Book saved. Publish a reviewed corpus plan to enable incremental cards.'
+    return 0
+  fi
+  if [ -n "${RUSLEX_GUIDED_MODEL:-}" ] && [ -t 0 ]; then
+    if ! receipt=$(compose run --rm --no-deps -T worker python -m processing.learner_senses refresh --workers "$1" --receipt); then
+      echo 'Book saved. Card refresh incomplete. Resume with ./process.sh senses refresh.' >&2
+      return 0
+    fi
+    case "$receipt" in
+      *+) revision=${receipt%+}; label='PUBLISH WITH EXPRESSIONS'; set -- --include-expressions ;;
+      *) revision=$receipt; label='PUBLISH'; set -- ;;
+    esac
+    case "$revision" in *[!a-f0-9]*) echo 'Check the saved preview before publishing.' >&2; return 0 ;; esac
+    [ "${#revision}" -eq 64 ] || return 0
+    printf 'Review the refreshed cards on the site. Type %s to save this revision, or Enter to leave it staged > ' "$label"
+    IFS= read -r answer || answer=''
+    if [ "$answer" = "$label" ]; then
+      ./process.sh senses publish --confirm "$revision" "$@" ||
+        echo 'Book saved. Card publication incomplete. Inspect the preview and retry publication separately.' >&2
+    else
+      echo 'Book saved. Refreshed cards remain staged.'
+    fi
+  else
     compose run --rm --no-deps -T worker python -m processing.learner_senses refresh --workers "$1" ||
-      echo 'Book saved. Resume the separate sense comparison with ./process.sh senses refresh.' >&2
+      echo 'Book saved. Card refresh incomplete. Resume with ./process.sh senses refresh.' >&2
   fi
 }
 
@@ -144,8 +167,14 @@ case "$command" in
         ensure_state
         compose run --rm --no-deps -T worker python -m processing.learner_senses "$@" ;;
       publish|disable)
-        compose run --rm --no-deps -T rehearsal python -m processing.learner_senses "$@" ;;
-      *) echo 'Usage: ./process.sh senses {compare|corpus|pilot|full --strategy corpus|best|fresh|revised --approve REV|refresh|publish --confirm REV|disable --confirm REV}' >&2; exit 2 ;;
+        service=rehearsal
+        if [ "$1" = publish ]; then
+          for option in "$@"; do
+            if [ "$option" = --include-expressions ]; then service=promoter; fi
+          done
+        fi
+        compose run --rm --no-deps -T "$service" python -m processing.learner_senses "$@" ;;
+      *) echo 'Usage: ./process.sh senses {compare|corpus|pilot|full --strategy corpus|best|fresh|revised --approve REV|refresh|publish --confirm REV [--include-expressions]|disable --confirm REV}' >&2; exit 2 ;;
     esac
     ;;
   review-check)
@@ -544,6 +573,7 @@ case "$command" in
     done
     if [ -z "$reference_model" ]; then
       reference_model=${RUSLEX_REFERENCE_MODEL-$(sed -n 's/^RUSLEX_REFERENCE_MODEL=//p' .env | tail -n 1)}
+      reference_model=${reference_model:-${RUSLEX_GUIDED_MODEL:-}}
       if [ -n "$reference_model" ]; then check_reference_model "$reference_model"; fi
     fi
     # Do not override the independent models recorded by book-run.
@@ -592,12 +622,12 @@ case "$command" in
     compose run --rm --no-deps promoter python -m processing.cli promote "$@"
     ;;
   help|-h|--help)
-    echo 'senses {compare|corpus|pilot|full --strategy corpus|best|fresh|revised --approve REV|refresh|publish --confirm REV|disable --confirm REV}'
+    echo 'senses {compare|corpus|pilot|full --strategy corpus|best|fresh|revised --approve REV|refresh|publish --confirm REV [--include-expressions]|disable --confirm REV}'
     echo 'review-check [--ask PROVIDER/MODEL]  Check coverage and past decisions, optionally prepare a second pass'
     echo 'proofread [PDF_PACK.zip] [--sample | --preview] [--details] [--workers 1|2] [--model PROVIDER/MODEL]'
     echo 'ocr-cleanup [--preview] [--offline | --model PROVIDER/MODEL] [--details]'
     echo 'intelligent-review [run|batch|list|status|show|select|apply|ask|resume|rebuild|promote|corrections|correct] --help'
-    echo 'book-import OCR --title TITLE --model PROVIDER/MODEL [--workers 1|2|3]'
+    echo 'book-import OCR --title TITLE --model PROVIDER/MODEL [--workers 1|2|3] [--guided]'
     echo 'book-finish NAME --confirm [--model PROVIDER/MODEL] [--workers 1|2|3]'
     echo 'Server workflow: dictionary-finish --confirm [--reuse NAME] [--model PROVIDER/MODEL] [--workers 1|2|3]'
     ensure_state

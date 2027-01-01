@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from lexicon_core import book_refs, lexical, repair
+from lexicon_core import book_refs, learner_usage, lexical, repair, word_usage
 from . import quantity_repair
 
 
@@ -150,3 +150,38 @@ def classified_owner(db, lemma, senses, existing, links, removed):
         )
     }
     return row if incoming <= known else existing
+
+
+def spelling(text):
+    return learner_usage.phrase_key(word_usage.spelling(text))
+
+
+def registry(db):
+    """Shared owners and editorial vetoes for both expression discovery paths."""
+    owners = defaultdict(list)
+    protected = set()
+    for wid, lemma, pos, kind, status in db.execute(
+        "SELECT id,lemma,pos,entry_type,human_status FROM lexemes WHERE "
+        "entry_type='expression' OR instr(lemma,' ')>0 ORDER BY id"
+    ):
+        key = spelling(lemma)
+        if status == "hidden" or kind != "expression":
+            protected.add(key)
+        else:
+            owners[key].append((wid, pos))
+    if repair.installed(db):
+        protected.update(
+            spelling(r[0]) for r in db.execute(
+                "SELECT lemma FROM _rx_deleted WHERE instr(lemma,' ')>0"
+            )
+        )
+    known = defaultdict(set)
+    observed = defaultdict(set)
+    for wid, pid, surface in db.execute(
+        f"SELECT o.lexeme_id,o.page_id,o.surface FROM {book_refs.occurrence_table(db)} o "
+        "JOIN lexemes l ON l.id=o.lexeme_id WHERE l.entry_type='expression' AND l.human_status!='hidden'"
+    ):
+        key = spelling(surface)
+        known[wid].add((pid, key))
+        observed[key].add(wid)
+    return owners, protected, known, observed

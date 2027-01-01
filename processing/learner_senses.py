@@ -1,4 +1,4 @@
-"""Sample first. Publish only a reversible reading view, never rewrite dictionary data."""
+"""Preview reading cards and optional append-only expression additions."""
 
 import argparse
 from collections import Counter
@@ -11,6 +11,7 @@ from . import (
     sense_trials as trials,
     learner_editor,
     abbreviations,
+    expression_completion as completion,
 )
 from . import context_meanings, review_check, review_models
 from .quality import lock
@@ -22,7 +23,7 @@ from .provider import (
     ModelResponseError,
     ContextLimit,
 )
-from .storage import read_database, atomic_json
+from .storage import read_database, write_database, atomic_json
 
 DEFAULT = "openai/gpt-6.3-astra"
 LIMIT = 48
@@ -371,9 +372,10 @@ def propose(word, model, cache, provider):
 
 
 def revision_of(report):
-    return repair.fingerprint(
-        {k: report[k] for k in ("mode", "model", "version", "strategy", "rows")}
-    )
+    keys = ["mode", "model", "version", "strategy", "rows"]
+    if "expression_completion" in report:
+        keys.append("expression_completion")
+    return repair.fingerprint({k: report[k] for k in keys})
 
 
 def approved(path, receipt, mode):
@@ -558,7 +560,11 @@ def run(
                 passages=len(passages),
             )
 
+        reused_entries = set()
+
         def save(word, answer):
+            if answer["reused"]:
+                reused_entries.add(word["id"])
             stats["calls"] += answer.pop("calls")
             stats["reused"] += answer.pop("reused")
             stats["cached_stages"] += answer.pop("cached_stages")
@@ -599,6 +605,50 @@ def run(
 
         process_batches(chosen, workers=workers, produce=produce, save=save)
         rows = [result[w["id"]] for w in chosen]
+        completion_report = None
+        if strategy == "corpus" and mode == "full":
+            completion_report, staged = completion.stage(
+                live,
+                work,
+                rows,
+                status,
+                active,
+                model,
+                cache,
+                lambda prompt, selected: ask(prompt, selected, provider),
+                workers,
+                stats,
+                lambda db: inputs(db, root, exhaustive=True),
+            )
+            if staged:
+                actions, (words, evidence, index) = staged
+                chosen = list(words.values())
+                if set(words) != set(result) | set(actions):
+                    raise ValueError(
+                        "Entry list changed during the job. Resume the same command."
+                    )
+                for word in chosen:
+                    wid = word["id"]
+                    if wid in actions:
+                        if wid in result:
+                            stats["reused"] -= int(wid in reused_entries)
+                        answer = produce(word)
+                        if answer["hold"]:
+                            raise ValueError(
+                                "Expression evidence changed during rehearsal"
+                            )
+                        save(word, answer)
+                        result[wid]["completion"] = actions[wid]
+                    else:
+                        row = result[wid]
+                        if row["source"] != repair.fingerprint(word) or row[
+                            "evidence_key"
+                        ] != learner_sources.source_key(word, evidence.get(wid, [])):
+                            raise ValueError(
+                                "Entry changed during the job. Resume the same command."
+                            )
+                        row["editorial"] = index.match(word, row["fresh"])
+                rows = [result[w["id"]] for w in chosen]
         queue = trials.queue(rows)
         affected = {q["entry"] for q in queue}
         for r in rows:
@@ -654,6 +704,8 @@ def run(
                 ),
                 unchanged=sum(r["action"] == "keep" for r in rows),
             )
+        if completion_report is not None:
+            report["expression_completion"] = completion_report
         report["revision"] = revision_of(report)
         atomic_json(
             work / "queues" / (report["revision"] + ".json"),
@@ -670,6 +722,15 @@ def run(
         atomic_json(status / (mode + ".json"), report)
         atomic_json(status / "latest.json", dict(mode=mode))
         summary = {k: v for k, v in report.items() if k != "rows"}
+        if completion_report is not None:
+            summary["expression_completion"] = {
+                k: v
+                for k, v in completion_report.items()
+                if k not in {"issues", "requests", "digest", "baseline"}
+            }
+            summary["expression_completion"]["held_sample"] = completion_report[
+                "issues"
+            ][:8]
         if strategy == "corpus" and mode == "pilot":
             summary["focus"] = [
                 learner_editor.summary(r) for r in rows if r["lemma"] in FOCUS
@@ -677,7 +738,7 @@ def run(
         return summary
 
 
-def publish(live, root, receipt):
+def publish(live, root, receipt, *, expression_backups=None):
     work = root / "audits" / "learner"
     status = root / "status" / "learner"
     with lock(work):
@@ -687,8 +748,30 @@ def publish(live, root, receipt):
         count = retained = 0
         corpus_mode = report["strategy"] == "corpus"
         active = corpus.active_release(status)
-        with read_database(live) as db:
-            db.execute("BEGIN")
+        plan = report.get("expression_completion", {})
+        writing = bool(plan.get("requests"))
+        if writing and (not corpus_mode or expression_backups is None):
+            raise ValueError(
+                "This plan includes dictionary additions. Review them and use --include-expressions."
+            )
+        if writing:
+            from .pronunciations import _backup, _check
+
+            if active.get("revision") == revision:
+                raise ValueError("This release is already active.")
+            backup = _backup(live, expression_backups, "learner-expressions")
+            print(f"Backup {backup}", flush=True)
+        with write_database(live) if writing else read_database(live) as db:
+            db.execute("BEGIN IMMEDIATE" if writing else "BEGIN")
+            if writing:
+                # If activation was interrupted after SQLite committed, only a
+                # byte-for-byte equivalent logical state can resume activation.
+                pending = folder / "installed.json"
+                if not pending.is_file() or json.loads(pending.read_text())[
+                    "after"
+                ] != completion.baseline(db):
+                    completion.replay(db, report, status, active, work / "answers")
+                _check(db)
             words, evidence, index = inputs(db, root, exhaustive=corpus_mode)
             dependencies = learner_sources.dependencies(db, components=corpus_mode)
             if list(words) != [row["id"] for row in report["rows"]]:
@@ -777,12 +860,14 @@ def publish(live, root, receipt):
                     ),
                 )
                 count += 1
-        if count != report["ready"]:
-            raise ValueError("Preview count changed")
-        if not count and not retained:
-            raise ValueError("No eligible changes.")
-        if corpus_mode:
-            corpus.search_index(folder, words)
+            if count != report["ready"]:
+                raise ValueError("Preview count changed")
+            if not count and not retained:
+                raise ValueError("No eligible changes.")
+            if corpus_mode:
+                corpus.search_index(folder, words)
+            if writing:
+                atomic_json(pending, dict(after=completion.baseline(db)))
         atomic_json(
             status / "active.json",
             dict(
@@ -794,6 +879,15 @@ def publish(live, root, receipt):
         )
         return dict(
             learner_cards=count + retained,
+            **(
+                dict(
+                    expressions_created=plan["created"],
+                    expressions_extended=plan["updated"],
+                    backup=str(backup),
+                )
+                if writing
+                else {}
+            ),
             revision=revision,
             **({"retained": retained} if corpus_mode else {}),
         )
@@ -810,7 +904,27 @@ def main():
     parser.add_argument("--strategy", choices=["revised", "fresh", "best", "corpus"])
     parser.add_argument("--approve")
     parser.add_argument("--confirm")
+    parser.add_argument("--include-expressions", action="store_true")
+    parser.add_argument("--receipt", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.receipt:
+        if args.step != "refresh":
+            parser.error("--receipt requires refresh")
+        import sys
+        from contextlib import redirect_stdout
+
+        with redirect_stdout(sys.stderr):
+            result = execute(args, parser)
+        plan = result.get("expression_completion", {})
+        print(
+            result["revision"]
+            + ("+" if plan.get("links") or plan.get("references") else "")
+        )
+    else:
+        execute(args, parser)
+
+
+def execute(args, parser):
     root, live = review_check.ROOT, review_check.LIVE
     if bool(args.strategy) != (args.step == "full"):
         parser.error("Choose --strategy corpus, best, fresh or revised for full only.")
@@ -820,8 +934,17 @@ def main():
         parser.error(
             "Full requires --approve PILOT_REVISION. Publish and disable require --confirm REVISION."
         )
+    if args.include_expressions and args.step != "publish":
+        parser.error("--include-expressions applies only to publish")
     if args.step == "publish":
-        result = publish(live, root, args.confirm)
+        from pathlib import Path
+
+        result = publish(
+            live,
+            root,
+            args.confirm,
+            expression_backups=Path("/backups") if args.include_expressions else None,
+        )
     elif args.step == "disable":
         with lock(root / "audits" / "learner"):
             pointer = root / "status" / "learner" / "active.json"
@@ -842,7 +965,26 @@ def main():
             strategy=args.strategy or "best",
         )
         print("Open Review inbox → Sense comparison")
-    print(json.dumps(dict(**result, live_mutation="none"), indent=2))
+        if result["mode"] == "full":
+            extra = (
+                " --include-expressions"
+                if result.get("expression_completion", {}).get("links")
+                or result.get("expression_completion", {}).get("references")
+                else ""
+            )
+            print(
+                f"After review: ./process.sh senses publish --confirm {result['revision']}{extra}"
+            )
+    print(
+        json.dumps(
+            dict(
+                **result,
+                live_mutation="append_expressions" if "backup" in result else "none",
+            ),
+            indent=2,
+        )
+    )
+    return result
 
 
 if __name__ == "__main__":

@@ -52,6 +52,11 @@ def parse(argv):
         flags(parser)
         model(parser)
         parser.add_argument(
+            "--guided",
+            action="store_true",
+            help="Review the import and refreshed cards in one terminal session. Authorizes reference checks with the book model if no reference model is configured.",
+        )
+        parser.add_argument(
             "source", type=Path, help="Host OCR file (ZIP, Markdown or JSON)"
         )
         parser.add_argument("--title", required=True)
@@ -132,6 +137,8 @@ def parse(argv):
         ):
             p = add(action, desc)
             revision(p)
+            if action == "promote":
+                p.add_argument("--guided", action="store_true")
             p.add_argument("--confirm", required=True)
         add("corrections", "Review source corrections and page evidence", False)
         p = add("correct", "Apply one verified source correction", False)
@@ -141,6 +148,9 @@ def parse(argv):
         p.add_argument("--confirm", required=True)
     options = vars(parser.parse_args(args))
     machine = options.pop("json")
+    guided = options.pop("guided", False)
+    if guided and machine:
+        parser.error("Use --guided in an interactive terminal without --json")
     source = options.pop("source", None)
     if options.get("uid") and not UID.fullmatch(options["uid"]):
         parser.error("Use the exact saved run ID")
@@ -183,6 +193,8 @@ def parse(argv):
         options["config"] = dict(
             **config, model=ask or saved_model or DEFAULT_MODEL, escalate=bool(ask)
         )
+    if guided:
+        options["guided"] = True
     return options, source, machine
 
 
@@ -264,7 +276,11 @@ def external(uid, phase):
             "--confirm",
             "--workers",
             str(workers),
-            env={**os.environ, "RUSLEX_REVIEWED_BOOK": stamp},
+            env={
+                **os.environ,
+                "RUSLEX_REVIEWED_BOOK": stamp,
+                "RUSLEX_GUIDED_MODEL": phase.get("guided_model", ""),
+            },
             stdout=sys.stderr,
         )
     elif name in ("stage", "infer", "rehearse"):
@@ -274,7 +290,8 @@ def external(uid, phase):
 
 
 def advance(options, source=None):
-    result = command(options, source)
+    guided = options.get("guided")
+    result = command({k: v for k, v in options.items() if k != "guided"}, source)
     if options["action"] in ("run", "ask", "book-import"):
         uid = result["state"]["id"]
         print("Run", uid, file=sys.stderr, flush=True)
@@ -282,7 +299,12 @@ def advance(options, source=None):
     while result.get("next"):
         uid = result["state"]["id"]
         try:
-            external(uid, result["next"])
+            phase = result["next"]
+            if guided and phase["phase"] == "publish":
+                phase = dict(
+                    phase, guided_model=result["state"]["config"]["book_model"]
+                )
+            external(uid, phase)
         except (
             ValueError,
             OSError,
@@ -462,7 +484,9 @@ def confirm_batch(result, groups):
         if reply.upper() == state["confirmation"]:
             return True
         if reply.lower() != "details":
-            print("No changes saved. Check the spelling and count, or press Enter to stop.")
+            print(
+                "No changes saved. Check the spelling and count, or press Enter to stop."
+            )
             continue
         for name, rows in sorted(groups.items()):
             print(name)
@@ -510,13 +534,50 @@ def batch(config, machine, *, inbox=False):
 
 def main(argv):
     options, source, machine = parse(argv)
+    if options.get("guided") and not sys.stdin.isatty():
+        raise ValueError("Use --guided in a terminal or tmux")
     if options["action"] == "batch":
         return batch(options["config"], machine, inbox=options["inbox"])
     with installation(options["action"] not in READ_ONLY):
-        if options["action"] == "book-import" and source and source.with_suffix(".proof.pdf").is_file():
+        if (
+            options["action"] == "book-import"
+            and source
+            and source.with_suffix(".proof.pdf").is_file()
+        ):
             run("./process.sh", "proofread", *argv, stdout=sys.stderr)
         result = advance(options, source)
     display(result, options, machine)
+    state = result.get("state", {})
+    if options.get("guided") and state.get("status") == "import_review":
+        print(
+            "Promotion includes reference checks and prepares the learner refresh if a release is active."
+        )
+        while True:
+            try:
+                answer = input(
+                    f'Type {state["confirmation"]} to import, or Enter to keep staged > '
+                )
+            except EOFError:
+                answer = ""
+            if not answer:
+                print(
+                    "No book imported. Resume with intelligent-review promote for run",
+                    state["id"],
+                )
+                return
+            if answer == state["confirmation"]:
+                break
+            print("Confirmation did not match.")
+        promotion = dict(
+            action="promote",
+            uid=state["id"],
+            revision=state["revision"],
+            confirm=answer,
+            guided=True,
+        )
+        with installation(True):
+            saved = advance(promotion)
+        display(saved, promotion, False)
 
 
 if __name__ == "__main__":

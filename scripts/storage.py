@@ -25,7 +25,7 @@ DEPLOY = ".ruslex-deployment-v1"
 PAIR = {DEPLOY, "lexicon.db", "admin.sqlite3"}
 STAMP = r"[0-9]{8}-[0-9]{6}-[0-9]{6}"
 PURPOSES = """
-usage identity-cleanup identity-audit book-reference-review reference-reconciliation
+learner-expressions usage identity-cleanup identity-audit book-reference-review reference-reconciliation
 book-references deterministic-book-references context-meanings form-stress
 forms-backfill participles-backfill ai-headwords paronym-proposals relationship-proposals
 book-stress-suggestions pronunciation-review-queue pronunciation-review-candidates

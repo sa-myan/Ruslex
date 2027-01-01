@@ -3,7 +3,7 @@
 A personal Russian dictionary with Django 5.2, Svelte 5, SQLite and Docker
 Compose. The app reuses the shared Caddy proxy. Use `./process.sh intelligent-review`
 for a command-line rehearsal, `./process.sh intelligent-review batch` to clear
-a manual backlog from saved votes, or `./process.sh book-import` to prepare a book.
+a manual backlog from saved votes, or [`./process.sh book-import … --guided`](docs/INTELLIGENT_REVIEW.md#import-a-book) to prepare a book and review the refreshed cards in one terminal session.
 These commands run independently of the website.
 
 ## Start here

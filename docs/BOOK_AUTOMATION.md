@@ -39,6 +39,22 @@ both book-finish paths automatically prepare a staged refresh for the new
 evidence. Previously confirmed learner senses stay in order. Check the
 report and publish its revision separately.
 
+## Guided import
+
+From tmux on the server, run the following after the first corpus publication.
+
+```sh
+./process.sh book-import /path/to/book.zip --title 'Book Three' --model openai/gpt-6.3-astra --workers 1 --guided
+```
+
+The [guided workflow](INTELLIGENT_REVIEW.md#import-a-book) pauses for
+book approval and again for publication of the refreshed reading cards.
+It uses the configured reference model or the supplied book model.
+The existing page extractor discovers expressions during preparation.
+[Expression completion](INTELLIGENT_REVIEW.md#automatic-expression-completion)
+checks verified card phrases for missed entries and occurrences during
+the refresh. It leaves uncertain phrases separate from held word meanings.
+
 ## Processing a NEW book
 
 Supply a Mistral OCR ZIP, JSON, per-page directory, or page-marked Markdown under `/srv/data/ruslex/ocr/`. Use an identifier unique to this import and a distinct book title for each edition.

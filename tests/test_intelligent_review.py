@@ -219,6 +219,33 @@ class AutomationTests(unittest.TestCase):
                 run.call_args.kwargs["env"]["RUSLEX_REVIEWED_BOOK"], "a" * 64
             )
 
+    def test_guided_book_stops_without_confirmation_and_reuses_reviewed_revision(self):
+        source=self.root/"guide.md"
+        source.write_text("Урок")
+        uid="c"*24
+        state=dict(id=uid,confirmation="IMPORT Test",status="import_review",revision="a"*64)
+        with patch.object(cli,"installation"),patch.object(cli,"display"),patch.object(
+            cli.sys.stdin,"isatty",return_value=True
+        ),patch.object(cli,"advance",return_value=dict(state=state)) as advance:
+            argv=["book-import",str(source),"--title","Test","--model",MODEL,"--guided"]
+            with patch("builtins.input",return_value=""):
+                cli.main(argv)
+            self.assertEqual(advance.call_count,1)
+            with patch("builtins.input",side_effect=["IMPORT wrong","IMPORT Test"]):
+                cli.main(argv)
+            self.assertEqual(advance.call_count,3)
+            self.assertEqual(advance.call_args.args[0],dict(action="promote",uid=uid,confirm="IMPORT Test",revision="a"*64,guided=True))
+
+    def test_guided_model_is_sent_only_to_approved_finish(self):
+        uid="a"*24
+        with patch.object(cli,"command",side_effect=[
+            dict(state=dict(id=uid,config=dict(book_model=MODEL)),next=dict(phase="publish",revision="e"*64,workers=1)),
+            dict(state=dict(id=uid))
+        ]) as command,patch.object(cli,"run") as run:
+            cli.advance(dict(action="promote",uid=uid,guided=True))
+            self.assertNotIn("guided",command.call_args_list[0].args[0])
+            self.assertEqual(run.call_args.kwargs["env"]["RUSLEX_GUIDED_MODEL"],MODEL)
+
     def test_cli_interrupt_records_failure_without_retrying_paid_work(self):
         uid = "b" * 24
         with patch.object(

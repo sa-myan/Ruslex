@@ -30,6 +30,11 @@ def preview(request):
         raise LookupError("Comparison unavailable")
     report = json.loads(path.read_text())
     rows = report.pop("rows")
+    if "expression_completion" in report:
+        plan = report["expression_completion"]
+        report["expression_completion"] = {
+            k: plan[k] for k in ("candidates", "existing", "created", "updated", "links", "references", "held", "issues", "excluded")
+        }
     page = int(request.GET.get("page", "1"))
     if not 1 <= page <= 100000:
         raise ValueError("Invalid page")
@@ -45,6 +50,8 @@ def preview(request):
             and query != str(row["id"])
         ):
             return False
+        if kind == "expressions":
+            return bool(row.get("completion"))
         if kind == "queue":
             return row.get("queued", False)
         if kind == "unavailable":
@@ -88,7 +95,13 @@ def preview(request):
 
     filtered = [r for r in rows if match(r)]
     page_rows = filtered[(page - 1) * 24 : page * 24]
+    names = {r["id"]: r["lemma"] for r in rows}
     for row in page_rows:
+        if row.get("completion"):
+            change = row["completion"]
+            change["words"] = [names.get(i, "") for i in change["components"]]
+            if change["action"] == "create":
+                row.update(before=[], examples=0, links=0)
         if "entry_type" in row:
             kind = learner_usage.entry_type(row["lemma"], row["pos"], row["entry_type"])
             row["reading_type"] = kind

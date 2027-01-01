@@ -27,6 +27,7 @@
     tie: 'Tie',
   };
   type Card = {
+    completion?: { action: 'create' | 'extend'; components: number[]; words: string[]; pages: number[] };
     display_lemma?: string;
     entry_type?: string;
     reading_type?: string;
@@ -101,6 +102,14 @@
     verified_windows?: number;
     partial_cards?: number;
     partial_comparisons?: number;
+    expression_completion?: {
+      created: number;
+      updated: number;
+      links: number;
+      references: number;
+      held: number;
+      issues: [string, string][];
+    };
     queue_counts?: Record<string, number>;
     rows: Card[];
     matches: number;
@@ -256,6 +265,31 @@
           or missing a current meaning · {report.strategy} strategy
         </p>
       {/if}
+      {#if report.expression_completion}
+        {@const plan = report.expression_completion}
+        <div class="border-t border-base-300 pt-3 space-y-2">
+          <h3 class="font-semibold">Expression completion</h3>
+          <p>{plan.created} new expressions · {plan.updated} extended · {plan.links} component links · {plan.references} book references</p>
+          {#if plan.created || plan.updated}
+            <button class="btn btn-outline btn-sm" onclick={() => {
+              query = '';
+              category = 'expressions';
+              void load();
+            }}>Inspect expression changes</button>
+            {#if report.active !== report.revision}
+              <p class="text-sm">Publication adds these records to the dictionary. Disabling the reading view keeps them.</p>
+            {/if}
+          {/if}
+          {#if plan.held}
+            <details class="text-sm">
+              <summary class="cursor-pointer">{plan.held} expression candidates held separately</summary>
+              {#each plan.issues as [phrase, reason]}
+                <p class="mt-1"><strong lang="ru">{phrase}</strong> · {reason}</p>
+              {/each}
+            </details>
+          {/if}
+        </div>
+      {/if}
       <p class="text-lg font-semibold">
         {report.total} entries · {report.ready} {corpus ? 'verified cards' : 'proposed changes'} · {report.held} held
       </p>
@@ -303,6 +337,9 @@
         {/if}
         <option value="ready">{corpus ? 'Verified cards' : 'Proposed changes'}</option>
         <option value="held">Held for review</option>
+        {#if report.expression_completion}
+          <option value="expressions">Expression changes</option>
+        {/if}
         <option value="simple">One original meaning</option>
         <option value="complex">Three or more meanings</option>
         {#if corpus}
@@ -317,12 +354,16 @@
     {#each report.rows as card (card.id)}
       <article class="surface p-4 sm:p-5 space-y-3">
         <div class="flex flex-wrap items-center gap-2">
+          {#if card.completion?.action === 'create' && report.active !== report.revision}
+            <strong class="russian text-xl" lang="ru">{card.display_lemma ?? card.lemma}</strong>
+          {:else}
           <a
             href={'/word/' + card.id}
             class="russian text-xl font-semibold link link-primary"
             target="_blank"
             rel="noopener noreferrer">{card.display_lemma ?? card.lemma} ↗</a
           >
+          {/if}
           {#if card.reading_type && card.reading_type !== 'word'}
             <span class="badge badge-outline">{card.reading_type === 'abbreviation' ? 'Abbreviation' : 'Expression'}</span>
             {#if card.reading_type !== card.entry_type}<span class="text-xs text-warning">Stored as {card.entry_type}</span>{/if}
@@ -332,6 +373,15 @@
             >{card.selection ? labels[card.selection] : actions[card.action]}</span
           >
         </div>
+        {#if card.completion}
+          <div class="text-sm flex flex-wrap items-center gap-2">
+            <strong>{card.completion.action === 'create' ? 'New expression' : 'Existing expression'}</strong>
+            {#each card.completion.components as id, i}
+              <a class="link link-primary russian" lang="ru" href={'/word/' + id} target="_blank" rel="noopener noreferrer">{card.completion.words[i]} ↗</a>
+            {/each}
+            <span>{card.completion.pages.length} new book references</span>
+          </div>
+        {/if}
         <div
           class={report.preferences && !corpus
             ? 'grid gap-3 lg:grid-cols-3 text-sm wrap-anywhere'
@@ -357,7 +407,7 @@
                     {[...s.readings, ...s.patterns].join(' · ')}
                   </p>{/if}
               </div>
-            {:else}<p>No active meaning</p>{/each}
+            {:else}<p>{card.completion?.action === 'create' ? 'No previous entry' : 'No active meaning'}</p>{/each}
           </div>
           {#if !corpus}
           <div class="rounded-xl border border-primary/30 p-3 space-y-3">

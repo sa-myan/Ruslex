@@ -61,6 +61,16 @@ def link_expressions(db, readings):
             targets[key].append(eid)
         if wid is not None:
             members[wid].add(eid)
+    # An inflected phrase can also have its own verified expression
+    # witness. Never infer a destination from a shared root alone.
+    variants = defaultdict(set)
+    for eid, surface in db.execute(
+        f"""SELECT DISTINCT p.lexeme_id,p.surface FROM expression_components c
+            JOIN lexeme_pages p ON p.lexeme_id=c.expression_id
+            WHERE c.word_id IN ({slots})""",
+        tuple(readings),
+    ):
+        variants[phrase_key(surface)].add(eid)
     # Explicit editor metadata takes precedence over the model, including
     # when an expansion was corrected after the release was published.
     saved = {}
@@ -79,7 +89,8 @@ def link_expressions(db, readings):
                 if item["kind"] not in ("terms", "expressions", "collocations"):
                     continue
                 item.pop("target", None)
-                ids = targets.get(phrase_key(item["text"]), [])
+                key = phrase_key(item["text"])
+                ids = variants[key].union(targets.get(key, []))
                 matches = [i for i in ids if i in members[wid]]
                 if len(matches) == 1:
                     item["target"] = matches[0]

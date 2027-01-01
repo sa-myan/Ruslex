@@ -141,15 +141,62 @@ dictionary. This can require thousands of model calls.
 ./process.sh senses full --strategy corpus --approve PILOT_REVISION --workers 1
 ```
 
-Inspect the full preview. To activate it run
-`./process.sh senses publish --confirm FULL_REVISION`. Offline replay checks
-the source, release and model checkpoints. This switches reading cards,
-search glosses and search tags to the C release. Original records and IDs
+### Automatic expression completion
+
+Full corpus runs and subsequent refreshes include one additional pass. The
+approved pilot and the sense prompts stay unchanged. The original page scan
+still runs for each new book. Completion starts from verified C word cards,
+excluding expression cards to prevent recursion. It considers concrete
+technical terms, formulas and collocations. It skips government and open
+constructions. Both discovery paths use the same expression registry, page
+validation and insertion code.
+
+For example, мощность and доза can both suggest мощность дозы. The worker
+looks for contiguous textbook evidence including inflected surfaces. It
+asks the model to identify a reusable expression and check the proposed
+components and passages independently. Ambiguous components, previous
+removals and unsupported phrases stay out of the additions. An exact
+existing owner can gain missing component links and verified occurrences.
+A new expression must also pass normal C generation and verification.
+No old book needs another page extraction run. A phrase that exists only
+in a generated example cannot create a dictionary record.
+
+The worker rehearses the changes on a temporary SQLite copy. Leave room
+for this copy, the publication backup and the saved checkpoints. Resume
+an interruption with the same command. The additional model stages are
+cached separately. Avoid editing the live dictionary while running a full
+comparison and before publishing a plan with expression changes.
+
+Open **Review inbox → Sense comparison → Inspect expression changes**.
+New entries, extended entries, links and page references are counted
+separately. Expand held candidates to see reasons. They do not block
+their source words. Links to new entries become available on publication.
+
+### Publishing a reviewed plan
+
+Use the command printed by the worker with the **full** revision. For a
+plan with additions it looks like this.
+
+```sh
+./process.sh senses publish --confirm FULL_REVISION --include-expressions
+```
+
+Without additions the printed command omits `--include-expressions` and
+runs in a read-only container. A plan with additions requires the flag,
+a matching database baseline and a verified backup. The offline promoter
+replays checkpoints and adds references, missing components and new
+expression records in a transaction. An error before commit rolls back
+the additions. If activation is interrupted after commit, retry the same
+publication command before making other edits. A changed baseline needs
+a fresh preview. Use the original full command before first activation,
+or `./process.sh senses refresh` after activation.
+
+This switches reading cards, search glosses and search tags to the C release. Original records and IDs
 remain in the database and can be inspected under the original cards.
 Editing and existing links still target the original data. No guessed link
 is installed. A held entry without a verified C card shows a missing book
 meaning. Use `./process.sh senses disable --confirm ACTIVE_REVISION` to
-restore the historical view. Retain both `processing/status/learner` and
+restore the historical view. **Disabling the reading view keeps published expression additions.** Retain both `processing/status/learner` and
 `processing/audits/learner` when backing up.
 
 After C publication, the ordinary book finish workflow prepares a refresh.
@@ -508,9 +555,28 @@ Optionally set `--verify-model` to a different provider/model, `--first` and
 
 ```sh
 ./process.sh book-import /path/to/book.zip --title 'Book 3' \
-  --model openai/gpt-6.2-sol --workers 2
+  --model openai/gpt-6.3-astra --workers 1 --guided
 ```
 
+Use `--guided` in a terminal or tmux for the complete interactive workflow.
+It authorizes book-specific reference model calls using the configured
+`RUSLEX_REFERENCE_MODEL` or the supplied book model as a fallback. The
+active reading release determines the model for its own refresh. The
+optional `--ask` flag remains separate for extra inbox review. Supplying
+a matching `book.proof.pdf` enables visual proofreading.
+
+1. Check the staged book report, then type the displayed `IMPORT …`
+   confirmation. Enter stops before promotion.
+2. After promotion, the workflow processes stress, families, paronyms
+   and references. For an active corpus release it also prepares the
+   refreshed reading cards and expression changes.
+3. Inspect the website preview. Type the displayed `PUBLISH` or
+   `PUBLISH WITH EXPRESSIONS` at the terminal to save the reviewed
+   revision. Enter keeps the book and leaves the refresh staged. If
+   refresh fails, rerun `./process.sh senses refresh` independently.
+4. The follow-up inbox rehearsal leaves human decisions for review.
+
+Omit `--guided` for separate terminal commands or machine-readable output.
 The worker stages the book in an isolated workspace. The offline rehearsal
 tests append-only promotion on a copy. Use the new run ID and inspect the
 page samples, proposed additions and OCR exceptions. Once reviewed, use the
